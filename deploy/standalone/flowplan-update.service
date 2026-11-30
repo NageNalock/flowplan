@@ -6,4 +6,5 @@ After=network-online.target
 [Service]
 Type=oneshot
 RuntimeDirectory=flowplan-update
+EnvironmentFile=/etc/flowplan/flowplan.env
 ExecStart=/usr/local/sbin/flowplan-update

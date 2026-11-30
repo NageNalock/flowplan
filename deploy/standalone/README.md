@@ -5,7 +5,7 @@ baseline and publishes it to this fork's GitHub Releases. The archive
 includes Node.js and the Next.js standalone application.
 
 On a Linux x86_64 host with systemd, install `curl`, `jq`, `sqlite3`,
-`flock`, `tar` and the usual GNU core utilities. Create a system user and
+`flock`, `tar`, `libatomic` and the usual GNU core utilities. Create a system user and
 group named `flowplan`, then install the service files:
 
 ```sh
@@ -30,7 +30,8 @@ sudo systemctl enable flowplan.service
 sudo systemctl enable --now flowplan-update.timer
 ```
 
-Use an HTTPS reverse proxy to `127.0.0.1:3000`. The updater checks every
+Use an HTTPS reverse proxy to `127.0.0.1:3000`. Set `PORT` in
+`flowplan.env` to use a different loopback port. The updater checks every
 15 minutes. It verifies the release asset digest, keeps the previous
 runtime, takes a SQLite snapshot, and temporarily pauses API requests
 while it swaps the runtime and checks readiness. A failed release is

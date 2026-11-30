@@ -25,7 +25,7 @@ jobs:
       FLOWPLAN_CHANNEL: release
       GIT_COMMIT: ${{ github.sha }}
     steps:
-      - run: dnf -y install git-core tar gzip xz findutils
+      - run: dnf -y install git-core tar gzip xz findutils libatomic
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

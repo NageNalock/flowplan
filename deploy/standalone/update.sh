@@ -4,6 +4,7 @@ set -euo pipefail
 install_dir="${FLOWPLAN_INSTALL_DIR:-/opt/flowplan}"
 data_dir="${FLOWPLAN_DATA_DIR:-/var/lib/flowplan}"
 runtime_dir="${RUNTIME_DIRECTORY:-/run/flowplan-update}"
+port="${PORT:-3000}"
 release_api=https://api.github.com/repos/NageNalock/flowplan/releases/latest
 current="$install_dir/current"
 database="$data_dir/flowplan.sqlite"
@@ -78,7 +79,7 @@ if [[ -f "$database" ]]; then sqlite3 -bail "$database" ".backup '$snapshot'"; f
 switch_to "$next"
 systemctl start flowplan.service
 curl -fsS --noproxy 127.0.0.1 --retry 12 --retry-delay 1 --retry-connrefused --max-time 5 \
-  http://127.0.0.1:3000/api/health/ready | jq -e '.service == "flowplan" and .status == "ok"' >/dev/null
+  "http://127.0.0.1:$port/api/health/ready" | jq -e '.service == "flowplan" and .status == "ok"' >/dev/null
 updating=false
 rm -f "$install_dir/failed-release"
 for candidate in "$install_dir/releases"/v*; do
