@@ -49,6 +49,7 @@ import {
 } from "@/lib/oidc-link";
 import { appSignInReportLine } from "@/lib/app-sign-in-report";
 import { readJsonLimited, readTextLimited } from "@/lib/request-body";
+import { blockedRequest } from "@/lib/security-events";
 import { provesApp } from "@/lib/app-devices";
 import { acceptWelcome } from "@/lib/account-create";
 import { refuseSsoOnly, removeIdentity, removePassword, signInOverview, ssoOnlyAccount } from "@/lib/identities";
@@ -73,6 +74,9 @@ import {
   resetPassword,
   verifyEmail,
   localGroups,
+  localLoginEnabled,
+  issueDesktopLoginToken,
+  takeDesktopLoginToken,
   resendVerification,
   isLocalAccount,
   passkeyConfirmOptions,
@@ -96,7 +100,7 @@ import {
   startTotpSetup,
   twoFactorStatus,
 } from "@/lib/two-factor";
-import { totpEnabled } from "@/lib/two-factor-policy";
+import { needsTwoFactorSetup, totpEnabled } from "@/lib/two-factor-policy";
 import { requestLocale } from "@/lib/i18n-server";
 import { translate } from "@/lib/i18n";
 import {
@@ -466,6 +470,29 @@ async function handlePOST(
       return NextResponse.json({ ok: true }, { headers: SIGNED_OUT_HEADERS });
     }
     const locale = await requestLocale();
+    if (action === "desktop-token") {
+      const t = translate(locale);
+      const user = await currentUser();
+      if (!user || user.demo) throw new HttpError(401, t("Bitte melde dich an.", "Please sign in."));
+      if (user.apiScope || user.twoFactorSetup || !localLoginEnabled() || proxyAuthConfig()?.only || !(await isLocalAccount(user.id)))
+        throw new HttpError(403, t("Melde dich mit deinem lokalen Konto an, um ein Desktop-Token zu erstellen.", "Sign in with your local account to create a desktop token."));
+      await refuseSsoOnly(user.id, locale);
+      return NextResponse.json({ token: await issueDesktopLoginToken(user.id) }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (action === "desktop-token-redeem") {
+      const t = translate(locale);
+      const invalid = () => new HttpError(401, t("Das Desktop-Token ist ungültig, abgelaufen oder wurde bereits verwendet.", "The desktop token is invalid, expired, or has already been used."));
+      if (!localLoginEnabled() || proxyAuthConfig()?.only || await blockedRequest(req.headers)) throw invalid();
+      const { token } = (await readJsonLimited(req, 2_000) ?? {}) as { token?: unknown };
+      await transaction(async () => {
+        const userId = await takeDesktopLoginToken(token);
+        if (!userId || !(await isLocalAccount(userId)) || await needsTwoFactorSetup(userId)) throw invalid();
+        await refuseSsoOnly(userId, locale);
+        // This creates a device session without proof of a recent primary sign-in.
+        await signIn(userId, await localGroups(userId), true, true, 0);
+      });
+      return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+    }
     // Confirmed in the browser: a one-time code for the app.
     if (action === "desktop") {
       const say = translate(locale),

@@ -9,6 +9,7 @@ const { run, all, id } = await import("../lib/db");
 const { provesApp, checkAppDevice, appDeviceKey, MAX_APP_DEVICES } = await import("../lib/app-devices");
 const { sessionTerms } = await import("../lib/session-policy");
 const { createDesktopCode, redeemDesktopCode } = await import("../lib/desktop-sign-in");
+const { issueDesktopLoginToken, takeDesktopLoginToken } = await import("../lib/local-auth");
 const native = await import("../lib/native-app");
 
 // The app lifetime is bound to a sign-in the app proves (lib/app-devices.ts),
@@ -39,6 +40,21 @@ test("the hand-off is the app's: only the holder of the verifier redeems the cod
   const now = Date.now();
   assert.equal(await provesApp({ via: "handoff" }), true);
   assert.equal(await lifetime(await provesApp({ via: "handoff" }), now), 90 * DAY, "90 days without use by default");
+});
+
+test("copied desktop tokens are scoped to the instance, replaceable, and single-use", async () => {
+  const userId = await user();
+  const first = await issueDesktopLoginToken(userId);
+  const token = await issueDesktopLoginToken(userId);
+  assert.equal(await takeDesktopLoginToken(first), null);
+  assert.equal(await takeDesktopLoginToken(`${token.split(".")[0]}.${Buffer.from("https://other.example").toString("base64url")}`), null);
+  const redeemed = await Promise.all([takeDesktopLoginToken(token), takeDesktopLoginToken(token)]);
+  assert.deepEqual(redeemed.filter(Boolean), [userId]);
+  assert.equal(await takeDesktopLoginToken(token), null);
+
+  const expired = await issueDesktopLoginToken(userId);
+  await run("UPDATE auth_tokens SET expires=0 WHERE user_id=? AND kind='desktop-login'", userId);
+  assert.equal(await takeDesktopLoginToken(expired), null);
 });
 
 test("the user agent alone gives the browser lifetime", async () => {

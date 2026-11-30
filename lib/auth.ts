@@ -175,7 +175,10 @@ export function refuseReadToken(user: Pick<Identity, "apiScope"> | null | undefi
 // Ends the person's other sessions (after a password change), keeping this one.
 export async function endOtherSessions(userId: string) {
   const token = (await cookies()).get(cookieName)?.value;
-  await db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", userId, token ? hash(token) : "");
+  await db.tx(async () => {
+    await db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", userId, token ? hash(token) : "");
+    await db.run("DELETE FROM auth_tokens WHERE user_id=? AND kind='desktop-login'", userId);
+  });
 }
 export async function requireUser() {
   const u = await currentUser();

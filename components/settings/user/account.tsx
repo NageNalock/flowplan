@@ -19,6 +19,8 @@ import { E2eeKeySettings, E2eeResetRow } from "../../e2ee";
 import { EmergencyAccessSettings } from "../../emergency-access";
 import { DeadManSwitchSettings } from "../../dead-man-switch";
 import { SignInMethods } from "../../sign-in-methods";
+import { authRequest } from "../../auth-screen";
+import { copyRefusedText, copyToClipboard } from "../../clipboard-fallback";
 import { useUserSettings } from "../user-context";
 import { UsageMovedNote } from "./usage";
 
@@ -65,6 +67,48 @@ function ProfilePictureActions({ hasPicture, onChanged, onError }: { hasPicture:
         </button>
       )}
     </span>
+  );
+}
+
+function DesktopToken({ onError }: { onError: (message: string) => void }) {
+  const t = useT();
+  const field = useRef<HTMLInputElement>(null);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const label = t("Desktop-Token", "Desktop token");
+  const generate = async () => {
+    setBusy(true);
+    try {
+      const result = await authRequest<{ token: string }>(t, "desktop-token");
+      setCopied(false);
+      setToken(result.token);
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    if (await copyToClipboard(token)) setCopied(true);
+    else {
+      field.current?.select();
+      onError(copyRefusedText(t));
+    }
+  };
+  return (
+    <SettingRow anchor="desktop-token" label={label} wide description={t(
+      "Füge das Token zusammen mit der Instanzadresse in der Desktop-App ein. Es gilt 30 Tage und kann einmal verwendet werden. Ein neues Token ersetzt das vorige, falls es noch unbenutzt ist.",
+      "Paste the token and the instance address into the desktop app. It can be used once within 30 days. A new token replaces the previous unused one.",
+    )}>
+      {token && (
+        <div className="copy-field">
+          <input ref={field} aria-label={label} readOnly value={token} onFocus={(e) => e.currentTarget.select()} spellCheck={false} />
+          <button type="button" className="button compact" onClick={() => void copy()}>{copied ? t("Kopiert", "Copied") : t("Token kopieren", "Copy token")}</button>
+        </div>
+      )}
+      <button type="button" className="button compact" disabled={busy} onClick={() => void generate()}>{t("Desktop-Token erstellen", "Create desktop token")}</button>
+    </SettingRow>
   );
 }
 
@@ -116,6 +160,7 @@ export default function AccountSection() {
           {password && <PasswordRow />}
           {twoFactor && <TwoFactorSettings row />}
           {local && <PasskeysRow />}
+          {local && !demo && <DesktopToken onError={onError} />}
           {!demo && <MySessions onError={onError} />}
         </SettingGroup>
       )}

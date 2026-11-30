@@ -558,7 +558,7 @@ export async function updateLocalProfile(userId: string, input: unknown, locale:
 // Tokens are kept as their hash only; a new one of a kind replaces the
 // account's previous one. "passkey-app": the link that adds a passkey in the
 // app's sign-in sheet (lib/app-passkey.ts), five minutes.
-const TOKEN_HOURS = { verify: 72, reset: 2, "passkey-app": 1 / 12 } as const;
+const TOKEN_HOURS = { verify: 72, reset: 2, "passkey-app": 1 / 12, "desktop-login": 30 * 24 } as const;
 type TokenKind = keyof typeof TOKEN_HOURS;
 async function issueToken(userId: string, kind: TokenKind) {
   const token = randomBytes(32).toString("base64url");
@@ -573,6 +573,25 @@ async function takeToken(token: string, kind: TokenKind) {
   if (!(await run("DELETE FROM auth_tokens WHERE id=? AND kind=?", hash(token), kind)).changes) return null;
   return row.user_id;
 }
+
+const desktopTokenOrigin = () => Buffer.from(new URL(appUrl()).origin).toString("base64url");
+
+// Include the origin so the desktop can reject a mismatched address before sending the secret.
+export async function issueDesktopLoginToken(userId: string) {
+  const secret = await db.tx(async () => {
+    await lockFor(`desktop-login:${userId}`);
+    return await issueToken(userId, "desktop-login");
+  });
+  return `fp_desktop_${secret}.${desktopTokenOrigin()}`;
+}
+
+export async function takeDesktopLoginToken(token: unknown) {
+  if (typeof token !== "string" || token.length > 512) return null;
+  const parts = /^fp_desktop_([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)$/.exec(token);
+  if (!parts || parts[2] !== desktopTokenOrigin()) return null;
+  return takeToken(parts[1], "desktop-login");
+}
+
 async function sendVerification(user: User, locale: Locale) {
   if (!mailConfig()) return false;
   const t = tr(locale);
@@ -635,6 +654,7 @@ export async function verifyEmail(token: string, registrant?: string | null, sig
     await db.tx(async () => {
       await run("UPDATE local_accounts SET password_hash='',email_verified=1 WHERE user_id=?", userId);
       await run("UPDATE users SET email_verified=1 WHERE id=?", userId);
+      await run("DELETE FROM auth_tokens WHERE user_id=? AND kind='desktop-login'", userId);
       for (const table of ["sessions", "passkeys", "api_tokens", "mobile_devices", "app_devices", "user_totp", "user_identities"])
         await run(`DELETE FROM ${table} WHERE user_id=?`, userId);
     });
@@ -698,6 +718,7 @@ export async function resetPassword(input: unknown, locale: Locale) {
   else await acceptPendingInvites(userId);
   // Whoever knew the old password is signed out everywhere.
   await run("DELETE FROM sessions WHERE user_id=?", userId);
+  await run("DELETE FROM auth_tokens WHERE user_id=? AND kind='desktop-login'", userId);
   securityEvent("account.password_reset", { actorId: userId });
   return userId;
 }
