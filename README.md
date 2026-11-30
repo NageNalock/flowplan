@@ -58,6 +58,8 @@ The interface is available in German, English, French, Simplified Chinese and Ru
 
 ## Quick start
 
+For this fork's Linux x86_64 package with COS and automatic updates, see [Standalone deployment](deploy/standalone/README.md).
+
 Try Flowplan on your own computer with a single command:
 
 ```sh
