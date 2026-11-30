@@ -11,7 +11,7 @@ delete process.env.FLOWPLAN_ENCRYPTION_KEY;
 delete process.env.FLOWPLAN_SECRETS_KEY;
 const { one, run, all, id } = await import("../lib/db");
 const auth = await import("../lib/local-auth");
-const { hash, identityFromToken, adminGroup } = await import("../lib/auth");
+const { hash, identityFromToken, adminGroup, createSession } = await import("../lib/auth");
 const totp = await import("../lib/totp");
 const box = await import("../lib/secret-box");
 const tf = await import("../lib/two-factor");
@@ -137,9 +137,10 @@ test("signing in needs the second step; codes and recovery codes count once", as
   await assert.rejects(async () => await tf.completeSignIn(token, { code: recoveryCodes[0] }, "10.1.0.1", "de", next + 6 * 60_000), /abgelaufen/);
   await assert.rejects(async () => await tf.completeSignIn(undefined, { code: recoveryCodes[0] }, "10.1.0.1", "de", next), /abgelaufen/);
   // A new password ends tokens issued before it.
-  await auth.changePassword(ben.id, { current: "ben-passwort-123", next: "ben-passwort-456" }, "de");
+  const { token: session } = await createSession(ben.id, [], undefined, {}, new Headers());
+  await auth.changePassword(ben.id, session, { next: "ben-passwort-456" }, "de");
   await assert.rejects(async () => await tf.completeSignIn(token, { code: recoveryCodes[0] }, "10.1.0.1", "de", next), /abgelaufen/);
-  await auth.changePassword(ben.id, { current: "ben-passwort-456", next: "ben-passwort-123" }, "de");
+  await auth.changePassword(ben.id, session, { next: "ben-passwort-123" }, "de");
 });
 
 test("wrong codes are limited per account", async () => {

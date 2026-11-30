@@ -9,7 +9,7 @@ const { one, run, id } = await import("../lib/db");
 const auth = await import("../lib/local-auth");
 const mail = await import("../lib/mail");
 const { saveInstanceSettings, instanceSettings } = await import("../lib/instance-settings");
-const { adminGroup, acceptInviteToken } = await import("../lib/auth");
+const { adminGroup, acceptInviteToken, createSession, identityFromToken } = await import("../lib/auth");
 
 const sent: { to: string; subject: string; text: string }[] = [];
 mail.setMailSender(async (m) => void sent.push(m));
@@ -198,8 +198,14 @@ test("password reset by e-mail and by an administrator's link", async () => {
   await auth.passwordLogin({ email: "dana@example.test", password: "ganz-neues-passwort" }, "10.0.4.1", "de");
   const adminLink = new URL(await auth.adminResetLink(dana));
   await auth.resetPassword({ token: adminLink.searchParams.get("token")!, password: "drittes-passwort-1" }, "de");
-  await auth.changePassword(dana, { current: "drittes-passwort-1", next: "viertes-passwort-1" }, "de");
-  await assert.rejects(auth.changePassword(dana, { current: "falsch", next: "fuenftes-passwort" }, "de"), /stimmt nicht/);
+  const { token: current } = await createSession(dana, [], undefined, {}, new Headers());
+  const { token: other } = await createSession(dana, [], undefined, {}, new Headers());
+  await assert.rejects(auth.changePassword(dana, current, { next: "kurz" }, "de"), /mindestens/);
+  await auth.changePassword(dana, current, { next: "viertes-passwort-1" }, "de");
+  assert.equal((await identityFromToken(current))?.id, dana, "the current session stays signed in");
+  assert.equal(await identityFromToken(other), null, "other sessions end");
+  await assert.rejects(auth.changePassword(dana, other, { next: "fuenftes-passwort" }, "de"), /Bitte melde dich an/);
+  assert.equal((await auth.passwordLogin({ email: "dana@example.test", password: "viertes-passwort-1" }, "10.0.4.1", "de")).userId, dana);
 });
 
 test("administrators give and take the admin right; one always remains", async () => {

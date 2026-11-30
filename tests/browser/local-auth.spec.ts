@@ -68,7 +68,7 @@ test("create an account, sign out, sign in with the password and change it", asy
     await expect(page.getByRole("heading", { name: "Anmeldung & Sicherheit" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Passkey hinzufügen" })).toBeVisible();
     await page.getByRole("button", { name: "Passwort ändern …" }).click();
-    await page.getByLabel("Bisheriges Passwort").fill("ein-langes-passwort");
+    await expect(page.getByLabel("Bisheriges Passwort")).toHaveCount(0);
     await page.getByLabel("Neues Passwort", { exact: true }).fill("ganz-neues-passwort");
     await page.getByLabel("Neues Passwort wiederholen").fill("ganz-neues-passwort");
     await page.getByRole("button", { name: "Passwort ändern" }).click();

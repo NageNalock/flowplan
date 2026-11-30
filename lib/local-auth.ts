@@ -22,7 +22,7 @@ import {
 } from "@simplewebauthn/server";
 import { all, id, inTransaction, lockFor, one, run } from "./db";
 import { db } from "./db-driver";
-import { HttpError, acceptInvites, currentUser, acceptPendingInvites, adminGroup, appUrl, hash, inviteTokenShape, rememberPolicy } from "./auth";
+import { HttpError, acceptInvites, currentUser, acceptPendingInvites, adminGroup, appUrl, endOtherSessions, hash, inviteTokenShape, rememberPolicy } from "./auth";
 import { acceptInviteLink, inviteLinkOpensSignup, inviteLinkPreview } from "./invite-links";
 import { instanceSettings } from "./instance-settings";
 import { loopbackHost, plainHttpInstance } from "./instance-https";
@@ -508,26 +508,33 @@ export async function passwordLogin(input: unknown, address: string, locale: Loc
   return { userId: account.user_id, groups: account.is_admin ? [adminGroup()] : [] };
 }
 
-export async function changePassword(userId: string, input: unknown, locale: Locale) {
+export async function changePassword(userId: string, sessionToken: string, input: unknown, locale: Locale) {
   const t = tr(locale);
-  const account = await accountOf(userId);
-  if (!account) throw new HttpError(400, t("Dieses Konto meldet sich über SSO an.", "This account signs in with SSO."));
-  const { current, next } = z.object({ current: z.string().max(200), next: z.string() }).parse(input);
-  // With the limits of the account's other confirmations: a session left
-  // open somewhere must not try passwords without end.
-  const attempt = await beginAttempt([`totp:${userId}`]);
-  if (!attempt) throw new HttpError(429, t("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", "Too many attempts. Please try again in 15 minutes."));
-  try {
-    if (!(await verifyPassword(current, account.password_hash))) {
-      await attempt.failed();
-      throw new HttpError(401, t("Das bisherige Passwort stimmt nicht.", "The current password is wrong."));
-    }
-  } finally {
-    await attempt.end();
-  }
+  const { next } = z.object({ next: z.string() }).parse(input);
   const password = passwordSchema(t).safeParse(next);
   if (!password.success) throw new HttpError(400, password.error.issues[0].message);
-  await run("UPDATE local_accounts SET password_hash=? WHERE user_id=?", await hashPassword(password.data), userId);
+  const passwordHash = await hashPassword(password.data);
+  await db.tx(
+    async () => {
+      // Another device may have ended this session while the new password was being hashed.
+      const session = await one(
+        `SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?${db.dialect.forUpdate()}`,
+        hash(sessionToken),
+        userId,
+        Date.now(),
+      );
+      if (!session) throw new HttpError(401, t("Bitte melde dich an.", "Please sign in."));
+      const account = await one<{ password_hash: string }>(
+        `SELECT password_hash FROM local_accounts WHERE user_id=?${db.dialect.forUpdate()}`,
+        userId,
+      );
+      if (!account) throw new HttpError(400, t("Dieses Konto meldet sich über SSO an.", "This account signs in with SSO."));
+      if (!account.password_hash) throw new HttpError(400, t("Dieses Konto hat kein Passwort.", "This account has no password."));
+      await run("UPDATE local_accounts SET password_hash=? WHERE user_id=?", passwordHash, userId);
+      await endOtherSessions(userId, sessionToken);
+    },
+    { lock: `flowplan:password-change:${userId}` },
+  );
   securityEvent("account.password", { actorId: userId });
 }
 

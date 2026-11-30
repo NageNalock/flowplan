@@ -173,8 +173,8 @@ export function refuseReadToken(user: Pick<Identity, "apiScope"> | null | undefi
   if (user?.apiScope === "read") throw new HttpError(403, "Dieses API-Token darf nur lesen.");
 }
 // Ends the person's other sessions (after a password change), keeping this one.
-export async function endOtherSessions(userId: string) {
-  const token = (await cookies()).get(cookieName)?.value;
+export async function endOtherSessions(userId: string, sessionToken?: string) {
+  const token = sessionToken ?? (await cookies()).get(cookieName)?.value;
   await db.tx(async () => {
     await db.run("DELETE FROM sessions WHERE user_id=? AND token<>?", userId, token ? hash(token) : "");
     await db.run("DELETE FROM auth_tokens WHERE user_id=? AND kind='desktop-login'", userId);

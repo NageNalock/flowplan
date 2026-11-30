@@ -820,10 +820,12 @@ async function handlePOST(
       }
       if (action === "profile") await updateLocalProfile(user.id, await body(), locale);
       else if (action === "password-change") {
-        await changePassword(user.id, await body(), locale);
-        await endOtherSessions(user.id);
-      }
-      else if (action === "passkey-register-options") {
+        const t = translate(locale);
+        if (user.twoFactorSetup) throw new HttpError(403, t("Bitte richte zuerst die Zwei-Faktor-Anmeldung ein.", "Please set up two-factor sign-in first."));
+        const sessionToken = (await cookies()).get(cookieName)?.value;
+        if (!sessionToken) throw new HttpError(401, t("Bitte melde dich an.", "Please sign in."));
+        await changePassword(user.id, sessionToken, await body(), locale);
+      } else if (action === "passkey-register-options") {
         const { options, token } = await passkeyRegistrationOptions(user, locale);
         await rememberChallenge(token);
         return NextResponse.json(options);

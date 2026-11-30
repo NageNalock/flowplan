@@ -94,7 +94,7 @@ export function PasswordRow() {
     if (data.get("next") !== data.get("repeat")) return setError(t("Die beiden neuen Passwörter sind nicht gleich.", "The two new passwords differ."));
     setBusy(true);
     try {
-      await post("password-change", { current: data.get("current"), next: data.get("next") });
+      await post("password-change", { next: data.get("next") });
       form.reset();
       setOpen(false);
       setDone(t("Passwort geändert", "Password changed"));
@@ -106,7 +106,7 @@ export function PasswordRow() {
   };
   return (
     <>
-      <SettingRow anchor="password" label={t("Passwort", "Password")} description={t("Mindestens 10 Zeichen. Andere Geräte bleiben angemeldet.", "At least 10 characters. Other devices stay signed in.")}>
+      <SettingRow anchor="password" label={t("Passwort", "Password")} description={t("Mindestens 10 Zeichen.", "At least 10 characters.")}>
         <Note text={done} />
         {!open && (
           <button
@@ -127,12 +127,8 @@ export function PasswordRow() {
       {open && (
         <form method="post" action="/api/auth/no-script" id="password-form" className="setting-row wide account-form" onSubmit={submit}>
           <label>
-            {t("Bisheriges Passwort", "Current password")}
-            <PasswordInput className={CONTROL.lg} name="current" autoComplete="current-password" required maxLength={200} autoFocus />
-          </label>
-          <label>
             {t("Neues Passwort", "New password")}
-            <PasswordInput className={CONTROL.lg} name="next" autoComplete="new-password" required minLength={10} maxLength={200} />
+            <PasswordInput className={CONTROL.lg} name="next" autoComplete="new-password" required minLength={10} maxLength={200} autoFocus />
           </label>
           <label>
             {t("Neues Passwort wiederholen", "Repeat new password")}
