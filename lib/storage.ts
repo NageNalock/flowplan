@@ -21,11 +21,10 @@
 // cache is kept below FLOWPLAN_CACHE_MAX_MB (oldest unused files first). On
 // shutdown the uploads under way and the due queue are drained.
 //
-// S3_LOCAL_CACHE (#389, e.g. "2GB"): the same cache for a single instance.
-// The bucket is the truth for the files confirmed in it; above the limit the
-// least recently used of those leave the local folder (pruneUploadCache) and
-// come back when a request needs them (ensureLocal). Files not confirmed in
-// the bucket always stay. Whole-instance copies (backup, SFTP mirror, move)
+// S3_LOCAL_CACHE enables the cache on a single instance. COS enables it by
+// default. Expired and least recently used files leave the local folder after
+// confirmation in the bucket and come back on demand. Whole-instance copies
+// (backup, SFTP mirror, move)
 // read the evicted ones from the bucket without putting them back into the
 // cache (withUploadFile, openUploadStream). The SQLite database is never
 // part of this.
@@ -43,6 +42,7 @@ import { DELETED_UPLOADS, deletedName } from "./deleted-uploads";
 import { clusterMode } from "./cluster/config";
 import { channelName, listen } from "./cluster/pg-session";
 import { onShutdownTask, SHUTDOWN_PHASE } from "./cluster/runtime";
+import { instanceSettings } from "./instance-settings";
 
 export type StorageConfig = {
   endpoint: string;
@@ -78,10 +78,19 @@ export function uploadPath(key: string) {
   if (!validKey(key)) throw new Error(`Ungültiger Dateischlüssel: ${key.slice(0, 40)}`);
   return localPath(key);
 }
-// Path-style URLs work with MinIO, Garage and AWS alike.
+const cosEndpoint = (endpoint = "") =>
+  URL.canParse(endpoint) && new URL(endpoint).hostname.endsWith(".myqcloud.com");
+
+export function bucketUrl(config: StorageConfig) {
+  if (!cosEndpoint(config.endpoint)) return `${config.endpoint}/${encodeURIComponent(config.bucket)}`;
+  const url = new URL(config.endpoint);
+  if (!url.hostname.startsWith(`${config.bucket}.`)) url.hostname = `${config.bucket}.${url.hostname}`;
+  return url.href.replace(/\/$/, "");
+}
+
 function objectUrl(config: StorageConfig, key: string, folder = "uploads") {
   const path = [config.prefix, folder, key].filter(Boolean).join("/");
-  return `${config.endpoint}/${encodeURIComponent(config.bucket)}/${path}`;
+  return `${bucketUrl(config)}/${path}`;
 }
 // CopyObject's source: /<bucket>/<key>, URL-encoded.
 const copySource = (config: StorageConfig, key: string) =>
@@ -128,7 +137,7 @@ function awsSigner(config: StorageConfig) {
 export function bucketFetch(path: string, init: RequestInit) {
   const config = storageConfig();
   if (!config) throw new Error("Kein S3-Speicher eingerichtet.");
-  const base = `${config.endpoint}/${encodeURIComponent(config.bucket)}`;
+  const base = bucketUrl(config);
   const url = path.startsWith("?")
     ? `${base}${path}`
     : `${base}/${[config.prefix, path].filter(Boolean).join("/")}`;
@@ -232,7 +241,7 @@ export async function setupStorage(d?: DatabaseSync) {
   // uploads and every five minutes.
   const raw = process.env.S3_LOCAL_CACHE?.trim();
   if (raw && parseCacheSize(raw) === null)
-    console.error(`Dateispeicher: S3_LOCAL_CACHE="${raw.slice(0, 40)}" nicht verstanden (z. B. 2GB, 500MB) – alle Dateien bleiben lokal.`);
+    console.error(`Dateispeicher: S3_LOCAL_CACHE="${raw.slice(0, 40)}" nicht verstanden (z. B. 2GB, 500MB).`);
   if (!localCacheMode()) setImmediate(() => void hydrate());
   else {
     const limit = cacheLimitBytes();
@@ -328,9 +337,9 @@ async function drain() {
         try {
           if (!validKey(job.key)) return await finish();
           if (job.op === "put") {
-            // Cluster mode: stored through publishUpload(), so in the bucket
+            // Stored through publishUpload(), so in the bucket
             // already with the current key – nothing left to do.
-            if (clusterMode() && (await one<{ key_id: string }>("SELECT key_id FROM storage_sealed WHERE key=?", job.key))?.key_id === currentKeyId())
+            if (localCacheMode() && (await one<{ key_id: string }>("SELECT key_id FROM storage_sealed WHERE key=?", job.key))?.key_id === currentKeyId())
               return await finish();
             const path = localPath(job.key);
             // Removed again before it was uploaded.
@@ -423,6 +432,7 @@ async function fetchLocal(config: StorageConfig, key: string, path: string) {
     const partial = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.part`;
     await settleDownload(key, response, partial, `${partial}.raw`);
     renameSync(partial, path);
+    schedulePrune(1_000);
     return true;
   } catch (error) {
     if (/Schlüssel|Entschlüsseln|verschlüsselt/.test(String((error as Error)?.message)))
@@ -596,15 +606,10 @@ const inflight = globalThis as unknown as { flowplanUploadsInFlight?: Set<Promis
 const uploadsInFlight = () => (inflight.flowplanUploadsInFlight ??= new Set());
 export const uploadsInFlightCount = () => uploadsInFlight().size;
 
-// After a file was written to uploadPath(key): in cluster mode the object
-// goes into the bucket before this returns (a few tries); a failure throws
-// an HttpError 503, so the caller's transaction is rolled back (its
-// rollback handler removes the local copy) and the request fails instead of
-// answering with a file the other instances cannot read. Outside cluster
-// mode nothing happens here: the queue uploads in the background as before.
+// Complete the object write before acknowledging a cache-backed upload.
 export async function publishUpload(key: string): Promise<void> {
   const config = storageConfig();
-  if (!clusterMode() || !config) return;
+  if (!config || !localCacheMode()) return;
   const path = uploadPath(key);
   const job = (async () => {
     const keyId = currentKeyId();
@@ -634,11 +639,10 @@ export async function publishUpload(key: string): Promise<void> {
   }
 }
 // Takes back what publishUpload put into the bucket, for a file that was
-// refused after it went up (lib/page-upload.ts storeUploadFile). Outside
-// cluster mode nothing went up early: nothing to do.
+// refused after it went up (lib/page-upload.ts storeUploadFile).
 export async function unpublishUpload(key: string): Promise<void> {
   const config = storageConfig();
-  if (!clusterMode() || !config || !validKey(key)) return;
+  if (!config || !localCacheMode() || !validKey(key)) return;
   if (await one("SELECT 1 FROM files WHERE id=?", key)) return;
   const response = await aws(config).fetch(objectUrl(config, key), { method: "DELETE" });
   if (!response.ok && response.status !== 404) throw new Error(`DELETE ${response.status}`);
@@ -690,13 +694,38 @@ export function formatSize(bytes: number) {
 export function cacheLimitBytes(env: Record<string, string | undefined> = process.env) {
   const configured = parseCacheSize(env.S3_LOCAL_CACHE);
   if (configured) return configured;
+  if (cosEndpoint(env.S3_ENDPOINT)) return 1024 ** 3;
   return clusterMode(env) ? Math.max(0, Number(env.FLOWPLAN_CACHE_MAX_MB) || 0) * 1024 * 1024 : 0;
 }
 // Whether the uploads folder is only a cache of the bucket: cluster mode, or
 // a single instance with S3_LOCAL_CACHE. Without S3 never.
 export function localCacheMode(env: Record<string, string | undefined> = process.env) {
   if (!env.S3_BUCKET?.trim()) return false;
-  return clusterMode(env) || !!parseCacheSize(env.S3_LOCAL_CACHE);
+  return clusterMode(env) || cacheLimitBytes(env) > 0;
+}
+
+async function cachePolicy() {
+  const { uploadCacheMb, uploadCacheIdleDays } = await instanceSettings();
+  return { limit: uploadCacheMb === null ? cacheLimitBytes() : uploadCacheMb * 1024 ** 2, idleDays: uploadCacheIdleDays };
+}
+
+export async function streamLargeUpload(key: string, size: number, request: Request) {
+  if (size <= 1024 ** 2 || !validKey(key) || !localCacheMode() || existsSync(localPath(key))) return null;
+  const config = storageConfig();
+  if (!config) return null;
+  const { limit } = await cachePolicy();
+  if (size <= Math.min(64 * 1024 ** 2, limit || Infinity)) return null;
+  const sealed = await one<{ key_id: string }>("SELECT key_id FROM storage_sealed WHERE key=?", key);
+  if (!sealed || sealed.key_id) return null;
+  const range = request.headers.get("range");
+  const response = await aws(config).fetch(objectUrl(config, key), {
+    method: request.method === "HEAD" ? "HEAD" : "GET",
+    headers: range ? { Range: range } : undefined,
+    signal: request.signal,
+  });
+  if (response.ok || response.status === 416) return response;
+  await response.body?.cancel();
+  return null;
 }
 
 // When each file was last used: in memory (a Map entry per read, nothing
@@ -765,11 +794,13 @@ const CACHE_GRACE_MS = 10 * 60_000;
 // round (scheduled right away when the cache is still too full) goes on.
 const PRUNE_CHECKS = 200;
 
-// Removes the least recently used files confirmed in the bucket until the
-// cache is below 80 % of the limit. Returns what was removed.
-export async function pruneUploadCache(now = Date.now(), limit = cacheLimitBytes()) {
+// Evict expired files and trim over-budget caches to 80% of the limit.
+export async function pruneUploadCache(now = Date.now(), limitOverride?: number) {
   const config = storageConfig();
-  if (!config || !localCacheMode() || !limit) return { removed: 0, bytes: 0 };
+  if (!config || !localCacheMode()) return { removed: 0, bytes: 0 };
+  const policy = await cachePolicy();
+  const limit = limitOverride ?? policy.limit;
+  const expiredBefore = now - policy.idleDays * 86_400_000;
   flushUseStamps();
   let names: string[] = [];
   try {
@@ -797,13 +828,14 @@ export async function pruneUploadCache(now = Date.now(), limit = cacheLimitBytes
   let removed = 0,
     bytes = 0,
     checks = 0;
-  if (total > limit) {
+  const overBudget = limit > 0 && total > limit;
+  if (overBudget || files.some((file) => file.at <= expiredBefore)) {
     const sealed = new Map((await all<{ key: string; key_id: string }>("SELECT key,key_id FROM storage_sealed")).map((r) => [String(r.key), String(r.key_id ?? "")]));
     const queued = new Set((await all<{ key: string }>("SELECT key FROM storage_queue")).map((r) => String(r.key)));
     // Checked and not confirmed: asked again after an hour at the earliest.
     const unverified = (cacheState.flowplanCacheUnverified ??= new Map());
     for (const file of files.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))) {
-      if (total <= limit * 0.8 || checks >= PRUNE_CHECKS) break;
+      if (checks >= PRUNE_CHECKS || (file.at > expiredBefore && (!overBudget || total <= limit * 0.8))) break;
       if (now - file.at < CACHE_GRACE_MS) break; // the rest is newer
       const keyId = sealed.get(file.key);
       if (keyId === undefined || queued.has(file.key) || inUse().has(file.key) || now - (unverified.get(file.key) ?? -Infinity) < 3_600_000) continue;
@@ -834,7 +866,7 @@ export async function pruneUploadCache(now = Date.now(), limit = cacheLimitBytes
   }
   if (removed) console.log(`Dateispeicher: ${removed} Dateien (${formatSize(bytes)}) aus dem lokalen Zwischenspeicher entfernt, sie liegen im Bucket`);
   await recordCacheStats(now, limit, files.length - removed, total);
-  if (total > limit * 0.8 && checks >= PRUNE_CHECKS) schedulePrune(1_000);
+  if (checks >= PRUNE_CHECKS) schedulePrune(1_000);
   return { removed, bytes };
 }
 async function recordCacheStats(now: number, limit: number, localFiles: number, localBytes: number) {
@@ -851,7 +883,7 @@ async function recordCacheStats(now: number, limit: number, localFiles: number, 
 // One round at a time; a later request for one moves it no further out.
 function schedulePrune(delay: number) {
   const s = state.flowplanStorage;
-  if (!s || !localCacheMode() || !cacheLimitBytes()) return;
+  if (!s || !localCacheMode()) return;
   if (s.pruneSoon) {
     if (delay) return;
     clearTimeout(s.pruneSoon);
@@ -872,7 +904,7 @@ function schedulePrune(delay: number) {
 // a quarter of an hour. null: no cache (every file stays local).
 export async function uploadCacheStatus(now = Date.now()) {
   if (!state.flowplanStorage || !storageConfig() || !localCacheMode()) return null;
-  const limit = cacheLimitBytes();
+  const { limit, idleDays } = await cachePolicy();
   let stats = cacheState.flowplanCacheStats;
   if (!stats || stats.limit !== limit || now - stats.at > 15 * 60_000) {
     let files = 0,
@@ -892,6 +924,7 @@ export async function uploadCacheStatus(now = Date.now()) {
   }
   return {
     limitBytes: stats.limit,
+    idleDays,
     bytes: stats.bytes,
     files: stats.files,
     onlyInBucketFiles: stats.remoteFiles,

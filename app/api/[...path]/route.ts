@@ -20,6 +20,7 @@
 // under /api (with the API's headers and proxy rules), for little gain: of
 // them only /.well-known/flowplan-push and /llms.txt load the core.
 import type { NextRequest } from "next/server";
+import { existsSync } from "node:fs";
 import { apiRoutes, matchApiRoute, routeMethod, type RouteModule } from "@/lib/api-routes";
 import { blockedRequest } from "@/lib/security-events";
 import * as general from "./handler";
@@ -201,6 +202,9 @@ const routes = apiRoutes([
 
 type Context = { params: Promise<{ path: string[] }> };
 async function dispatch(request: NextRequest, context: Context) {
+  const maintenanceFile = process.env.FLOWPLAN_MAINTENANCE_FILE;
+  if (maintenanceFile && request.nextUrl.pathname !== "/api/health/ready" && existsSync(maintenanceFile))
+    return Response.json({ error: "Flowplan is updating. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } });
   // Blocked addresses (Administration → Sicherheit) get only a refusal.
   // proxy.ts does that for requests without a body; its matcher leaves out
   // those with one, so the block applies here too, before any handler.

@@ -8,7 +8,7 @@ import { buildInfo } from "./build-info";
 export type UpdateStatus = { current: string; latest: string; url: string };
 type Release = { version: string; url: string };
 
-const RELEASES = "https://api.github.com/repos/yannicschuller/flowplan/releases/latest";
+const RELEASES = "https://api.github.com/repos/NageNalock/flowplan/releases/latest";
 const FRESH_MS = 12 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
 let cached: { at: number; release: Release | null; url: string } | null = null;

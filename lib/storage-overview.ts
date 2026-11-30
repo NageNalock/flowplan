@@ -1,11 +1,10 @@
 // Storage overview for admins: what lives in the local SQLite file (by kind
 // of content), the uploads by media type, what is in the S3 bucket, and how
 // many workspaces, pages, records … the instance holds.
-import { AwsClient } from "aws4fetch";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { all, databaseBytes, one, tableSizes } from "./db";
-import { storageConfig, storageStatus, uploadCacheStatus } from "./storage";
+import { bucketFetch, storageConfig, storageStatus, uploadCacheStatus } from "./storage";
 
 const dataDir = () => resolve(/*turbopackIgnore: true*/ process.env.FLOWPLAN_DATA_DIR || "./data");
 function fileSize(path: string) {
@@ -88,13 +87,6 @@ function emptyMedia() {
 async function bucketContents() {
   const config = storageConfig();
   if (!config) return null;
-  const aws = new AwsClient({
-    accessKeyId: config.accessKeyId,
-    secretAccessKey: config.secretAccessKey,
-    service: "s3",
-    region: config.region,
-    retries: 0,
-  });
   const prefix = config.prefix ? `${config.prefix}/` : "";
   const objects: { key: string; size: number; modified: string }[] = [];
   const started = Date.now();
@@ -105,12 +97,10 @@ async function bucketContents() {
       partial = true;
       break;
     }
-    const url = new URL(`${config.endpoint}/${encodeURIComponent(config.bucket)}`);
-    url.searchParams.set("list-type", "2");
-    url.searchParams.set("max-keys", "1000");
-    if (prefix) url.searchParams.set("prefix", prefix);
-    if (token) url.searchParams.set("continuation-token", token);
-    const response = await aws.fetch(url, { signal: AbortSignal.timeout(8000) });
+    const query = new URLSearchParams({ "list-type": "2", "max-keys": "1000" });
+    if (prefix) query.set("prefix", prefix);
+    if (token) query.set("continuation-token", token);
+    const response = await bucketFetch(`?${query}`, { signal: AbortSignal.timeout(8000) });
     const body = await response.text();
     if (!response.ok) {
       const code = /<Code>([^<]+)<\/Code>/.exec(body)?.[1];

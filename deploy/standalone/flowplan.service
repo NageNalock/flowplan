@@ -1,0 +1,19 @@
+[Unit]
+Description=Flowplan
+After=network-online.target
+
+[Service]
+User=flowplan
+StateDirectory=flowplan
+WorkingDirectory=/opt/flowplan/current
+EnvironmentFile=/etc/flowplan/flowplan.env
+Environment=FLOWPLAN_DATA_DIR=/var/lib/flowplan
+Environment=FLOWPLAN_MAINTENANCE_FILE=/run/flowplan-update/maintenance
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+ExecStart=/opt/flowplan/current/bin/node server.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

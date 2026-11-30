@@ -97,6 +97,28 @@ export default function StorageSection() {
       <Backups data={data} storage={storage} onChange={load} />
       <SftpBackup onError={onError} />
       <StorageUsage storage={storage} />
+      {s3?.enabled && s3.cache && (
+        <SettingGroup id="upload-cache" title={t("Datei-Cache", "File cache")}>
+          <InstanceNumber
+            field="uploadCacheMb"
+            label={t("Lokales Cache-Limit", "Local cache limit")}
+            description={t("Leer übernimmt die Servervorgabe.", "Leave empty to use the server default.")}
+            unit="MiB"
+            min={1}
+            max={10_000_000}
+            placeholder={String(Math.round(s3.cache.limitBytes / 1024 ** 2))}
+          />
+          <InstanceNumber
+            field="uploadCacheIdleDays"
+            label={t("Cache-Frist ohne Zugriff", "Cache idle timeout")}
+            description={t("Entfernt nach dieser Zeit die lokale Kopie.", "Removes the local copy after this period without access.")}
+            unit={t("Tage", "days")}
+            min={1}
+            max={3650}
+            fallback={7}
+          />
+        </SettingGroup>
+      )}
       <InstanceBackup />
       {storage.data && <StorageCounts data={storage.data} />}
       <InstanceMove onChange={load} onError={onError} />

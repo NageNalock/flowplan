@@ -1,0 +1,9 @@
+[Unit]
+Description=Install a Flowplan release from GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RuntimeDirectory=flowplan-update
+ExecStart=/usr/local/sbin/flowplan-update

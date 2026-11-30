@@ -27,6 +27,8 @@ export const instanceSettingsSchema = z.object({
   // deleted for good (0 = never; lib/trash.ts).
   trashDays: z.number().int().min(0).max(3650).default(30),
   maxUploadMb: z.number().int().min(1).max(MAX_UPLOAD_MB),
+  uploadCacheMb: z.number().int().min(1).max(10_000_000).nullable().default(null),
+  uploadCacheIdleDays: z.number().int().min(1).max(3650).default(7),
   allowWorkspaceCreation: z.boolean(),
   // Anyone may create an account with e-mail and password (the first
   // account of an instance always may; invited addresses always may).
@@ -131,6 +133,8 @@ const defaults: InstanceSettings = {
   retentionDays: null,
   trashDays: 30,
   maxUploadMb: 10,
+  uploadCacheMb: null,
+  uploadCacheIdleDays: 7,
   allowWorkspaceCreation: true,
   allowSignup: false,
   publicDemo: false,

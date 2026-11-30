@@ -32,6 +32,7 @@ delete process.env.FLOWPLAN_CLUSTER;
 delete process.env.FLOWPLAN_ENCRYPTION_KEY;
 const { run, id, one } = await import("../lib/db");
 const storage = await import("../lib/storage");
+const { saveInstanceSettings } = await import("../lib/instance-settings");
 const { storeUpload } = await import("../lib/page-upload");
 const { createWorkspace, createPage } = await import("../lib/seed");
 const { fileResponse } = await import("../lib/file-response");
@@ -104,6 +105,10 @@ test("S3_LOCAL_CACHE: sizes, the cluster's limit as fallback, only with a bucket
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b", S3_LOCAL_CACHE: "2GB" }), true);
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b", S3_LOCAL_CACHE: "viel" }), false, "not understood: ignored");
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b", FLOWPLAN_CLUSTER: "1" }), true);
+  const endpoint = "https://cos.ap-example.myqcloud.com";
+  const cos = { ...storage.storageConfig()!, bucket: "example-0000000000", endpoint };
+  assert.equal(storage.bucketUrl(cos), "https://example-0000000000.cos.ap-example.myqcloud.com");
+  assert.equal(storage.cacheLimitBytes({ S3_BUCKET: cos.bucket, S3_ENDPOINT: endpoint }), 1024 ** 3);
 });
 
 const files: Record<string, string> = {};
@@ -265,6 +270,22 @@ function minimalPdf(text: string) {
   out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, "latin1");
 }
+test("expiry below the size limit keeps the object and a large cold download stays remote", async () => {
+  await saveInstanceSettings({ uploadCacheMb: 1, uploadCacheIdleDays: 1 });
+  const body = Buffer.alloc(1024 ** 2 + 1, 7);
+  const fid = await stored(body);
+  age(fid, Date.now() - 2 * 86_400_000);
+  await storage.pruneUploadCache(Date.now(), 1024 ** 3);
+  assert.equal(here(fid), false);
+  assert.ok(s3.objects.has(object(fid)));
+  const response = await fileResponse(new Request("https://example.test/api/files/x"), {
+    id: fid, name: "large.bin", mime: "application/octet-stream", size: body.length,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
+  assert.equal(here(fid), false);
+});
+
 function zipEntries(path: string) {
   return new Promise<Map<string, string>>((resolve, reject) => {
     const entries = new Map<string, string>();

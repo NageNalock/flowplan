@@ -1,12 +1,37 @@
-import { localUpload, uploadPath } from "./storage";
+import { localUpload, streamLargeUpload, uploadPath } from "./storage";
 import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { HttpError } from "./auth";
 
 export async function fileResponse(
   req: Request,
-  file: { id: string; name: string; mime: string },
+  file: { id: string; name: string; mime: string; size?: number },
 ) {
+  const inline =
+    /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm)|audio\/(mpeg|ogg|wav|mp4|webm))$/.test(
+      file.mime,
+    );
+  const headers: Record<string, string> = {
+    "Content-Type": inline ? file.mime : "application/octet-stream",
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Accept-Ranges": "bytes",
+  };
+  const remote = await streamLargeUpload(file.id, file.size ?? 0, req);
+  if (remote) {
+    if (remote.status === 416) {
+      await remote.body?.cancel();
+      return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${file.size}` } });
+    }
+    for (const name of ["Content-Length", "Content-Range"]) {
+      const value = remote.headers.get(name);
+      if (value !== null) headers[name] = value;
+    }
+    return new Response(remote.body, { status: remote.status, headers });
+  }
   let handle;
   // A new container (or another instance) may not have the file yet; the
   // bucket has it.
@@ -18,20 +43,6 @@ export async function fileResponse(
   let streaming = false;
   try {
     const { size } = await handle.stat();
-    const inline =
-      /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm)|audio\/(mpeg|ogg|wav|mp4|webm))$/.test(
-        file.mime,
-      );
-    const headers: Record<string, string> = {
-      "Content-Type": inline ? file.mime : "application/octet-stream",
-      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      // Opened directly, a file can never run anything (defence in depth).
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
-      "Cross-Origin-Resource-Policy": "same-origin",
-      "Accept-Ranges": "bytes",
-    };
     let start = 0,
       end = size - 1,
       status = 200;

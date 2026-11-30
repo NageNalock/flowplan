@@ -6,8 +6,7 @@
 // refused upload leaves no file behind.
 // Large uploads (lib/multipart-stream.ts) arrive as a temporary file:
 // storeUploadFile moves it into place instead of writing bytes.
-import { linkSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { audit, onTransactionRollback, run, transaction } from "./db";
 import { enforceQuota } from "./instance-ops";
 import { enforceUserStorage } from "./user-limits";
@@ -24,19 +23,14 @@ export async function storeUpload(
   page: UploadOwner,
   file: { id: string; name: string; mime: string; content: Buffer },
 ) {
-  return await store(user, page, { id: file.id, name: file.name, mime: file.mime, size: file.content.length }, (path) =>
-    // Synchronous: a SQLite transaction awaits only the database.
-    writeFileSync(path, file.content, { flag: "wx" }),
-  );
+  mkdirSync(uploadsDir(), { recursive: true });
+  writeFileSync(uploadPath(file.id), file.content, { flag: "wx" });
+  return await store(user, page, { id: file.id, name: file.name, mime: file.mime, size: file.content.length });
 }
 
 // The same for a file already on disk (a temporary file in the same file
 // system, lib/multipart-stream.ts): linked into place – nothing is read or
-// copied, whatever its size – and the temporary name removed. In cluster
-// mode the object goes into the bucket before the transaction, not inside
-// it (a large file would keep the transaction open for minutes); a refusal
-// afterwards removes it again. The caller keeps its temporary file on any
-// failure before the link (and discards it).
+// copied, whatever its size – and the temporary name removed.
 export async function storeUploadFile(
   user: Identity,
   page: UploadOwner,
@@ -47,55 +41,39 @@ export async function storeUploadFile(
   // Fails when the name is taken (like the "wx" flag).
   linkSync(file.path, path);
   rmSync(file.path, { force: true });
-  try {
-    await publishUpload(file.id);
-    return await store(user, page, file, null);
-  } catch (error) {
-    rmSync(path, { force: true });
-    await unpublishUpload(file.id).catch(() => {});
-    throw error;
-  }
+  return await store(user, page, file);
 }
 
 async function store(
   user: Identity,
   page: UploadOwner,
   file: { id: string; name: string; mime: string; size: number },
-  // Writes the file inside the transaction (null: it is in place already).
-  write: ((path: string) => void) | null,
 ) {
-  const dir = resolve(process.env.FLOWPLAN_DATA_DIR || "./data", "uploads"),
-    path = resolve(dir, file.id);
-  mkdirSync(dir, { recursive: true });
-  // The id of the page the file now belongs to.
-  return await transaction(async () => {
-    await enforceQuota(page.workspace_id, file.size);
-    await enforceUserStorage(user, file.size);
-    const pageId = "create" in page ? await page.create() : page.id;
-    if (write) {
-      // Fails when the name is taken (like the "wx" flag).
-      write(path);
-      onTransactionRollback(() => {
-        try {
-          unlinkSync(path);
-        } catch {}
-        // Cluster mode: out of the bucket again (published below), e.g. when
-        // a later file of the same share is refused (lib/file-pages.ts).
-        void unpublishUpload(file.id).catch(() => {});
-      });
-      // Cluster mode: into the bucket before the answer (lib/storage.ts).
-      await publishUpload(file.id);
-    }
-    await run(
-      "INSERT INTO files(id,page_id,name,mime,size,created_by) VALUES(?,?,?,?,?,?)",
-      file.id,
-      pageId,
-      file.name,
-      file.mime,
-      file.size,
-      user.id,
-    );
-    await audit(user.id, "file.upload", pageId, file.name);
-    return pageId;
-  }, user);
+  async function discard() {
+    rmSync(uploadPath(file.id), { force: true });
+    await unpublishUpload(file.id).catch(() => {});
+  }
+  try {
+    await publishUpload(file.id);
+    return await transaction(async () => {
+      await enforceQuota(page.workspace_id, file.size);
+      await enforceUserStorage(user, file.size);
+      const pageId = "create" in page ? await page.create() : page.id;
+      await run(
+        "INSERT INTO files(id,page_id,name,mime,size,created_by) VALUES(?,?,?,?,?,?)",
+        file.id,
+        pageId,
+        file.name,
+        file.mime,
+        file.size,
+        user.id,
+      );
+      await audit(user.id, "file.upload", pageId, file.name);
+      onTransactionRollback(() => { void discard().catch(() => {}); });
+      return pageId;
+    }, user);
+  } catch (error) {
+    await discard();
+    throw error;
+  }
 }
