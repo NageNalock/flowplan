@@ -15566,5 +15566,6 @@
   "Toggle formatting toolbar": "显示 / 隐藏格式工具栏",
   "Try another date range or toggle “Include open” to inspect remaining tasks.": "可切换其他时间范围，或开启「含未完成」查看进行中的待办。",
   "Update previously imported days with newer content": "覆盖更新已导入的同 ID 记录",
-  "View calendar": "查看日历"
+  "View calendar": "查看日历",
+  "Auto-carried {0} open TODOs from {1}.": "已从 {1} 自动顺延 {0} 项未完成待办。"
 }

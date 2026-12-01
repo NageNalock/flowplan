@@ -242,34 +242,55 @@ export function DailyTodosWidget({
     void loadMonth(pageId, month);
   }, [pageId, month, loadMonth]);
 
-  // Server-side lazy rollover: runs at most once per (pageId, effectiveToday) when today has no entry yet
+  // Server-side lazy rollover: runs at most once per (pageId, effectiveToday) when today has no entry yet.
+  // Track mount lifetime & latest callbacks in refs so unrelated parent re-renders (e.g. clock ticks
+  // or fresh `env` objects) never cancel the post-rollover calendar reload.
   const rolledKey = useRef("");
+  const mountedRef = useRef(true);
+  const notifyRef = useRef(env.notify);
+  notifyRef.current = env.notify;
+  const monthRef = useRef(month);
+  monthRef.current = month;
   useEffect(() => {
-    if (!pageId || !autoRollover || !data || !data.database.editable) return;
-    if (data.summary.todayRowId || !data.latestPriorDay) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const canRollToday =
+    !!pageId &&
+    autoRollover &&
+    !!data?.database.editable &&
+    !data.summary.todayRowId &&
+    !!data.latestPriorDay;
+
+  useEffect(() => {
+    if (!canRollToday || !pageId) return;
     const key = `${pageId}:${today}`;
     if (rolledKey.current === key) return;
     rolledKey.current = key;
 
-    let alive = true;
     void api<DailyRolloverResult>("/api/daily-todos/roll", { pageId, date: today })
       .then((res) => {
-        if (!alive || !res.rolled) return;
-        env.notify(
-          t(
-            `${res.openCount} offene Aufgaben vom ${res.fromDate} automatisch übernommen.`,
-            `Auto-carried ${res.openCount} open TODOs from ${res.fromDate}.`,
-          ),
-        );
-        void loadMonth(pageId, month);
+        if (!mountedRef.current) return;
+        if (res.rolled) {
+          notifyRef.current(
+            t("{0} offene Aufgaben vom {1} automatisch übernommen.", "Auto-carried {0} open TODOs from {1}.")
+              .replace("{0}", String(res.openCount))
+              .replace("{1}", res.fromDate),
+          );
+          void loadMonth(pageId, monthRef.current);
+        } else if (res.reason === "exists" && res.rowId) {
+          // Another tab/device just created today's record concurrently; refresh to display it.
+          void loadMonth(pageId, monthRef.current);
+        }
       })
       .catch(() => {
-        // Silent fallback: user can still open today manually
+        // Allow retry on next load if the network request failed transiently.
+        if (rolledKey.current === key) rolledKey.current = "";
       });
-    return () => {
-      alive = false;
-    };
-  }, [pageId, autoRollover, data, today, month, loadMonth, env, t]);
+  }, [canRollToday, pageId, today, loadMonth, t]);
 
   const recordsByDate = useMemo(() => {
     const map = new Map<string, DailyDayRecord[]>();
