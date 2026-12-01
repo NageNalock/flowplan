@@ -19,6 +19,7 @@ export const calendarSchema = z.object({
   // Monday) and whether Sat/Sun are shown.
   weekStart: z.enum(["monday", "sunday"]).optional(),
   showWeekends: z.boolean().optional(),
+  showDayDocument: z.boolean().optional(),
 });
 export const isWeekend = (date: string) =>
   Temporal.PlainDate.from(date).dayOfWeek >= 6;

@@ -4886,6 +4886,21 @@ function DatabaseViewBody({
           onCreate={createRow}
           onView={updateView}
           onSchedule={(input) => rowChange(input, (sent) => mutate({ pageId: page.id, ...sent }))}
+          renderDayDocument={(row) => (
+            <RowDocument
+              key={`${row.id}-${documentRevision}`}
+              creating={creatingRows.has(row.id)}
+              pageId={page.id}
+              rowId={row.id}
+              userId={userId}
+              pages={pages}
+              members={members}
+              editable={rowEditable(row)}
+              inline
+              onError={onError}
+              onChanged={onRefresh}
+            />
+          )}
         />
       )}
       {view.type === "timeline" && (

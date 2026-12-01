@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { one, run } from "./db";
 import { HttpError } from "./auth";
-import { requireMember } from "./permissions";
+import { requireMember, requirePage } from "./permissions";
 import {
   defaultLayout,
   inlineConfigs,
@@ -86,11 +86,18 @@ async function write(userId: string, workspaceId: string, json: string) {
 export async function saveHomeLayout(user: Identity, body: unknown): Promise<HomeState> {
   const input = saveSchema.parse(body);
   await requireMember(user, input.workspaceId);
-  const json = checkedJson(input.layout as HomeLayout);
+  const { pageId, ...layout } = input.layout as HomeLayout;
   if (input.scope === "personal") {
-    await write(user.id, "", json);
+    await write(user.id, "", checkedJson(layout));
     await run("DELETE FROM home_layouts WHERE user_id=? AND workspace_id=?", user.id, input.workspaceId);
-  } else await write(user.id, input.workspaceId, json);
+  } else {
+    if (pageId) {
+      const page = await requirePage(user, pageId);
+      if (page.workspace_id !== input.workspaceId || page.template_draft)
+        throw new HttpError(400, "Die Startseite muss zu diesem Arbeitsbereich gehören.");
+    }
+    await write(user.id, input.workspaceId, checkedJson({ ...layout, pageId }));
+  }
   return await homeLayout(user, input.workspaceId);
 }
 
@@ -145,7 +152,7 @@ export async function setTeamDefault(user: Identity, body: unknown): Promise<Hom
   await requireMember(user, input.workspaceId, "owner");
   if (input.layout === null) await run("DELETE FROM home_defaults WHERE workspace_id=?", input.workspaceId);
   else {
-    const layout = saveSchema.shape.layout.parse(input.layout) as HomeLayout;
+    const { pageId: _pageId, ...layout } = saveSchema.shape.layout.parse(input.layout) as HomeLayout;
     // Personal notes stay personal.
     for (const w of layout.widgets) if (w.kind === "notes") (w.config as { text: string }).text = "";
     await run(

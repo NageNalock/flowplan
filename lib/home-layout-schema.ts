@@ -225,8 +225,9 @@ export const layoutSchema = z.object({
   version: z.literal(LAYOUT_VERSION),
   widgets: z.array(widgetSchema).max(MAX_HOME_WIDGETS),
   appearance: appearanceSchema,
+  pageId: uuid.optional(),
 });
-export type HomeLayout = { version: typeof LAYOUT_VERSION; widgets: HomeWidget[]; appearance: HomeAppearance };
+export type HomeLayout = { version: typeof LAYOUT_VERSION; widgets: HomeWidget[]; appearance: HomeAppearance; pageId?: string };
 
 const appearanceDefaults = (): HomeAppearance => appearanceSchema.parse({});
 
@@ -264,7 +265,7 @@ export function parseLayout(raw: unknown): HomeLayout {
   }
   if (Array.isArray(value)) value = { version: LAYOUT_VERSION, widgets: value };
   if (!value || typeof value !== "object") return defaultLayout();
-  const input = value as { version?: unknown; widgets?: unknown; appearance?: unknown };
+  const input = value as { version?: unknown; widgets?: unknown; appearance?: unknown; pageId?: unknown };
   if (input.version !== undefined && input.version !== LAYOUT_VERSION) return defaultLayout();
   const widgets: HomeWidget[] = [];
   const ids = new Set<string>();
@@ -279,10 +280,12 @@ export function parseLayout(raw: unknown): HomeLayout {
     widgets.push({ ...widget, id });
   }
   const appearance = appearanceSchema.safeParse(input.appearance ?? {});
+  const pageId = uuid.safeParse(input.pageId);
   return {
     version: LAYOUT_VERSION,
     widgets,
     appearance: appearance.success ? appearance.data : repairAppearance(input.appearance),
+    ...(pageId.success ? { pageId: pageId.data } : {}),
   };
 }
 function parseWidget(item: unknown): HomeWidget | null {

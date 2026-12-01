@@ -10,6 +10,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   CalendarBlank,
@@ -22,6 +23,7 @@ import {
 } from "@phosphor-icons/react";
 import { Modal } from "./ui";
 import { useMedia } from "./use-media";
+import { useFilterClock } from "./use-filter-clock";
 import { PHONE_MEDIA } from "@/lib/phone-media";
 import { dragCursor, usePointerDrag } from "./pointer-drag";
 import { CalendarSubscribe } from "./calendar-subscribe";
@@ -88,6 +90,7 @@ export default function DatabaseCalendar({
   onCreate,
   onSchedule,
   onView,
+  renderDayDocument,
 }: {
   rows: Row[];
   fields: Field[];
@@ -97,16 +100,15 @@ export default function DatabaseCalendar({
   editable: boolean;
   viewEditable: boolean;
   onOpen: (id: string, occurrence?: string, zone?: string) => void;
-  onCreate: (cells: Record<string, unknown>) => Promise<unknown>;
+  onCreate: (cells: Record<string, unknown>, open?: boolean) => Promise<unknown>;
   onSchedule: (input: Record<string, unknown>) => Promise<unknown>;
   onView: (patch: Partial<View>) => Promise<unknown>;
+  renderDayDocument?: (row: Row) => ReactNode;
 }) {
   const t = useT();
   const locale = useLocale();
   const [local, setLocal] = useState<CalendarConfig>(),
-    [anchor, setAnchor] = useState(() =>
-      dateInZone(view.calendar?.timeZone || browserZone()),
-    ),
+    [chosenDay, setAnchor] = useState<string>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [zoneDraft, setZoneDraft] = useState(
@@ -124,18 +126,22 @@ export default function DatabaseCalendar({
     [zoneOpen, setZoneOpen] = useState(false);
   const optionsId = useId(),
     zoneId = useId();
-  const config = local ||
+  const config: CalendarConfig = local ||
       view.calendar || { mode: "month", timeZone: browserZone() },
+    dayDocument = config.mode === "month" && config.showDayDocument ? renderDayDocument : undefined,
     zone = config.timeZone,
     { start, end, invalidEnd } = scheduleFields(fields, view),
-    // Today in the calendar's zone: marked in the month and the week (#714).
-    today = dateInZone(zone),
+    clock = useFilterClock(!!dayDocument),
+    // The unselected calendar follows today, including across midnight.
+    today = dayDocument ? Temporal.Instant.fromEpochMilliseconds(clock).toZonedDateTimeISO(zone).toPlainDate().toString() : dateInZone(zone),
+    anchor = chosenDay ?? today,
     canEdit = editable && !!start && !invalidEnd,
     weekends = config.showWeekends !== false,
     // Phones: the month is seven narrow columns and the chosen day's
     // entries are listed below them (#346).
     phone = useMedia(PHONE_MEDIA),
     compact = phone && config.mode === "month",
+    dayPicker = compact || !!dayDocument,
     foreignZone = zone !== browserZone(),
     firstDay = calendarWeekStart(config, locale),
     days = useMemo(
@@ -486,6 +492,7 @@ export default function DatabaseCalendar({
     variant: "grid" | "mini" | "agenda" = "grid",
   ) {
     const range = ranges.get(row.id),
+      picksDate = !!dayDocument && variant !== "agenda",
       tools = variant !== "mini" && canEdit && !occurrence(row.id);
     return (
       <div
@@ -502,11 +509,11 @@ export default function DatabaseCalendar({
               : title(row)
           }
           onPointerDown={(e) => {
-            if (e.pointerType !== "touch") beginChipDrag(e, row, day);
+            if (!picksDate && e.pointerType !== "touch") beginChipDrag(e, row, day);
           }}
           onKeyDown={(e) => {
             // Alt + ←/→ moves the entry by a day, Alt + ↑/↓ by a week.
-            if (!e.altKey || !canEdit || busy || occurrence(row.id)) return;
+            if (picksDate || !e.altKey || !canEdit || busy || occurrence(row.id)) return;
             const days = {
               ArrowLeft: -1,
               ArrowRight: 1,
@@ -521,7 +528,7 @@ export default function DatabaseCalendar({
               timeZone: zone,
             });
           }}
-          onClick={() => openRow(row.id)}
+          onClick={() => picksDate ? setAnchor(day.date) : openRow(row.id)}
         >
           {range?.timed && variant !== "mini" && (
             <span className="calendar-event-time">
@@ -570,13 +577,13 @@ export default function DatabaseCalendar({
       const range = ranges.get(row.id);
       return range && rangeOnDay(range, day);
     });
-  // The chosen day of a phone's month is the anchor (or the next day shown
-  // when weekends are hidden).
-  const shownDay = compact
+  // When weekends are hidden, pick the next day shown.
+  const shownDay = dayPicker
     ? days.find((d) => d.date === anchor) ||
       days.find((d) => d.date > anchor) ||
       days[days.length - 1]
     : undefined;
+  const dayRows = shownDay ? onDay(shownDay) : [];
   const dayLabel = (date: string) =>
     Temporal.PlainDate.from(date).toLocaleString(LOCALE_TAG, {
       weekday: "long",
@@ -607,7 +614,7 @@ export default function DatabaseCalendar({
           </button>
           <button
             className="button compact"
-            onClick={() => setAnchor(dateInZone(zone))}
+            onClick={() => setAnchor(undefined)}
           >
             {t("Heute", "Today")}
           </button>
@@ -687,6 +694,17 @@ export default function DatabaseCalendar({
             />
             {t("Wochenenden", "Weekends")}
           </label>
+          {config.mode === "month" && renderDayDocument && viewEditable && (
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={!!config.showDayDocument}
+                onChange={(e) => void configure({ ...config, showDayDocument: e.target.checked })}
+              />
+              {t("Tagesinhalt anzeigen", "Show daily content")}
+            </label>
+          )}
           <input
             aria-label={t("Kalender: Datum", "Calendar: date")}
             type="date"
@@ -775,10 +793,10 @@ export default function DatabaseCalendar({
       ) : (
         <>
           {config.mode === "month" ? (
-            <>
+            <div className={dayDocument ? "calendar-with-document" : undefined}>
               <div className="calendar-scroll">
                 <div
-                  className={`calendar-grid${compact ? " compact" : ""}`}
+                  className={`calendar-grid${dayPicker ? " compact" : ""}`}
                   style={
                     { "--calendar-weekdays": weekends ? 7 : 5 } as CSSProperties
                   }
@@ -792,10 +810,9 @@ export default function DatabaseCalendar({
                     <div
                       key={day.date}
                       data-day={day.date}
-                      className={`calendar-day ${day.date.slice(0, 7) !== anchor.slice(0, 7) ? "other-month" : ""} ${touchTarget === day.date ? "touch-target" : ""}${compact && day.date === shownDay?.date ? " selected" : ""}`}
-                      // A tap beside the entries picks the day on a phone.
+                      className={`calendar-day ${day.date.slice(0, 7) !== anchor.slice(0, 7) ? "other-month" : ""} ${touchTarget === day.date ? "touch-target" : ""}${dayPicker && day.date === shownDay?.date ? " selected" : ""}`}
                       onClick={
-                        compact
+                        dayPicker
                           ? (e) => {
                               if (e.target === e.currentTarget)
                                 setAnchor(day.date);
@@ -807,10 +824,11 @@ export default function DatabaseCalendar({
                         className={day.date === today ? "today calendar-today" : ""}
                         aria-current={day.date === today ? "date" : undefined}
                         aria-pressed={
-                          compact ? day.date === shownDay?.date : undefined
+                          dayPicker ? day.date === shownDay?.date : undefined
                         }
+                        aria-label={dayDocument ? dayLabel(day.date) : undefined}
                         onClick={() =>
-                          compact
+                          dayPicker
                             ? setAnchor(day.date)
                             : canEdit && onCreate({ [start.id]: day.date })
                         }
@@ -818,13 +836,13 @@ export default function DatabaseCalendar({
                         {Number(day.date.slice(-2))}
                       </button>
                       {onDay(day).map((row) =>
-                        eventChip(row, day, compact ? "mini" : "grid"),
+                        eventChip(row, day, dayPicker ? "mini" : "grid"),
                       )}
                     </div>
                   ))}
                 </div>
               </div>
-              {compact && shownDay && (
+              {shownDay && (
                 <section
                   className="calendar-agenda"
                   aria-label={t(
@@ -834,22 +852,37 @@ export default function DatabaseCalendar({
                 >
                   <div className="calendar-agenda-heading">
                     <h4>{dayLabel(shownDay.date)}</h4>
-                    {canEdit && (
+                    {canEdit && (!dayDocument || !dayRows.length) && (
                       <button
                         className="button compact"
+                        disabled={busy}
                         aria-label={t(
                           `Neuer Eintrag am ${dayLabel(shownDay.date)}`,
                           `New record on ${dayLabel(shownDay.date)}`,
                         )}
-                        onClick={() => onCreate({ [start.id]: shownDay.date })}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await onCreate({ [start.id]: shownDay.date }, !dayDocument);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
                       >
                         <Plus size={14} /> {t("Neu", "New")}
                       </button>
                     )}
                   </div>
-                  {onDay(shownDay).length ? (
-                    onDay(shownDay).map((row) =>
-                      eventChip(row, shownDay, "agenda"),
+                  {dayRows.length ? (
+                    dayRows.map((row) =>
+                      dayDocument && !occurrence(row.id) ? (
+                        <div key={row.id}>
+                          <button className="calendar-agenda-event" type="button" onClick={() => openRow(row.id)}>
+                            {title(row)}
+                          </button>
+                          {dayDocument(row)}
+                        </div>
+                      ) : eventChip(row, shownDay, "agenda"),
                     )
                   ) : (
                     <p className="muted">
@@ -861,7 +894,7 @@ export default function DatabaseCalendar({
                   )}
                 </section>
               )}
-            </>
+            </div>
           ) : (
             <>
               <details className="calendar-help">

@@ -4030,10 +4030,10 @@ tr:hover .row-open,
   height: 28px;
   margin: 0 auto 2px;
 }
-.calendar-grid.compact .calendar-day.selected {
+.calendar-day.selected {
   background: var(--blue-light);
 }
-.calendar-grid.compact .calendar-day.selected > button:first-child:not(.today) {
+.calendar-day.selected > button:first-child:not(.today) {
   color: var(--blue);
   font-weight: 700;
 }
@@ -4061,6 +4061,19 @@ tr:hover .row-open,
 .calendar-agenda-heading h4 {
   margin: 0;
   font-size: 15px;
+}
+.calendar-with-document {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.calendar-with-document > .calendar-agenda {
+  min-width: 0;
+  margin-top: 0;
+}
+.calendar-with-document .calendar-event {
+  font-size: var(--text-xs);
 }
 .calendar-agenda-item {
   display: flex;
@@ -39252,6 +39265,10 @@ html[data-route-pending] .mobile-tab[aria-current="page"] > span:last-child {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+.home-edit-target {
+  max-width: 300px;
+  margin-bottom: 20px;
 }
 .home-grid.dragging,
 .home-grid.dragging * {

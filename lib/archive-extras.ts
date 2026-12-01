@@ -264,6 +264,7 @@ export async function importHomeLayout(user: string, workspaceId: string, raw: u
   if (raw === undefined) return;
   if (await one("SELECT 1 FROM home_layouts WHERE user_id=? AND workspace_id IN (?, '')", user, workspaceId)) return;
   const layout = parseLayout(raw);
+  if (layout.pageId) layout.pageId = maps.pages.get(layout.pageId);
   const pageKeys = ["pageId", "journalId", "targetId"];
   layout.widgets = layout.widgets.flatMap((w) => {
     const config = { ...(w.config as Record<string, unknown>) };

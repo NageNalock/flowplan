@@ -381,7 +381,7 @@ export default function HomeEditor({
             </Dropdown.Trigger>
             <Dropdown.Portal>
               <Dropdown.Content className="dropdown" align="end" sideOffset={6} collisionPadding={safeCollisionPadding()}>
-                <Dropdown.CheckboxItem className="dropdown-item" checked={everywhere} onCheckedChange={(v) => setEverywhere(v === true)}>
+                <Dropdown.CheckboxItem className="dropdown-item" checked={everywhere} disabled={!!draft.pageId} onCheckedChange={(v) => setEverywhere(v === true)}>
                   <Dropdown.ItemIndicator>
                     <Check size={14} />
                   </Dropdown.ItemIndicator>
@@ -412,6 +412,18 @@ export default function HomeEditor({
             {t("Fertig", "Done")}
           </button>
         </div>
+      </div>
+      <div className="home-edit-target">
+        <PagePicker
+          label={t("Als Startseite öffnen", "Open as home")}
+          value={draft.pageId}
+          pages={pages}
+          empty={t("Standard-Startseite", "Built-in home")}
+          onChange={(pageId) => {
+            if (pageId) setEverywhere(false);
+            update((layout) => ({ ...layout, pageId }));
+          }}
+        />
       </div>
       <p className="sr-only" aria-live="polite">
         {announce}

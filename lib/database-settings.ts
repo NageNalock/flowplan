@@ -74,11 +74,14 @@ export async function updateDatabaseSettings(user: Identity, page: Page, fields:
         for (const fieldId of Object.keys(action.dates))
           if (fields.find((f) => f.id === fieldId)?.type !== "date")
             throw new HttpError(400, "Einstellung verweist auf eine unbekannte Eigenschaft.");
-        Object.keys(action.cells).forEach(check);
-        try {
-          await validateCellPatch(user, page, fields, action.cells);
-        } catch {
-          throw new HttpError(400, "Eine Regel setzt einen Wert, der nicht zur Eigenschaft passt.");
+        const cellIds = Object.keys(action.cells);
+        if (cellIds.length) {
+          cellIds.forEach(check);
+          try {
+            await validateCellPatch(user, page, fields, action.cells);
+          } catch {
+            throw new HttpError(400, "Eine Regel setzt einen Wert, der nicht zur Eigenschaft passt.");
+          }
         }
       } else if (action.type === "set") {
         check(action.field);

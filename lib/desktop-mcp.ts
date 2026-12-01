@@ -1,20 +1,24 @@
 // The desktop uses its signed-in session. Reuse the workspace tools and the
 // ordinary commands so writes keep their familiar permissions and history.
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { activeUserFromRequest, appUrl, HttpError } from "./auth";
 import { command, database, pageData } from "./api";
 import { blockPreview } from "./block-links";
 import { field, view } from "./database-schema";
 import { filterGroupSchema } from "./database-filters";
+import { automationSchema } from "./database-settings-schema";
 import { all, one } from "./db";
+import { jsonHtml } from "./document-server";
 import { requirePlaintext } from "./e2ee-server";
 import { readableFile } from "./file-access";
 import { readableDatabase } from "./field-access";
 import { inlineThreads } from "./inline-comments";
 import { commentAnchorSchema } from "./inline-comment-types";
 import { requireUnlocked } from "./journal-extras";
+import { homeLayout } from "./home-layout";
 import {
-  describeMcpTool, pageLink, plainLinks, queryDatabase, readDesktopPage, thirdPartyAnswer, workspaceMcpModule, workspaceMcpTool, type Tool,
+  appendHtmlToPage, describeMcpTool, pageLink, plainLinks, queryDatabase, readDesktopPage, thirdPartyAnswer, workspaceMcpModule, workspaceMcpTool, type Tool,
 } from "./mcp";
 import { moduleOff, modulesOff } from "./instance-modules";
 import { pageFiles } from "./page-covers";
@@ -154,6 +158,30 @@ const tools = [
     }, { thirdParty: true }),
   { ...shared("create_page"), input: shared("create_page").input.extend({ pageId: id.optional() }) },
   shared("append_to_page"),
+  tool("embed_database", "Append a linked database to a document. Specify saved view IDs to choose their order.", z.object({
+    pageId: id, databaseId: id, viewIds: z.array(z.string().min(1).max(100)).min(1).max(30).optional(),
+  }), async (user, { pageId, databaseId, viewIds }) => {
+    const [host, source] = await Promise.all([scopedPage(user, pageId), getDatabase(user, databaseId)]);
+    if (host.workspace_id !== source.workspaceId) throw new HttpError(400, "The document and database must be in the same workspace.");
+    const ids = viewIds ? [...new Set(viewIds)] : source.views.map((view) => view.id);
+    const selected = ids.map((id) => {
+      const view = source.views.find((view) => view.id === id);
+      if (!view) throw new HttpError(404, "View not found.");
+      return view;
+    });
+    const blockId = randomUUID();
+    const html = jsonHtml({ type: "doc", content: [{
+      type: "linkedDatabase", attrs: { id: blockId, source: databaseId, views: JSON.stringify(selected), version: "1" },
+    }] });
+    return { ...await appendHtmlToPage(user, { pageId, html }), blockId };
+  }, { write: true }),
+  tool("set_home_page", "Set or clear the signed-in user's home page for this workspace.", z.object({
+    workspaceId: id, pageId: id.nullable(),
+  }), async (user, { workspaceId, pageId }) => {
+    const { layout } = await homeLayout(user, workspaceId);
+    await command(user, { action: "home.save", workspaceId, layout: { ...layout, pageId: pageId ?? undefined } });
+    return { workspaceId, pageId };
+  }, { write: true }),
   {
     ...shared("update_page"),
     description: "Update a page title, icon or Markdown. Use section, startBlock and endBlock, or afterBlock to edit part of it. Blocks are IDs or zero-based top-level positions. Use the revision from read_page.",
@@ -210,6 +238,23 @@ const tools = [
       : [...current.views, args.view];
     const schema = await configureDatabase(user, { databaseId: args.databaseId, version: args.version ?? current.version, views: views as z.infer<typeof view>[] });
     return { id: args.view.id, databaseId: args.databaseId, version: schema.version, url: schema.url + "&view=" + encodeURIComponent(args.view.id) };
+  }, { write: true }),
+  tool("save_record_template", "Save a record as a template, optionally making it the database default.", z.object({
+    databaseId: id, recordId: id, name: z.string().trim().min(1).max(120), makeDefault: z.boolean().optional(),
+  }), async (user, { databaseId, recordId, name, makeDefault }) => {
+    const template = await command(user, { action: "row.template.save", pageId: databaseId, rowId: recordId, name }) as { id: string };
+    if (makeDefault)
+      await command(user, { action: "row.template.default", pageId: databaseId, templateId: template.id, enabled: true });
+    return { databaseId, templateId: template.id };
+  }, { write: true }),
+  tool("set_database_automation", "Create or update a database automation by its ID, including a schedule that creates records from a template.", z.object({
+    databaseId: id, automation: automationSchema.omit({ createdBy: true, since: true, workflow: true }),
+  }), async (user, { databaseId, automation }) => {
+    await scopedPage(user, databaseId);
+    const { settings } = await database(databaseId);
+    const automations = [...(settings?.automations ?? []).filter((rule) => rule.id !== automation.id), automation];
+    await command(user, { action: "database.settings", pageId: databaseId, settings: { automations } });
+    return { databaseId, automationId: automation.id };
   }, { write: true }),
   tool("query_database", "Query records with paging, a saved view, structured filters, sort rules and a selection of fields.", z.object({
     databaseId: id,
