@@ -7,7 +7,7 @@ import { command, database, pageData } from "./api";
 import { blockPreview } from "./block-links";
 import { field, view } from "./database-schema";
 import { filterGroupSchema } from "./database-filters";
-import { automationSchema } from "./database-settings-schema";
+import { automationSchema, type Automation } from "./database-settings-schema";
 import { all, one } from "./db";
 import { jsonHtml } from "./document-server";
 import { requirePlaintext } from "./e2ee-server";
@@ -426,6 +426,9 @@ export async function callDesktopTool(user: Identity, scope: DesktopScope, tool:
     throw new HttpError(400, "Specify a database in this connection's space.");
   for (const key of ["pageId", "databaseId", "parentId", "beforeId", "afterId"])
     if (typeof args[key] === "string" && !(key === "pageId" && ["create_page", "create_database"].includes(tool.name))) await checkDesktopPageScope(scope, args[key]);
+  if (tool.name === "set_database_automation")
+    for (const action of (args.automation as Automation).actions)
+      if (action.type === "task" && action.database) await checkDesktopPageScope(scope, action.database);
   const result = await tool.run(user, args as never);
   const object = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : { result: result ?? { ok: true } };
   if (tool.name === "resolve_link") await checkDesktopScope(scope, { workspace_id: String(object.workspaceId), space_id: String(object.spaceId) });
