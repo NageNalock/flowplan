@@ -17,7 +17,7 @@ import {
   type DiffLimit,
 } from "./text-diff";
 import { cellText } from "./cell-text";
-import type { Field, Identity } from "./types";
+import type { Field, Identity, Page } from "./types";
 import { leaderDuty } from "./cluster/leader";
 import { workersPaused } from "./instance-read-only";
 
@@ -98,6 +98,38 @@ function databaseChanges(before: DatabaseState, after: DatabaseState) {
   return changes;
 }
 
+async function snapshotHtml(pageId: string, snapshotId: string) {
+  const saved = await one<{ html: string | null }>("SELECT html FROM snapshots WHERE id=? AND page_id=?", snapshotId, pageId);
+  if (!saved) throw new HttpError(404, "Version nicht gefunden.");
+  return saved.html || "";
+}
+async function databaseVersionReader(user: Identity, page: Page) {
+  const visible = await rowRoleResolver(user, page);
+  // Fields hidden from the caller now or at the time of the saved version.
+  const hiddenNow = await hiddenFieldsFor(user, page);
+  const withoutHidden = async (state: DatabaseState): Promise<DatabaseState> => {
+    const hidden = new Set([...hiddenNow, ...await hiddenFieldsFor(user, page, state.database.fields)]);
+    return hidden.size
+      ? {
+          database: { fields: state.database.fields.filter((f) => !hidden.has(f.id)) },
+          rows: state.rows.map((r) => ({ id: r.id, cells: stripCells(r.cells, hidden) })),
+        }
+      : state;
+  };
+  const parse = async (html: string): Promise<DatabaseState> => {
+    const parsed = JSON.parse(html || "{}") as Partial<DatabaseState>;
+    return await withoutHidden({
+      database: { fields: parsed.database?.fields || [] },
+      rows: (parsed.rows || []).filter((r) => visible(r)).map((r) => ({ id: r.id, cells: r.cells })),
+    });
+  };
+  return { visible, withoutHidden, parse };
+}
+export async function databaseVersion(user: Identity, page: Page, snapshotId: string) {
+  const { parse } = await databaseVersionReader(user, page);
+  return await parse(await snapshotHtml(page.id, snapshotId));
+}
+
 // Changes from a saved version to the current state of the page, or to
 // another saved version (`against`).
 export async function snapshotChanges(
@@ -108,37 +140,9 @@ export async function snapshotChanges(
 ): Promise<DocumentChanges | { kind: "database"; changes: DatabaseChanges }> {
   const page = await requirePage(user, pageId);
   await requireUnlocked(user, page);
-  const load = async (sid: string) => {
-    const found = await one<{ html: string | null }>(
-      "SELECT html FROM snapshots WHERE id=? AND page_id=?",
-      sid,
-      page.id,
-    );
-    if (!found) throw new HttpError(404, "Version nicht gefunden.");
-    return found.html || "";
-  };
-  const before = await load(snapshotId);
+  const before = await snapshotHtml(page.id, snapshotId);
   if (page.kind === "database") {
-    // Records hidden by their permissions stay out of the comparison.
-    const visible = await rowRoleResolver(user, page);
-    // Properties hidden from this person (now or in that version) as well.
-    const hiddenNow = await hiddenFieldsFor(user, page);
-    const withoutHidden = async (state: DatabaseState): Promise<DatabaseState> => {
-      const hidden = new Set([...hiddenNow, ...await hiddenFieldsFor(user, page, state.database.fields)]);
-      return hidden.size
-        ? {
-            database: { ...state.database, fields: state.database.fields.filter((f) => !hidden.has(f.id)) },
-            rows: state.rows.map((r) => ({ ...r, cells: stripCells(r.cells, hidden) })),
-          }
-        : state;
-    };
-    const parse = async (html: string): Promise<DatabaseState> => {
-      const parsed = JSON.parse(html || "{}") as Partial<DatabaseState>;
-      return await withoutHidden({
-        database: parsed.database || { fields: [] },
-        rows: (parsed.rows || []).filter((r) => visible(r)),
-      });
-    };
+    const { visible, withoutHidden, parse } = await databaseVersionReader(user, page);
     const current = async (): Promise<DatabaseState> => ({
       database: {
         fields: JSON.parse(
@@ -164,12 +168,12 @@ export async function snapshotChanges(
       kind: "database",
       changes: databaseChanges(
         await parse(before),
-        against ? (await parse(await load(against))) : (await withoutHidden(await current())),
+        against ? (await parse(await snapshotHtml(page.id, against))) : (await withoutHidden(await current())),
       ),
     };
   }
   const after = against
-    ? (await load(against))
+    ? (await snapshotHtml(page.id, against))
     : (await one<{ html: string }>(
         "SELECT html FROM documents WHERE page_id=?",
         page.id,

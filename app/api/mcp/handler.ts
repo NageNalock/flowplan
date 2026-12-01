@@ -40,7 +40,7 @@ const reply = (status: number, body?: unknown, headers: Record<string, string> =
 const rpcError = (status: number, code: number, message: string, headers?: Record<string, string>) =>
   reply(status, { jsonrpc: "2.0", id: null, error: { code, message } }, headers);
 
-async function readBody(req: Request) {
+export async function readMcpBody(req: Request) {
   if (Number(req.headers.get("content-length") || 0) > MAX_BODY) throw new HttpError(413, "Request too large.");
   const reader = req.body?.getReader();
   const chunks: Uint8Array[] = [];
@@ -76,7 +76,7 @@ async function handlePOST(req: Request) {
   }
   let input: unknown;
   try {
-    input = JSON.parse(await readBody(req));
+    input = JSON.parse(await readMcpBody(req));
   } catch (e) {
     if (e instanceof HttpError) return rpcError(e.status, -32600, e.message);
     return rpcError(400, -32700, "Parse error.");

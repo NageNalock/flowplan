@@ -66,6 +66,7 @@ import * as issueSync from "../issue-sync/handler";
 import * as maintenance from "../maintenance/handler";
 import * as markdownExport from "../markdown-export/handler";
 import * as mcp from "../mcp/handler";
+import * as desktopMcp from "../mcp/desktop/handler";
 import * as meetingsPath from "../meetings/[[...path]]/handler";
 import * as messengers from "../messengers/handler";
 import * as metrics from "../metrics/handler";
@@ -157,6 +158,7 @@ const routes = apiRoutes([
   ["maintenance", maintenance],
   ["markdown-export", markdownExport],
   ["mcp", mcp],
+  ["mcp/desktop", desktopMcp],
   ["meetings/[[...path]]", meetingsPath],
   ["messengers", messengers],
   ["metrics", metrics],

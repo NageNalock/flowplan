@@ -31,9 +31,9 @@ import { cellText } from "./cell-text";
 import { exportMarkdown } from "./markdown-export";
 import { htmlToMarkdown, type MarkdownContext } from "./markdown";
 import { markdownToHtml } from "./markdown-import";
-import { cleanHtml, htmlState, htmlJson } from "./document-server";
+import { cleanHtml, htmlState, htmlJson, jsonHtml } from "./document-server";
 import { rewriteSchema } from "./document-rewrite";
-import { searchWorkspace, MARK_START, MARK_END } from "./search-index";
+import { searchWorkspace, MARK_START, MARK_END, SEARCH_LIMIT } from "./search-index";
 import { libraryOverview, searchLibrary, spaceLibrary } from "./library-server";
 import { listCollections, runCollection } from "./collections";
 import { extractTasks, myTasks, taskKey } from "./doc-tasks";
@@ -60,7 +60,7 @@ type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean
 class Parts {
   constructor(readonly texts: string[]) {}
 }
-type Tool = {
+export type Tool = {
   name: string;
   title: string;
   description: string;
@@ -103,7 +103,7 @@ function clip(text: string) {
     : text;
 }
 const json = (value: unknown) => clip(JSON.stringify(value, null, 2));
-const pageLink = (id: string) => `${appUrl().replace(/\/$/, "")}/#page=${id}`;
+export const pageLink = (id: string) => `${appUrl().replace(/\/$/, "")}/#page=${id}`;
 
 // ---- Reading ----
 
@@ -143,7 +143,7 @@ async function readablePages(user: Identity, workspaceId: string) {
 }
 async function listPages(
   user: Identity,
-  args: { workspaceId: string; spaceId?: string; parentId?: string },
+  args: { workspaceId: string; spaceId?: string; parentId?: string | null; offset?: number; limit?: number },
 ) {
   await requireMember(user, args.workspaceId);
   // Like resources/list: no titles from a journal behind a PIN (or an
@@ -155,8 +155,9 @@ async function listPages(
       (!args.spaceId || p.space_id === args.spaceId) &&
       (args.parentId === undefined || p.parent_id === args.parentId),
   );
+  const end = (args.offset ?? 0) + (args.limit ?? 500);
   return {
-    pages: pages.slice(0, 500).map((p) => ({
+    pages: pages.slice(args.offset ?? 0, end).map((p) => ({
       id: p.id,
       title: p.title,
       kind: p.kind,
@@ -168,7 +169,8 @@ async function listPages(
       updatedAt: p.updated_at,
       url: pageLink(p.id),
     })),
-    truncated: pages.length > 500,
+    truncated: pages.length > end,
+    ...(args.limit !== undefined ? { total: pages.length, nextOffset: end < pages.length ? end : null } : {}),
   };
 }
 async function readable(user: Identity, pageId: string) {
@@ -243,9 +245,46 @@ async function readPage(user: Identity, args: { pageId: string }) {
   }
   return new Parts([markdown, JSON.stringify(facts, null, 2)]);
 }
+
+// The desktop tools use structured output and can read a part of a document
+// without sending the rest of its text to the caller.
+export async function readDesktopPage(user: Identity, args: {
+  pageId: string; scope?: "full" | "outline" | "section" | "range"; section?: string; occurrence?: number;
+  startBlock?: string | number; endBlock?: string | number; offset?: number; limit?: number;
+}) {
+  const page = await readable(user, args.pageId);
+  const value = {
+    id: page.id, title: page.title, kind: page.kind, url: pageLink(page.id),
+    workspaceId: page.workspace_id, spaceId: page.space_id, parentId: page.parent_id, parentRowId: page.parent_row_id,
+    icon: page.icon, cover: page.cover, updatedAt: page.updated_at,
+  };
+  if (page.kind !== "document") return value;
+  const stored = await storedDocument(page.id);
+  const doc = documentNode(stored);
+  const headings = sectionHeadings(doc);
+  const blocks = Array.from({ length: doc.childCount }, (_, index) => {
+    const block = doc.child(index);
+    return { index, id: block.attrs.blockId as string | null, type: block.type.name, ...(block.type.name === "heading" ? { text: block.textContent } : {}) };
+  });
+  const facts = { ...value, revision: revisionOf(page, stored), headings, blocks };
+  if (args.scope === "outline") return facts;
+  let content: PMNode = doc;
+  if (args.scope === "section") {
+    const { heading, end } = sectionRange(doc, args.section || "", args.occurrence);
+    content = doc.type.create(doc.attrs, childrenOf(doc).slice(heading.child, end));
+  }
+  if (args.scope === "range") {
+    const { start, end } = blockRange(doc, args.startBlock, args.endBlock);
+    content = doc.type.create(doc.attrs, childrenOf(doc).slice(start, end));
+  }
+  const markdown = htmlToMarkdown(content === doc ? stored.html : jsonHtml(content.toJSON()), plainLinks);
+  const offset = args.offset ?? 0;
+  const end = offset + (args.limit ?? MAX_TEXT);
+  return { ...facts, markdown: markdown.slice(offset, end), truncated: end < markdown.length, nextOffset: end < markdown.length ? end : null };
+}
 // Plain links only; links to other pages and files stay addresses that need
 // a sign-in, nothing is resolved for the client.
-const plainLinks: MarkdownContext = {
+export const plainLinks: MarkdownContext = {
   url(raw) {
     try {
       const url = new URL(raw, appUrl());
@@ -306,7 +345,7 @@ function recordProperties(cells: Record<string, unknown>, fields: Field[], peopl
 }
 export async function queryDatabase(
   user: Identity,
-  args: { databaseId: string; query?: string; viewId?: string; limit?: number; offset?: number },
+  args: { databaseId: string; query?: string; viewId?: string; limit?: number; offset?: number; fields?: string[]; filterGroup?: View["filterGroup"]; sorts?: View["sorts"]; structured?: boolean },
 ) {
   const { page, schema } = await databaseOf(user, args.databaseId);
   const view: View = args.viewId
@@ -317,21 +356,28 @@ export async function queryDatabase(
     : ({ id: "", name: "", type: "table", filters: [], sorts: [] } as unknown as View);
   const offset = args.offset || 0,
     limit = args.limit || 50;
+  const selected = args.fields;
+  const fields = selected ? schema.fields.filter((f) => selected.includes(f.id) || selected.includes(f.name)) : schema.fields;
   // Filters and sorts on the server, only the requested page computed
   // (lib/database-query.ts: the answer of queryRows() over every record).
-  const found = await queryDatabaseRows(user, page, schema.fields, view, { query: (args.query || "").slice(0, 200), offset, limit });
+  const found = await queryDatabaseRows(user, page, schema.fields, {
+    ...view,
+    ...(args.filterGroup ? { filterGroup: args.filterGroup, filters: [] } : {}),
+    ...(args.sorts ? { sorts: args.sorts } : {}),
+  }, { query: (args.query || "").slice(0, 200), offset, limit });
   const people = new Map((await members(page.workspace_id)).map((m) => [m.id, m.name]));
   return {
     database: { id: page.id, title: page.title, url: pageLink(page.id) },
-    fields: schema.fields.map(fieldInfo),
+    fields: fields.map((field, index) => fieldInfo(field, index, schema.fields)),
     views: schema.views.map((v) => ({ id: v.id, name: v.name, type: v.type })),
     total: found.total,
     offset,
+    ...(args.structured ? { nextOffset: offset + limit < found.total ? offset + limit : null } : {}),
     records: found.rows.map((r) => ({
       id: r.id,
       version: r.version,
       title: cellText(r.cells[schema.fields[0]?.id]) || "",
-      properties: recordProperties(r.cells, schema.fields, people),
+      properties: recordProperties(r.cells, fields, people),
       updatedAt: r.updated_at,
     })),
   };
@@ -361,14 +407,13 @@ async function getRecord(user: Identity, args: { databaseId: string; recordId: s
     url: `${pageLink(page.id)}&row=${row.id}`,
   };
 }
-async function search(user: Identity, args: { workspaceId: string; query: string; kind?: string; spaceId?: string }) {
+async function search(user: Identity, args: { workspaceId: string; query: string; kind?: string; spaceId?: string; offset?: number; limit?: number }) {
   await requireMember(user, args.workspaceId);
   const marks = new RegExp(`[${MARK_START}${MARK_END}]`, "g");
+  const found = await searchWorkspace(user, args.workspaceId, args.query, { kind: args.kind as never, spaceId: args.spaceId });
+  const start = args.offset ?? 0, end = start + (args.limit ?? found.length);
   return {
-    results: (await searchWorkspace(user, args.workspaceId, args.query, {
-      kind: args.kind as never,
-      spaceId: args.spaceId,
-    })).map((r) => ({
+    results: found.slice(start, end).map((r) => ({
       kind: r.kind,
       pageId: r.id,
       recordId: r.rowId,
@@ -376,6 +421,7 @@ async function search(user: Identity, args: { workspaceId: string; query: string
       pageTitle: r.pageTitle,
       snippet: r.snippet.replace(marks, ""),
     })),
+    ...(args.limit !== undefined ? { nextOffset: end < found.length ? end : null, truncated: end < found.length || found.length >= SEARCH_LIMIT } : {}),
   };
 }
 // Collections (#86): saved queries, run with the person's own rights.
@@ -548,7 +594,7 @@ const plain = (text: string) => text.replace(/^#+\s*/, "").replace(/\s+/g, " ").
 // One section replaced: its heading and everything up to the next heading
 // of the same or a higher level. Markdown that starts with a heading
 // replaces the heading too; otherwise the heading stays.
-function replaceSection(doc: PMNode, added: PMNode, section: string, occurrence?: number) {
+function sectionRange(doc: PMNode, section: string, occurrence?: number) {
   const headings = sectionHeadings(doc);
   const wanted = section.replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
   let matches = headings.filter((h) => h.text === wanted);
@@ -561,6 +607,10 @@ function replaceSection(doc: PMNode, added: PMNode, section: string, occurrence?
     throw new HttpError(409, `The heading “${wanted}” appears ${matches.length} times. Pass occurrence (1 to ${matches.length}) to pick one. Its headings: ${headingList(headings)}`);
   const heading = matches[(occurrence ?? 1) - 1];
   const next = headings.find((h) => h.child > heading.child && h.level <= heading.level);
+  return { heading, end: next?.child ?? doc.childCount };
+}
+function replaceSection(doc: PMNode, added: PMNode, section: string, occurrence?: number) {
+  const { heading, end } = sectionRange(doc, section, occurrence);
   const children: PMNode[] = [];
   doc.forEach((child) => children.push(child));
   const replacement: PMNode[] = [];
@@ -568,9 +618,22 @@ function replaceSection(doc: PMNode, added: PMNode, section: string, occurrence?
   // Empty Markdown: nothing in the section's place (or below its heading).
   if (replacement.length === 1 && replacement[0].type.name === "paragraph" && !replacement[0].content.size) replacement.length = 0;
   const from = replacement[0]?.type.name === "heading" ? heading.child : heading.child + 1;
-  const content = [...children.slice(0, from), ...replacement, ...children.slice(next ? next.child : children.length)];
+  const content = [...children.slice(0, from), ...replacement, ...children.slice(end)];
   return doc.type.create(doc.attrs, content.length ? content : [doc.type.schema.nodes.paragraph.create()]);
 }
+function blockRange(doc: PMNode, start?: string | number, end = start) {
+  const index = (value: string | number | undefined) => {
+    if (typeof value === "number" && value >= 0 && value < doc.childCount) return value;
+    for (let i = 0; typeof value === "string" && i < doc.childCount; i++)
+      if (doc.child(i).attrs.blockId === value) return i;
+    throw new HttpError(404, "Document block not found. Read the page outline for its top-level blocks.");
+  };
+  const first = index(start);
+  const last = index(end);
+  if (last < first) throw new HttpError(400, "The end block must follow the start block.");
+  return { start: first, end: last + 1 };
+}
+const childrenOf = (doc: PMNode) => Array.from({ length: doc.childCount }, (_, i) => doc.child(i));
 async function updatePage(
   user: Identity,
   args: {
@@ -582,26 +645,44 @@ async function updatePage(
     section?: string;
     occurrence?: number;
     revision?: string;
+    startBlock?: string | number;
+    endBlock?: string | number;
+    afterBlock?: string | number;
   },
 ) {
+  const blockEdit = args.startBlock !== undefined || args.afterBlock !== undefined;
   if (args.markdown === undefined && args.title === undefined && args.icon === undefined)
     throw new HttpError(400, "Nothing to change: pass title, icon or markdown.");
-  if (args.markdown === undefined && (args.section !== undefined || args.mode !== undefined))
+  if (args.markdown === undefined && (args.section !== undefined || args.mode !== undefined || blockEdit))
     throw new HttpError(400, "section and mode need markdown.");
   if (args.section !== undefined && args.mode === "append")
     throw new HttpError(400, "section replaces one section; leave out mode \"append\".");
+  if (args.endBlock !== undefined && args.startBlock === undefined)
+    throw new HttpError(400, "endBlock requires startBlock.");
+  if (blockEdit && (args.section !== undefined || args.mode !== undefined || (args.startBlock !== undefined && args.afterBlock !== undefined)))
+    throw new HttpError(400, "Choose one edit location: section, range, insertion or document mode.");
   const page = await changeable(user, args.pageId);
   if (page.kind !== "document")
     throw new HttpError(400, "update_page changes documents only (use update_record for database records).");
   const stored = await storedDocument(page.id);
   if (args.revision !== undefined && args.revision !== revisionOf(page, stored)) throw staleRevision();
-  const mode = args.markdown === undefined ? undefined : args.section !== undefined ? "section" : args.mode || "replace";
+  const mode = args.markdown === undefined ? undefined : args.section !== undefined ? "section"
+    : blockEdit ? (args.afterBlock !== undefined ? "insert" : "range") : args.mode || "replace";
   if (args.markdown !== undefined) {
     const html = mcpMarkdownToHtml(args.markdown);
     const update =
       args.section !== undefined
         ? documentRewrite(stored.state, stored.html, (doc) => replaceSection(doc, htmlNode(html), args.section!, args.occurrence))
-        : documentUpdate(stored.state, stored.html, html, mode as "replace" | "append");
+        : blockEdit
+          ? documentRewrite(stored.state, stored.html, (doc) => {
+              const selector = args.afterBlock ?? args.startBlock;
+              const { start, end } = blockRange(doc, selector, args.endBlock ?? selector);
+              const children = childrenOf(doc);
+              const replacement = args.markdown?.trim() ? childrenOf(htmlNode(html)) : [];
+              const content = [...children.slice(0, args.afterBlock !== undefined ? end : start), ...replacement, ...children.slice(end)];
+              return doc.type.create(doc.attrs, content.length ? content : [doc.type.schema.nodes.paragraph.create()]);
+            })
+          : documentUpdate(stored.state, stored.html, html, mode as "replace" | "append");
     try {
       await command(user, {
         action: "document.sync",
@@ -808,20 +889,22 @@ async function setTask(
 }
 async function createPage(
   user: Identity,
-  args: { workspaceId: string; spaceId: string; parentId?: string; parentRowId?: string; title: string; kind?: string; markdown?: string },
+  args: { workspaceId: string; spaceId: string; parentId?: string; parentRowId?: string; title: string; kind?: string; markdown?: string; pageId?: string },
 ) {
   const kind = args.kind || "document";
   if (args.markdown && kind !== "document") throw new HttpError(400, "Inhalt nur für Dokumente.");
+  const exists = args.pageId && await one("SELECT id FROM pages WHERE id=?", args.pageId);
   const { id } = (await command(user, {
     action: "page.create",
     workspaceId: args.workspaceId,
     spaceId: args.spaceId,
     parentId: args.parentId,
     ...(args.parentRowId ? { parentRowId: args.parentRowId } : {}),
+    ...(args.pageId ? { pageId: args.pageId } : {}),
     title: args.title,
     kind,
   })) as { id: string };
-  if (args.markdown) await appendToPage(user, { pageId: id, markdown: args.markdown });
+  if (args.markdown && !exists) await appendToPage(user, { pageId: id, markdown: args.markdown });
   return { id, kind, url: pageLink(id) };
 }
 // Properties by name or id; people by e-mail or name, lists from one value.
@@ -845,6 +928,8 @@ async function cellPatch(user: Identity, page: Page, fields: Field[], input: Rec
     if (f.type === "aliases" && typeof value === "string") value = aliasList(value);
     if (["multiselect", "relation", "files"].includes(f.type) && typeof value === "string")
       value = value ? [value] : [];
+    if (f.type === "files" && Array.isArray(value))
+      value = value.map((file) => uuid.safeParse(file).success ? `/api/files/${file}` : file);
     if (f.type === "number" && typeof value === "string" && value.trim() && !Number.isNaN(Number(value)))
       value = Number(value);
     patch[f.id] = value;
@@ -853,15 +938,16 @@ async function cellPatch(user: Identity, page: Page, fields: Field[], input: Rec
 }
 async function createRecord(
   user: Identity,
-  args: { databaseId: string; properties: Record<string, unknown>; document?: string },
+  args: { databaseId: string; properties: Record<string, unknown>; document?: string; recordId?: string },
 ) {
   const page = await requirePage(user, args.databaseId, true);
   await requireUnlocked(user, page);
   if (page.kind !== "database") throw new HttpError(400, "Keine Datenbank.");
+  const exists = args.recordId && await one("SELECT id FROM rows WHERE id=? AND page_id=?", args.recordId, page.id);
   const cells = await cellPatch(user, page, (await readableDatabase(user, page, await database(page.id))).fields, args.properties);
-  const { id } = (await command(user, { action: "row.create", pageId: page.id, cells })) as { id: string };
+  const { id } = (await command(user, { action: "row.create", pageId: page.id, cells, ...(args.recordId ? { rowId: args.recordId } : {}) })) as { id: string };
   // The text takes the place of a default template's document.
-  if (args.document !== undefined)
+  if (args.document !== undefined && !exists)
     await writeRecordDocument(user, { databaseId: page.id, recordId: id, markdown: args.document });
   return { id, databaseId: page.id, url: `${pageLink(page.id)}&row=${id}` };
 }
@@ -1331,6 +1417,15 @@ const message = (e: unknown) =>
 // The feature a tool belongs to (#386): switched off for the instance, the
 // tool is left out of the list and refused.
 const moduleOf = (tool: Tool) => toolModule(tool.name) ?? (tool.ai ? "ai" : undefined);
+export const workspaceMcpTool = (name: string) => tools.find((tool) => tool.name === name);
+export const describeMcpTool = (tool: Tool) => ({
+  name: tool.name,
+  title: tool.title,
+  description: tool.description,
+  inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" })),
+  annotations: { title: tool.title, readOnlyHint: !tool.write, destructiveHint: !!tool.destructive, openWorldHint: !!tool.openWorld },
+});
+export const workspaceMcpModule = moduleOf;
 async function callTool(user: Identity, name: unknown, args: unknown): Promise<ToolResult> {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new RpcError(-32602, `Unknown tool: ${String(name)}`);
@@ -1409,13 +1504,7 @@ async function dispatch(user: Identity, method: string, params: Record<string, u
       return {
         tools: tools
           .filter((t) => may(user, t) && !off.includes(moduleOf(t)!))
-          .map((t) => ({
-            name: t.name,
-            title: t.title,
-            description: t.description,
-            inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(t.input, { io: "input" })),
-            annotations: { title: t.title, readOnlyHint: !t.write, destructiveHint: !!t.destructive, openWorldHint: !!t.openWorld },
-          })),
+          .map(describeMcpTool),
       };
     }
     case "tools/call":
