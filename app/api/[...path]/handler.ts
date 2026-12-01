@@ -145,6 +145,19 @@ import { userUnassignedTasks } from "@/lib/unassigned-tasks-pref";
 import { canAddPersonalTask, personalTaskPage } from "@/lib/personal-tasks";
 import { myTaskTarget, taskTargetDatabases } from "@/lib/my-task-target";
 import { homeAction, homeData, homeOptions } from "@/lib/home-widgets";
+import {
+  applyDailyTemplate,
+  bindDailyTodosToHome,
+  carryOverDailyTodos,
+  createDailyTodoDay,
+  dailyTodoMonth,
+  dailyTodoReview,
+  quickAddDailyTodo,
+  rollDailyTodoToday,
+  saveDailyCategories,
+  saveDailyTodoTemplate,
+  setupDailyTodos,
+} from "@/lib/daily-todos";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -322,6 +335,25 @@ async function handleGET(
     if (path.length === 2 && path[0] === "home" && path[1] === "options")
       return NextResponse.json(
         await homeOptions(user, { workspaceId: url.searchParams.get("workspace"), kind: url.searchParams.get("kind"), pageId: url.searchParams.get("page") }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    // Monthly summary + task previews for the Home Daily TODO Calendar.
+    if (path.length === 2 && path[0] === "daily-todos" && path[1] === "month")
+      return NextResponse.json(
+        await dailyTodoMonth(user, {
+          pageId: url.searchParams.get("pageId") || "",
+          month: url.searchParams.get("month") || "",
+          today: url.searchParams.get("today") || "",
+        }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    if (path.length === 2 && path[0] === "daily-todos" && path[1] === "review")
+      return NextResponse.json(
+        await dailyTodoReview(user, {
+          pageId: url.searchParams.get("pageId") || "",
+          from: url.searchParams.get("from") || "",
+          to: url.searchParams.get("to") || "",
+        }),
         { headers: { "Cache-Control": "no-store" } },
       );
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
@@ -1686,6 +1718,19 @@ async function handlePOST(
     }
     if (path.length === 2 && path[0] === "home" && path[1] === "action")
       return NextResponse.json(await homeAction(user, await req.json()), { headers: { "Cache-Control": "no-store" } });
+    // Home Daily TODO Calendar actions and atomic lazy rollover.
+    if (path.length === 2 && path[0] === "daily-todos") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path[1] === "setup") return NextResponse.json(await setupDailyTodos(user, await req.json()), noStore);
+      if (path[1] === "roll") return NextResponse.json(await rollDailyTodoToday(user, await req.json()), noStore);
+      if (path[1] === "day") return NextResponse.json(await createDailyTodoDay(user, await req.json()), noStore);
+      if (path[1] === "quick-add") return NextResponse.json(await quickAddDailyTodo(user, await req.json()), noStore);
+      if (path[1] === "carry-over") return NextResponse.json(await carryOverDailyTodos(user, await req.json()), noStore);
+      if (path[1] === "apply-template") return NextResponse.json(await applyDailyTemplate(user, await req.json()), noStore);
+      if (path[1] === "template") return NextResponse.json(await saveDailyTodoTemplate(user, await req.json()), noStore);
+      if (path[1] === "categories") return NextResponse.json(await saveDailyCategories(user, await req.json()), noStore);
+      if (path[1] === "bind-home") return NextResponse.json(await bindDailyTodosToHome(user, await req.json()), noStore);
+    }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")
       return NextResponse.json(await registerPlugin(user, await req.json()));

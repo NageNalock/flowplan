@@ -2098,22 +2098,6 @@ export default function WorkspaceApp({
     if (keepNav && location.hash !== `#${s}`) keepNavOnce.current = true;
     location.hash = s;
   }
-  function homePlace(state: Bootstrap) {
-    const id = state.home?.layout.pageId;
-    return id && state.pages.some((page) => page.id === id && !page.deleted_at && !page.template_draft)
-      ? `page=${id}`
-      : "home";
-  }
-  const homeTarget = homePlace(boot);
-  const atHome = screen === "home" || (screen === "page" && homeTarget === `page=${pageId}`);
-  function goHome() {
-    const place = homePlace(bootRef.current);
-    if (place === "home") go("home");
-    else if (!toPlace(place)) {
-      setMobile(false);
-      location.hash = place;
-    }
-  }
   // The library's start with all shelves (#library).
   function openLibraryHome() {
     setLibraryPlace(null);
@@ -2132,18 +2116,17 @@ export default function WorkspaceApp({
       setTheme(choice);
     });
     const navigate = () => {
-      const fragment = location.hash.slice(1) || homePlace(bootRef.current);
+      const fragment = location.hash.slice(1);
       // The address changed by a workspace switch in the sidebar: the
       // drawer on phones stays open (go, goStart).
       const keepNav = keepNavOnce.current;
       keepNavOnce.current = false;
       if (fragment.startsWith("page=")) {
-        const target = parsePageLocation(fragment);
+        const target = parsePageLocation(location.hash);
         if (!target) {
           notifyError(t("Dieser Seitenlink ist ungültig.", "This page link is invalid."));
           return;
         }
-        if (!location.hash) window.history.replaceState(window.history.state, "", `#${fragment}`);
         if (currentId.current !== target.pageId || screenRef.current !== "page")
           void openPage(target.pageId, target, keepNav);
         // A block link (#88): scroll to the block, which flashes; the block
@@ -3197,9 +3180,8 @@ export default function WorkspaceApp({
     go("home");
   }
   function goStart(b: Bootstrap, keepNav: boolean) {
-    const active = tabsRef.current.switchTo(b.workspace.id, validPlaceIn(b.pages, !!b.user.isAdmin));
-    const place = active && active !== "home" ? active : homePlace(b);
-    if (place === "home") return go("home", keepNav);
+    const place = tabsRef.current.switchTo(b.workspace.id, validPlaceIn(b.pages, !!b.user.isAdmin));
+    if (!place || place === "home") return go("home", keepNav);
     if (location.hash !== `#${place}`) {
       if (keepNav) keepNavOnce.current = true;
       location.hash = place;
@@ -4300,7 +4282,7 @@ export default function WorkspaceApp({
         ? [{ label: t("Instanz einrichten", "Set up the instance"), keywords: t("admin status ampel mail sso sicherung backup ki https", "admin status ampel mail sso sicherung backup ki https traffic light setup backup ai"), icon: Compass, run: () => { setOnboardingStep("setup"); setOnboarding(true); } }]
         : []),
       { label: t("Vorlagen öffnen", "Open templates"), keywords: "template galerie", icon: SquaresFour, run: () => setTemplates(true) },
-      { label: t("Zur Startseite", "Go to home"), keywords: "home start", icon: House, run: goHome },
+      { label: t("Zur Startseite", "Go to home"), keywords: "home start", icon: House, run: () => go("home") },
       {
         label: t("Startseite anpassen", "Customize home page"),
         keywords: t("widgets anordnen personalisieren dashboard", "widgets anordnen personalisieren dashboard arrange personalize customize home"),
@@ -4645,11 +4627,11 @@ export default function WorkspaceApp({
       <aside className="sidebar" tabIndex={mobile ? -1 : undefined} aria-label={mobile ? t("Navigation", "Navigation") : undefined}>
         <div className="sidebar-top">
           <a
-            href={`#${homeTarget}`}
+            href="#home"
             className="brand"
             onClick={(e) => {
               e.preventDefault();
-              goHome();
+              go("home");
             }}
           >
             <BrandMark size={28} />
@@ -4782,10 +4764,10 @@ export default function WorkspaceApp({
               </button>
             )}
             <button title={navCompact ? t("Startseite", "Home") : undefined}
-              className={atHome ? "selected" : ""}
+              className={screen === "home" ? "selected" : ""}
               data-open-place=""
-              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace(homeTarget, openModeOf(e))) && goHome()}
-              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace(homeTarget, openModeOf(e))}
+              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace("home", openModeOf(e))) && go("home")}
+              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace("home", openModeOf(e))}
             >
               <House size={19} />
               <span className="main-nav-label">{t("Startseite", "Home")}</span>
@@ -5420,7 +5402,7 @@ export default function WorkspaceApp({
               forwardHint={keyHints.visible ? preferredCombo("forward", mac) : ""}
               describe={describeStep}
             />
-            <a className="breadcrumb-workspace" href={`#${homeTarget}`}>{boot.workspace.name}</a>
+            <a className="breadcrumb-workspace" href="#home">{boot.workspace.name}</a>
             <span className="breadcrumb-divider">/</span>
             {screen === "page" && data ? (
               <PageBreadcrumb
@@ -6002,7 +5984,7 @@ export default function WorkspaceApp({
           aria-labelledby={tabBars && tabs.layout ? `tab-${tabs.layout.frames[0].active}` : undefined}
         >
           {screen === "home" && !routeSettled && <RoutePendingPlaceholder />}
-          {screen === "home" && (routeSettled || homeTarget === "home") && (
+          {screen === "home" && (
             <HomeScreen
               boot={boot}
               pages={activePages}
@@ -7901,12 +7883,12 @@ export default function WorkspaceApp({
       {/* "Hide keyboard" for text fields outside the editors, dialogs included. */}
       <HideKeyboardButton />
       <MobileTabBar
-        active={mobile ? null : atHome ? "home" : screen === "inbox" ? "inbox" : null}
+        active={mobile ? null : screen === "home" ? "home" : screen === "inbox" ? "inbox" : null}
         unread={unreadNotifications}
         newTasks={screen === "tasks" ? 0 : boot.newTasks || 0}
         menuOpen={mobile}
         hidden={keyboardOpen || (focusMode && screen === "page")}
-        onHome={goHome}
+        onHome={() => go("home")}
         onSearch={() => {
           setMobile(false);
           openSearch();

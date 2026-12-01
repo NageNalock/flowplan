@@ -282,6 +282,8 @@ import { BlockColorAttribute } from "@/lib/block-colors";
 import { blockForInsert, blockRange, emptyBlockNear } from "@/lib/document-blocks";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { ListTidy, TabStaysInText } from "@/lib/list-tidy";
+import { DailyOutline, syncDailyOutline, type DailyOutlineConfig } from "@/lib/daily-outline";
+import type { EditorView } from "@tiptap/pm/view";
 import { MarkdownSourceView } from "./markdown-source";
 import { PageLinkIcons } from "./page-link-icons";
 import { IssueLinkStates, issueStateLabel } from "./issue-links";
@@ -343,6 +345,9 @@ export default function DocumentEditor({
   draft,
   captionNumbers = false,
   toolbarInPlace = false,
+  hideToolbar = false,
+  dailyOutline = null,
+  onEditorView,
 }: {
   // The page numbers the captions of images, tables and code blocks.
   captionNumbers?: boolean;
@@ -350,6 +355,11 @@ export default function DocumentEditor({
   // stays in place until one writes in it (an opened record's docks at the
   // bottom edge like a document's, app/globals.css, #648).
   toolbarInPlace?: boolean;
+  // Hide the static formatting toolbar (e.g. inside the compact daily TODO peek drawer).
+  hideToolbar?: boolean;
+  // Optional infinite-depth Daily TODO Outliner mode (grouped categories, folding, zoom/hoist).
+  dailyOutline?: DailyOutlineConfig | null;
+  onEditorView?: (view: EditorView | null) => void;
   // A journal day that is only a draft (lib/journal-days.ts): nothing is
   // stored until the person changes something; then ensure() creates the
   // day under this page id and generation (false: it opens another page).
@@ -389,6 +399,8 @@ export default function DocumentEditor({
   const locale = useLocale();
   const readOnlyHintRef = useRef(readOnlyHint);
   readOnlyHintRef.current = readOnlyHint;
+  const dailyOutlineRef = useRef<DailyOutlineConfig | null>(dailyOutline ?? null);
+  dailyOutlineRef.current = dailyOutline ?? null;
   // On a phone the toolbar docks above the on-screen keyboard; a button at
   // its end closes the keyboard to see what it covered (#120).
   const keyboardOpen = useSoftKeyboard();
@@ -935,6 +947,7 @@ export default function DocumentEditor({
         PlainNewLine,
         TaskList,
         FlowTaskItem.configure({ nested: true, translate: t, onStatusMenu: (pos, anchor) => setStatusMenu({ pos, anchor }), readOnlyHint: () => readOnlyHintRef.current || t("Nicht änderbar", "Cannot be changed") }),
+        DailyOutline.configure({ getConfig: () => dailyOutlineRef.current }),
         ListTidy,
         // Last of the Tab handlers: Tab never leaves the text (#254).
         TabStaysInText,
@@ -1357,6 +1370,15 @@ export default function DocumentEditor({
   useEffect(() => {
     if (editor && !editor.isDestroyed) refreshCaptions(editor.view);
   }, [editor, numberCaptions]);
+  useEffect(() => {
+    if (editor && !editor.isDestroyed && dailyOutline) syncDailyOutline(editor.view);
+  }, [editor, dailyOutline]);
+  useEffect(() => {
+    if (!onEditorView) return;
+    if (editor && !editor.isDestroyed) onEditorView(editor.view);
+    else onEditorView(null);
+    return () => onEditorView(null);
+  }, [editor, onEditorView]);
   // The caret follows the keyboard as it comes up and moves (#181).
   useEffect(() => {
     if (!editor || editor.isDestroyed || !editable || !keyboardOpen) return;
@@ -3148,7 +3170,7 @@ export default function DocumentEditor({
       }
     >
       <div className={`document-writing-surface${suggesting && editable ? " suggesting" : ""}`}>
-        {editable && !embedded && !source && toolbarShown && (
+        {editable && !embedded && !source && toolbarShown && !hideToolbar && (
           <div
             // An opened record's toolbar docks at the bottom edge on a
             // phone like a document's (app/globals.css, #648).

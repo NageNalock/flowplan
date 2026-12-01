@@ -16,7 +16,7 @@ import { readableDatabase } from "./field-access";
 import { inlineThreads } from "./inline-comments";
 import { commentAnchorSchema } from "./inline-comment-types";
 import { requireUnlocked } from "./journal-extras";
-import { homeLayout } from "./home-layout";
+import { bindDailyTodosToHome } from "./daily-todos";
 import {
   appendHtmlToPage, describeMcpTool, pageLink, plainLinks, queryDatabase, readDesktopPage, thirdPartyAnswer, workspaceMcpModule, workspaceMcpTool, type Tool,
 } from "./mcp";
@@ -175,12 +175,11 @@ const tools = [
     }] });
     return { ...await appendHtmlToPage(user, { pageId, html }), blockId };
   }, { write: true }),
-  tool("set_home_page", "Set or clear the signed-in user's home page for this workspace.", z.object({
-    workspaceId: id, pageId: id.nullable(),
-  }), async (user, { workspaceId, pageId }) => {
-    const { layout } = await homeLayout(user, workspaceId);
-    await command(user, { action: "home.save", workspaceId, layout: { ...layout, pageId: pageId ?? undefined } });
-    return { workspaceId, pageId };
+  tool("set_home_daily_todos", "Bind a daily TODO calendar database to the signed-in user's home screen.", z.object({
+    workspaceId: id, databaseId: id, title: z.string().trim().min(1).max(60).optional(), replaceDefault: z.boolean().optional(),
+  }), async (user, { workspaceId, databaseId, title, replaceDefault }) => {
+    await bindDailyTodosToHome(user, { workspaceId, pageId: databaseId, title, replaceDefault });
+    return { workspaceId, databaseId };
   }, { write: true }),
   {
     ...shared("update_page"),

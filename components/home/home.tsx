@@ -196,15 +196,17 @@ export default function HomeScreen(props: HomeProps) {
     reload,
     saveNote,
     saveConfig,
+    onHome,
   };
   if (!layout) return null;
   const look = layout.appearance;
   const cover = headerStyle(look.header);
   const hasGreeting = layout.widgets.some((w) => w.kind === "greeting");
+  const hasDailyHero = layout.widgets.some((w) => w.kind === "dailyTodos" && w.size === "full");
   return (
     <HomeEnvContext.Provider value={env}>
       <div className={`home-screen bg-${look.background}`}>
-        <div className={`home-content density-${look.density} width-${look.width}${editing ? " editing" : ""}`}>
+        <div className={`home-content density-${look.density} width-${look.width}${hasDailyHero ? " has-daily-hero" : ""}${editing ? " editing" : ""}`}>
           {editing && draft ? (
             <ViewBoundary>
             <HomeEditor

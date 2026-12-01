@@ -478,6 +478,8 @@ export const FlowTaskItem = TaskItem.extend<FlowTaskItemOptions>({
         box.indeterminate = status === "progress";
         // Stored as cancelled, ticked as the state it shows.
         if (on) box.checked = status === "done" || status === "cancelled";
+        if (node.attrs.category) view.dom.setAttribute("data-category", String(node.attrs.category));
+        else view.dom.removeAttribute("data-category");
         sync();
       };
       describe(props.node);
@@ -620,7 +622,8 @@ export const FlowTaskItem = TaskItem.extend<FlowTaskItemOptions>({
           $from.node(depth).type.name === this.name &&
           $from.index(depth) === 0
         ) {
-          const item = this.type.createAndFill();
+          const cat = depth === 2 && $from.node(depth).attrs.category ? $from.node(depth).attrs.category : null;
+          const item = this.type.createAndFill(cat ? { category: cat } : undefined);
           if (item) {
             view.dispatch(state.tr.insert($from.before(depth), item).scrollIntoView());
             return true;
@@ -715,6 +718,18 @@ export const FlowTaskItem = TaskItem.extend<FlowTaskItemOptions>({
         },
         renderHTML: (attributes) =>
           attributes.due ? { "data-due": attributes.due } : {},
+      },
+      // Daily TODO area/category (e.g. "work", "life", "study") on top-level tasks;
+      // nested subtasks inherit their top-level ancestor's category.
+      category: {
+        default: null,
+        keepOnSplit: true,
+        parseHTML: (element) => {
+          const value = element.getAttribute("data-category");
+          return value && /^[a-z0-9_-]{1,40}$/i.test(value) ? value : null;
+        },
+        renderHTML: (attributes) =>
+          attributes.category ? { "data-category": attributes.category } : {},
       },
     };
   },

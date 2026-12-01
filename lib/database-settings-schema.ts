@@ -6,6 +6,7 @@ import { filterSchema } from "./database-filters";
 import type { Field } from "./types";
 import { cleanNotifyMessage } from "./notify-text";
 import { studySettingsSchema } from "./study-schema";
+import { dailyCategorySchema } from "./daily-categories";
 
 const fid = z.string().min(1).max(500);
 const optionValue = z.string().max(100);
@@ -164,6 +165,10 @@ export const settingsSchema = z.object({
         .optional(),
     })
     .optional(),
+  // Last date lazily auto-rolled by the Home Daily TODO Calendar (prevents re-creating if intentionally deleted).
+  dailyRolloverDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  // Custom categories (Areas) for the Home Daily TODO Calendar (e.g. Work / Life / Study).
+  dailyCategories: z.array(dailyCategorySchema).max(16).optional(),
 });
 export type DatabaseSettings = z.infer<typeof settingsSchema>;
 

@@ -42,8 +42,10 @@ import { useCaptureTargets } from "../capture-target";
 import { Select } from "../select";
 import type { Bootstrap, Page, PageKind } from "@/lib/types";
 import type { Locale } from "@/lib/i18n";
+import type { HomeState } from "@/lib/home-layout";
 import type { ActivityPeriod, HomeWidget, WidgetConfig } from "@/lib/home-layout-schema";
 import type { ActivityFigure, MyActivity } from "@/lib/my-activity";
+import { DailyTodosWidget } from "./daily-todos-widget";
 import { widgetIcon, widgetName } from "./meta";
 import { clockTime, dayHeading, greeting, hours, longDate, relativeTime } from "./format";
 
@@ -74,6 +76,7 @@ export type HomeEnv = {
   saveNote: (widgetId: string, text: string) => void;
   // A setting changed on the widget itself (lib/home-layout.ts saveHomeConfig).
   saveConfig: (widgetId: string, config: Record<string, unknown>) => void;
+  onHome: (home: HomeState) => void;
 };
 export const HomeEnvContext = createContext<HomeEnv | null>(null);
 const useEnv = () => useContext(HomeEnvContext)!;
@@ -115,7 +118,7 @@ export function kindLabel(kind: string, t: (de: string, en: string) => string) {
 
 // Widgets drawn without a card: they open the page or are a row of cards.
 export function plainWidget(widget: HomeWidget) {
-  if (widget.kind === "greeting" || widget.kind === "quick") return true;
+  if (widget.kind === "greeting" || widget.kind === "quick" || widget.kind === "dailyTodos") return true;
   if (widget.kind === "recent") return widget.config.style === "cards" || widget.size === "full";
   return widget.kind === "pages" && widget.size === "full";
 }
@@ -241,6 +244,8 @@ export function WidgetBody({ widget }: { widget: HomeWidget }) {
       return <NotesWidget widget={widget} config={widget.config} />;
     case "links":
       return <LinksWidget widget={widget} config={widget.config} />;
+    case "dailyTodos":
+      return <DailyTodosWidgetBody widget={widget} config={widget.config} />;
     default:
       return <ServerWidget widget={widget} />;
   }
@@ -297,6 +302,11 @@ function ServerWidget({ widget }: { widget: HomeWidget }) {
 
 type Props<K extends HomeWidget["kind"]> = { widget: HomeWidget; config: WidgetConfig<K> };
 type DataProps<K extends HomeWidget["kind"]> = Props<K> & { data: Record<string, any> };
+
+function DailyTodosWidgetBody({ widget, config }: Props<"dailyTodos">) {
+  const env = useEnv();
+  return <DailyTodosWidget widget={widget} config={config} env={env} />;
+}
 
 function GreetingWidget({ config }: Props<"greeting">) {
   const t = useT();

@@ -381,7 +381,7 @@ export default function HomeEditor({
             </Dropdown.Trigger>
             <Dropdown.Portal>
               <Dropdown.Content className="dropdown" align="end" sideOffset={6} collisionPadding={safeCollisionPadding()}>
-                <Dropdown.CheckboxItem className="dropdown-item" checked={everywhere} disabled={!!draft.pageId} onCheckedChange={(v) => setEverywhere(v === true)}>
+                <Dropdown.CheckboxItem className="dropdown-item" checked={everywhere} onCheckedChange={(v) => setEverywhere(v === true)}>
                   <Dropdown.ItemIndicator>
                     <Check size={14} />
                   </Dropdown.ItemIndicator>
@@ -412,18 +412,6 @@ export default function HomeEditor({
             {t("Fertig", "Done")}
           </button>
         </div>
-      </div>
-      <div className="home-edit-target">
-        <PagePicker
-          label={t("Als Startseite öffnen", "Open as home")}
-          value={draft.pageId}
-          pages={pages}
-          empty={t("Standard-Startseite", "Built-in home")}
-          onChange={(pageId) => {
-            if (pageId) setEverywhere(false);
-            update((layout) => ({ ...layout, pageId }));
-          }}
-        />
       </div>
       <p className="sr-only" aria-live="polite">
         {announce}
@@ -914,6 +902,41 @@ function WidgetSettings({ widget, workspaceId, pages, spaces, onClose, onSave }:
       break;
     case "links":
       fields = <LinkFields links={c.links} onChange={(links) => set({ links })} />;
+      break;
+    case "dailyTodos":
+      fields = (
+        <>
+          <PagePicker label={t("Datenbank", "Database")} value={c.pageId} pages={databases} onChange={(id) => set({ pageId: id })} />
+          <Toggle label={t("Offene Aufgaben automatisch weiterführen", "Auto carry-over unfinished TODOs")} checked={c.autoRollover !== false} onChange={(v) => set({ autoRollover: v })} />
+          <label>
+            {t("Neuer Tag ab", "New day starts at")}
+            <Select value={String(c.dayStartHour ?? 0)} onChange={(e) => set({ dayStartHour: Number(e.target.value) })}>
+              {[0, 2, 4, 6].map((h) => (
+                <option key={h} value={String(h)}>{`${String(h).padStart(2, "0")}:00`}</option>
+              ))}
+            </Select>
+          </label>
+          <Choice
+            legend={t("Wochenbeginn", "Week starts on")}
+            value={c.weekStart || "monday"}
+            options={[
+              ["monday", t("Montag", "Monday")],
+              ["sunday", t("Sonntag", "Sunday")],
+            ]}
+            onChange={(v) => set({ weekStart: v })}
+          />
+          <Toggle label={t("Wochenenden anzeigen", "Show weekends")} checked={c.showWeekends !== false} onChange={(v) => set({ showWeekends: v })} />
+          <Choice
+            legend={t("Tagesansicht", "Day peek style")}
+            value={c.peekMode || "side"}
+            options={[
+              ["side", t("Seitliche Vorschau", "Side peek")],
+              ["center", t("Zentriertes Fenster", "Center peek")],
+            ]}
+            onChange={(v) => set({ peekMode: v })}
+          />
+        </>
+      );
       break;
   }
   return (

@@ -23,6 +23,7 @@ import {
   Tray,
   Bell,
   CalendarBlank,
+  CalendarCheck,
   Cards,
   type Icon,
 } from "@phosphor-icons/react";
@@ -164,6 +165,12 @@ export const widgetMeta: Record<HomeWidgetKind, { icon: Icon; name: Text; descri
     name: { de: "Meine Aktivität", en: "My activity" },
     description: { de: "Seiten, die du erstellt und bearbeitet hast – pro Woche, Monat oder Jahr. Nur für dich sichtbar.", en: "Pages you created and edited – per week, month or year. Visible only to you." },
     group: "overview",
+  },
+  dailyTodos: {
+    icon: CalendarCheck,
+    name: { de: "Täglicher Aufgaben-Kalender", en: "Daily TODO calendar" },
+    description: { de: "Minimalistischer Monatskalender für tägliche Checklisten mit seitlicher Vorschau und automatischem Aufgaben-Übertrag.", en: "Minimalist monthly calendar for daily checklists with peek drawer and automatic carry-over." },
+    group: "plan",
   },
 };
 export const groupNames: Record<WidgetGroup, Text> = {

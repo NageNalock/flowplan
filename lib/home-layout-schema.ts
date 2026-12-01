@@ -42,6 +42,7 @@ export const homeWidgetKinds = [
   "instance",
   "myActivity",
   "study",
+  "dailyTodos",
 ] as const;
 export type HomeWidgetKind = (typeof homeWidgetKinds)[number];
 export const serverWidgetKinds = ["tasks", "journal", "calendar", "database", "pinned", "focus", "habits", "counter", "activity", "stats", "instance", "myActivity", "study"] as const satisfies readonly HomeWidgetKind[];
@@ -150,6 +151,16 @@ export const widgetConfigs = {
   // "Fällige Karten" (docs/specs/flashcards.md §10.1): the decks with cards
   // due today – all, or the chosen ones.
   study: z.object({ title, pageIds: z.array(uuid).max(20).default([]) }),
+  // Daily TODO calendar widget: ultra-minimalist month grid with peek drawer and lazy rollover.
+  dailyTodos: z.object({
+    title,
+    pageId: uuid.optional(),
+    weekStart: z.enum(["monday", "sunday"]).default("monday"),
+    showWeekends: z.boolean().default(true),
+    peekMode: z.enum(["side", "center"]).default("side"),
+    autoRollover: z.boolean().default(true),
+    dayStartHour: z.number().int().min(0).max(6).default(0),
+  }),
 } satisfies Record<HomeWidgetKind, z.ZodType>;
 export type WidgetConfig<K extends HomeWidgetKind> = z.infer<(typeof widgetConfigs)[K]>;
 
@@ -177,6 +188,7 @@ export const defaultSizes: Record<HomeWidgetKind, WidgetSize> = {
   instance: "s",
   myActivity: "m",
   study: "s",
+  dailyTodos: "full",
 };
 
 const widgetId = z.string().regex(/^[a-z0-9-]{1,40}$/i);
@@ -225,9 +237,8 @@ export const layoutSchema = z.object({
   version: z.literal(LAYOUT_VERSION),
   widgets: z.array(widgetSchema).max(MAX_HOME_WIDGETS),
   appearance: appearanceSchema,
-  pageId: uuid.optional(),
 });
-export type HomeLayout = { version: typeof LAYOUT_VERSION; widgets: HomeWidget[]; appearance: HomeAppearance; pageId?: string };
+export type HomeLayout = { version: typeof LAYOUT_VERSION; widgets: HomeWidget[]; appearance: HomeAppearance };
 
 const appearanceDefaults = (): HomeAppearance => appearanceSchema.parse({});
 
@@ -265,7 +276,7 @@ export function parseLayout(raw: unknown): HomeLayout {
   }
   if (Array.isArray(value)) value = { version: LAYOUT_VERSION, widgets: value };
   if (!value || typeof value !== "object") return defaultLayout();
-  const input = value as { version?: unknown; widgets?: unknown; appearance?: unknown; pageId?: unknown };
+  const input = value as { version?: unknown; widgets?: unknown; appearance?: unknown };
   if (input.version !== undefined && input.version !== LAYOUT_VERSION) return defaultLayout();
   const widgets: HomeWidget[] = [];
   const ids = new Set<string>();
@@ -280,12 +291,10 @@ export function parseLayout(raw: unknown): HomeLayout {
     widgets.push({ ...widget, id });
   }
   const appearance = appearanceSchema.safeParse(input.appearance ?? {});
-  const pageId = uuid.safeParse(input.pageId);
   return {
     version: LAYOUT_VERSION,
     widgets,
     appearance: appearance.success ? appearance.data : repairAppearance(input.appearance),
-    ...(pageId.success ? { pageId: pageId.data } : {}),
   };
 }
 function parseWidget(item: unknown): HomeWidget | null {
@@ -321,6 +330,15 @@ function repairAppearance(raw: unknown): HomeAppearance {
 // (command home.config): only these keys, only for these kinds.
 export const inlineConfigs = {
   myActivity: z.object({ period: z.enum(activityPeriods) }).strict(),
+  dailyTodos: z
+    .object({
+      weekStart: z.enum(["monday", "sunday"]).optional(),
+      showWeekends: z.boolean().optional(),
+      peekMode: z.enum(["side", "center"]).optional(),
+      autoRollover: z.boolean().optional(),
+      dayStartHour: z.number().int().min(0).max(6).optional(),
+    })
+    .strict(),
 } satisfies Partial<Record<HomeWidgetKind, z.ZodObject>>;
 export type InlineKind = keyof typeof inlineConfigs;
 
