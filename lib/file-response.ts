@@ -7,7 +7,12 @@ export async function fileResponse(
   req: Request,
   file: { id: string; name: string; mime: string; size?: number },
 ) {
+  let forceDownload = false;
+  try {
+    forceDownload = new URL(req.url).searchParams.get("download") === "1";
+  } catch {}
   const inline =
+    !forceDownload &&
     /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm)|audio\/(mpeg|ogg|wav|mp4|webm))$/.test(
       file.mime,
     );

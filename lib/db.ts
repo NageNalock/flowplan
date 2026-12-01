@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 142;
+export const SCHEMA_VERSION = 143;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -216,8 +216,8 @@ function migrate(d: DatabaseSync) {
     CREATE TRIGGER IF NOT EXISTS search_comment_delete AFTER DELETE ON comments BEGIN INSERT INTO search_dirty SELECT OLD.page_id,'c:'||OLD.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=OLD.page_id AND row_id='c:'||OLD.id); END;
     CREATE TRIGGER IF NOT EXISTS search_message_insert AFTER INSERT ON inline_messages BEGIN INSERT INTO search_dirty SELECT t.page_id,'m:'||NEW.id FROM inline_threads t WHERE t.id=NEW.thread_id AND NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=t.page_id AND row_id='m:'||NEW.id); END;
     CREATE TRIGGER IF NOT EXISTS search_message_update AFTER UPDATE OF body,deleted ON inline_messages BEGIN INSERT INTO search_dirty SELECT t.page_id,'m:'||NEW.id FROM inline_threads t WHERE t.id=NEW.thread_id AND NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=t.page_id AND row_id='m:'||NEW.id); END;
-    CREATE TRIGGER IF NOT EXISTS search_file_insert AFTER INSERT ON files BEGIN INSERT INTO search_dirty SELECT NEW.page_id,'f:'||NEW.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=NEW.page_id AND row_id='f:'||NEW.id); END;
-    CREATE TRIGGER IF NOT EXISTS search_file_delete AFTER DELETE ON files BEGIN INSERT INTO search_dirty SELECT OLD.page_id,'f:'||OLD.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=OLD.page_id AND row_id='f:'||OLD.id); END;`);
+    CREATE TRIGGER IF NOT EXISTS search_file_insert AFTER INSERT ON files WHEN NEW.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT NEW.page_id,'f:'||NEW.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=NEW.page_id AND row_id='f:'||NEW.id); END;
+    CREATE TRIGGER IF NOT EXISTS search_file_delete AFTER DELETE ON files WHEN OLD.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT OLD.page_id,'f:'||OLD.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=OLD.page_id AND row_id='f:'||OLD.id); END;`);
   // The index finds an entry by page and key only by reading every entry
   // (both columns are UNINDEXED), which made refreshing N entries cost N
   // full scans. An index on its content table (c0 = page_id, c1 = row_id)
@@ -1725,6 +1725,10 @@ function migrate(d: DatabaseSync) {
   // a new nullable column an older version leaves alone, so the schema
   // number stays.
   migrateRelatedPref(d);
+  // Schema 143 – Personal Cloud Drive (lib/drive.ts): hierarchical folders,
+  // file index referencing files(id) for COS/OCR/previews, and time-limited
+  // external share links with optional passcodes.
+  migrateDrive(d);
   // A database from a newer version keeps its number.
   if (Number((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < SCHEMA_VERSION)
     d.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
@@ -2558,6 +2562,62 @@ export function migrateFileTrash(d: DatabaseSync) {
   if (!columns.includes("deleted_by")) d.exec("ALTER TABLE files ADD COLUMN deleted_by TEXT");
   d.exec(`CREATE INDEX IF NOT EXISTS files_trashed ON files(page_id) WHERE deleted_at IS NOT NULL;
     CREATE INDEX IF NOT EXISTS files_trashed_at ON files(deleted_at) WHERE deleted_at IS NOT NULL;`);
+}
+export function migrateDrive(d: DatabaseSync) {
+  d.exec(`CREATE TABLE IF NOT EXISTS drive_folders(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      parent_id TEXT REFERENCES drive_folders(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      starred INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      deleted_at TEXT,
+      deleted_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS drive_folders_ws ON drive_folders(workspace_id,parent_id,deleted_at);
+    CREATE TABLE IF NOT EXISTS drive_items(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      folder_id TEXT REFERENCES drive_folders(id) ON DELETE SET NULL,
+      file_id TEXT NOT NULL UNIQUE REFERENCES files(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size INTEGER NOT NULL DEFAULT 0,
+      starred INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      deleted_at TEXT,
+      deleted_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS drive_items_ws ON drive_items(workspace_id,folder_id,deleted_at);
+    CREATE INDEX IF NOT EXISTS drive_items_file ON drive_items(file_id);
+    CREATE TABLE IF NOT EXISTS drive_shares(
+      id TEXT PRIMARY KEY,
+      token TEXT UNIQUE NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      target_kind TEXT NOT NULL CHECK(target_kind IN ('file','folder')),
+      target_id TEXT NOT NULL,
+      passcode_hash TEXT,
+      expires_at INTEGER NOT NULL,
+      views INTEGER NOT NULL DEFAULT 0,
+      downloads INTEGER NOT NULL DEFAULT 0,
+      revoked_at TEXT,
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS drive_shares_target ON drive_shares(workspace_id,target_kind,target_id);
+    CREATE INDEX IF NOT EXISTS drive_shares_expires ON drive_shares(expires_at);`);
+  // Existing databases may have search_file_insert / search_file_delete without the page_id guard.
+  const ins = d.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='search_file_insert'").get() as { sql?: string } | undefined;
+  if (ins?.sql && !/NEW\.page_id IS NOT NULL/i.test(ins.sql)) {
+    d.exec(`DROP TRIGGER IF EXISTS search_file_insert;
+      DROP TRIGGER IF EXISTS search_file_delete;
+      CREATE TRIGGER search_file_insert AFTER INSERT ON files WHEN NEW.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT NEW.page_id,'f:'||NEW.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=NEW.page_id AND row_id='f:'||NEW.id); END;
+      CREATE TRIGGER search_file_delete AFTER DELETE ON files WHEN OLD.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT OLD.page_id,'f:'||OLD.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=OLD.page_id AND row_id='f:'||OLD.id); END;`);
+  }
 }
 // Schema 91 – scopes of tags, property definitions and saved templates
 // (#136, lib/meta-scope-server.ts): `space_id` NULL means the whole

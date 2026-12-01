@@ -403,8 +403,10 @@ export async function checkDesktopPageScope(scope: DesktopScope, pageId: string)
 
 export async function desktopFile(user: Identity, scope: DesktopScope, fileId: string) {
   const file = await readableFile(user, fileId);
-  await scopedPage(user, file.page_id);
-  await checkDesktopPageScope(scope, file.page_id);
+  if (file.page_id) {
+    await scopedPage(user, file.page_id);
+    await checkDesktopPageScope(scope, file.page_id);
+  }
   return file;
 }
 

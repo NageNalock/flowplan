@@ -24,6 +24,12 @@ export type QuickMemoImage = {
   alt: string;
 };
 
+export type QuickMemoDriveRef = {
+  id: string;
+  name: string;
+  href: string;
+};
+
 export type QuickMemoItem = {
   id: string;
   title: string;
@@ -31,6 +37,7 @@ export type QuickMemoItem = {
   tags: string[];
   images: QuickMemoImage[];
   imageCount: number;
+  driveRefs: QuickMemoDriveRef[];
   pinned: boolean;
   archived: boolean;
   todoDate: string | null;
@@ -145,15 +152,18 @@ export function extractMemoPreviewFromHtml(html: string): {
   tags: string[];
   images: QuickMemoImage[];
   imageCount: number;
+  driveRefs: QuickMemoDriveRef[];
   isLong: boolean;
   todoText: string;
 } {
   if (!html || html === "<p></p>") {
-    return { title: "", excerpt: "", tags: [], images: [], imageCount: 0, isLong: false, todoText: "" };
+    return { title: "", excerpt: "", tags: [], images: [], imageCount: 0, driveRefs: [], isLong: false, todoText: "" };
   }
 
   const doc = parseDocument(html, { decodeEntities: true });
   const images: QuickMemoImage[] = [];
+  const driveRefs: QuickMemoDriveRef[] = [];
+  const seenDriveRefs = new Set<string>();
   let imageCount = 0;
   const lines: string[] = [];
   const tagScanChunks: string[] = [];
@@ -176,6 +186,16 @@ export function extractMemoPreviewFromHtml(html: string): {
       }
       if (!isEl(node)) continue;
       const name = node.name.toLowerCase();
+
+      if (name === "a") {
+        const href = (node.attribs.href || "").trim();
+        const m = /^\/?#drive\?file=([0-9a-f-]{36})$/i.exec(href);
+        if (m && !seenDriveRefs.has(m[1]) && driveRefs.length < 6) {
+          seenDriveRefs.add(m[1]);
+          const label = extractPlainText(node.children).trim() || "Drive file";
+          driveRefs.push({ id: m[1], name: label, href: `/#drive?file=${m[1]}` });
+        }
+      }
 
       if (name === "img") {
         const src = (node.attribs.src || "").trim();
@@ -263,7 +283,7 @@ export function extractMemoPreviewFromHtml(html: string): {
   const title = firstMeaningful.slice(0, 64);
   const todoText = firstMeaningful.slice(0, 160);
 
-  return { title, excerpt, tags, images, imageCount, isLong, todoText };
+  return { title, excerpt, tags, images, imageCount, driveRefs, isLong, todoText };
 }
 
 function extractPlainText(nodes: ChildNode[]): string {
@@ -361,6 +381,7 @@ function rowToMemoItem(
     tags,
     images: preview.images,
     imageCount: preview.imageCount,
+    driveRefs: preview.driveRefs,
     pinned,
     archived,
     todoDate,

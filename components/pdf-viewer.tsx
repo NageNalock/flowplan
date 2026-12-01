@@ -156,7 +156,7 @@ export function PdfThumbnail({ src, width = 220 }: { src: string; width?: number
   return failed ? <FilePdf size={40} className="pdf-thumb-fallback" /> : <canvas ref={canvas} className="pdf-thumb" />;
 }
 
-export const fileLink = /^\/api\/(files\/[\w-]+|share\/[\w-]+\/files\/[\w-]+)$/;
+export const fileLink = /^\/api\/(files\/[\w-]+|(?:drive-)?share\/[\w-]+\/files\/[\w-]+)$/;
 // Static PDF blocks (read-only pages, published pages) get their preview.
 function decorate(root: ParentNode) {
   for (const block of root.querySelectorAll<HTMLElement>(".pdf-block[data-pdf]:not([data-ready])")) {

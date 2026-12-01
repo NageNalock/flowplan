@@ -25,7 +25,9 @@ import { transferTargets } from "@/lib/row-transfer";
 import { computeMetric, metricSchema, metricSources } from "@/lib/dashboard-metric";
 import { limitedRequest, readFormData, readJsonLimited, readTextLimited } from "@/lib/request-body";
 import { requireBodySize, sanitizeFileName, stripLocationFile, uploadMime } from "@/lib/upload-safety";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { officeImageResponse, officePreviewResponse } from "@/lib/office-preview";
+import { sheetPreviewResponse } from "@/lib/sheet-preview";
 import { uploadPath, uploadsDir } from "@/lib/storage";
 import { readMultipartStream, sweepIncoming } from "@/lib/multipart-stream";
 import { boardCursors, moveCursor, watchBoard } from "@/lib/whiteboard-presence";
@@ -168,6 +170,27 @@ import {
   setupQuickMemos,
   updateQuickMemo,
 } from "@/lib/quick-memos";
+import {
+  createDriveFolder,
+  createDriveShare,
+  downloadDriveZip,
+  driveMaxUploadMb,
+  getPublicDriveShare,
+  listDrive,
+  listDriveFoldersTree,
+  locateDriveItem,
+  moveDriveEntries,
+  purgeDriveEntries,
+  renameDriveEntry,
+  resolvePublicDriveShareFile,
+  restoreDriveEntries,
+  revokeDriveShare,
+  starDriveEntry,
+  storeDriveUpload,
+  streamPublicDriveShareZip,
+  trashDriveEntries,
+  unlockPublicDriveShare,
+} from "@/lib/drive";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -299,6 +322,24 @@ async function handleGET(
     // Keep public asset authorization identical when the catch-all handles the URL.
     if (path.length === 4 && path[0] === "share" && path[2] === "files")
       return await fileResponse(req, await withShareRequest(req, async () => await publicFile(path[1], path[3])));
+    // Public Personal Drive share links (time-limited + optional passcode).
+    if (path[0] === "drive-share" && path[1]) {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path.length === 2) {
+        return NextResponse.json(await getPublicDriveShare(req, path[1]), noStore);
+      }
+      if (path.length === 3 && path[2] === "zip") {
+        return await streamPublicDriveShareZip(req, path[1]);
+      }
+      if (path.length >= 4 && path[2] === "files" && path[3]) {
+        const isDownload = url.searchParams.get("download") === "1";
+        const file = await resolvePublicDriveShareFile(req, path[1], path[3], path.length === 4 && isDownload);
+        if (path.length === 4) return await fileResponse(req, file);
+        if (path.length === 5 && path[4] === "office") return await officePreviewResponse(req, file);
+        if (path.length === 6 && path[4] === "office" && path[5] === "image") return await officeImageResponse(req, file);
+        if (path.length === 5 && path[4] === "sheet") return await sheetPreviewResponse(req, file);
+      }
+    }
     // Calendar subscriptions: the secret link is the authorization.
     if (path.length === 2 && path[0] === "calendar" && path[1].endsWith(".ics"))
       return new Response(await calendarFeed(path[1].slice(0, -4)), {
@@ -379,6 +420,44 @@ async function handleGET(
         }),
         { headers: { "Cache-Control": "no-store" } },
       );
+    // Personal Drive (cloud files, folders, shares, locate deep-link, ZIP download).
+    if (path.length === 2 && path[0] === "drive") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const wid = url.searchParams.get("workspaceId") || "";
+      if (path[1] === "list") {
+        return NextResponse.json(
+          await listDrive(user, {
+            workspaceId: wid,
+            view: (url.searchParams.get("view") || undefined) as Parameters<typeof listDrive>[1]["view"],
+            folderId: url.searchParams.get("folderId") || null,
+            kind: (url.searchParams.get("kind") || undefined) as Parameters<typeof listDrive>[1]["kind"],
+            q: url.searchParams.get("q") || "",
+            sort: (url.searchParams.get("sort") || undefined) as Parameters<typeof listDrive>[1]["sort"],
+            dir: (url.searchParams.get("dir") || undefined) as Parameters<typeof listDrive>[1]["dir"],
+          }),
+          noStore,
+        );
+      }
+      if (path[1] === "locate") {
+        return NextResponse.json(
+          await locateDriveItem(user, wid, url.searchParams.get("itemId") || ""),
+          noStore,
+        );
+      }
+      if (path[1] === "folders") {
+        return NextResponse.json({ folders: await listDriveFoldersTree(user, wid) }, noStore);
+      }
+      if (path[1] === "zip") {
+        const itemIds = (url.searchParams.get("items") || "").split(",").filter(Boolean);
+        const folderIds = (url.searchParams.get("folders") || "").split(",").filter(Boolean);
+        return await downloadDriveZip(user, {
+          workspaceId: wid,
+          itemIds,
+          folderIds,
+          name: url.searchParams.get("name") || undefined,
+        });
+      }
+    }
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
     if (path.length === 1 && path[0] === "plugins")
       return NextResponse.json(
@@ -1681,7 +1760,7 @@ async function handlePOST(
     // 12 MB below cut every larger upload off, whatever the limit said. So
     // is the Markdown/Notion ZIP (/api/import/zip), against the import limit.
     const zipImport = path.length === 2 && path[0] === "import" && path[1] === "zip";
-    const maxBody = rawImport || zipImport || (path.length === 1 && path[0] === "upload")
+    const maxBody = rawImport || zipImport || (path.length === 1 && path[0] === "upload") || (path.length === 2 && path[0] === "drive" && path[1] === "upload")
       ? Number.MAX_SAFE_INTEGER
       : path[0] === "import" || path[1] === "import" || path[2] === "import-markdown" || (path[0] === "marketplace" && path[1] === "check")
         ? ARCHIVE_LIMIT + 1_000_000
@@ -1702,6 +1781,12 @@ async function handlePOST(
     if (path.length === 2 && path[0] === "deadman" && path[1] === "here") {
       const form = await readFormData(limitedRequest(req, 16_384));
       return await deadmanHere(String(form.get("token") || ""));
+    }
+    // Public Drive share passcode unlock (unauthenticated visitor).
+    if (path.length === 3 && path[0] === "drive-share" && path[2] === "unlock") {
+      const body = (await req.json().catch(() => ({}))) as { passcode?: string };
+      const { cookieHeader } = await unlockPublicDriveShare(req, path[1], String(body.passcode || ""));
+      return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store", "Set-Cookie": cookieHeader } });
     }
     const user = await requireUser();
     // Every POST here changes something; read tokens only read (the
@@ -1764,6 +1849,54 @@ async function handlePOST(
       if (path[1] === "delete") return NextResponse.json(await deleteQuickMemo(user, await req.json()), noStore);
       if (path[1] === "to-todo") return NextResponse.json(await convertMemoToDailyTodo(user, await req.json()), noStore);
       if (path[1] === "promote") return NextResponse.json(await promoteMemoToPage(user, await req.json()), noStore);
+    }
+    // Personal Drive mutations and streamed uploads.
+    if (path.length === 2 && path[0] === "drive") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path[1] === "upload") {
+        const maxUpload = Math.min(await maxUploadMbFor(user), driveMaxUploadMb());
+        const tooLarge = () => new HttpError(413, `Die Datei ist zu groß: maximal ${maxUpload} MB.`);
+        const length = req.headers.get("content-length");
+        if (length && Number(length) > maxUpload * 1024 * 1024 + 1024 * 1024) throw tooLarge();
+        sweepIncoming(uploadsDir());
+        const data = await readMultipartStream(req.body, req.headers.get("content-type"), {
+          uploads: uploadsDir(),
+          maxFileBytes: maxUpload * 1024 * 1024,
+          tooLarge,
+          beforeFile: async (fields) => {
+            const wid = fields.get("workspaceId");
+            if (wid) await requireMember(user, z.uuid().parse(wid), "editor");
+          },
+        });
+        try {
+          const workspaceId = data.fields.get("workspaceId") || "";
+          const folderId = data.fields.get("folderId") || null;
+          const relativePath = data.fields.get("relativePath") || null;
+          const file = data.file;
+          if (!file) throw new HttpError(400, "Datei fehlt.");
+          const mime = uploadMime(file.type, file.name, file.head);
+          if (await stripLocationFile(file.path, mime)) file.size = statSync(file.path).size;
+          const name = sanitizeFileName(file.name);
+          const item = await storeDriveUpload(user, {
+            workspaceId,
+            folderId,
+            relativePath,
+            file: { name, mime, path: file.path, size: file.size },
+          });
+          return NextResponse.json({ item }, noStore);
+        } finally {
+          if (data.file && existsSync(data.file.path)) rmSync(data.file.path, { force: true });
+        }
+      }
+      if (path[1] === "folder") return NextResponse.json({ folder: await createDriveFolder(user, await req.json()) }, noStore);
+      if (path[1] === "rename") return NextResponse.json(await renameDriveEntry(user, await req.json()), noStore);
+      if (path[1] === "move") return NextResponse.json(await moveDriveEntries(user, await req.json()), noStore);
+      if (path[1] === "star") return NextResponse.json(await starDriveEntry(user, await req.json()), noStore);
+      if (path[1] === "trash") return NextResponse.json(await trashDriveEntries(user, await req.json()), noStore);
+      if (path[1] === "restore") return NextResponse.json(await restoreDriveEntries(user, await req.json()), noStore);
+      if (path[1] === "purge") return NextResponse.json(await purgeDriveEntries(user, await req.json()), noStore);
+      if (path[1] === "share") return NextResponse.json({ share: await createDriveShare(user, await req.json()) }, noStore);
+      if (path[1] === "share-revoke") return NextResponse.json(await revokeDriveShare(user, await req.json()), noStore);
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

@@ -335,7 +335,8 @@ import { templateCategories } from "@/lib/template-categories";
 import { E2eeSetupDialog, E2eeUnlockDialog, EncryptedPage, EncryptedSpaceMembers, EncryptedTitleInput, useDecryptedTitles } from "./e2ee";
 import { createEncryptedSpace, encryptTitle, loadIdentity, openSpace, useE2ee } from "./e2ee-store";
 import { ENCRYPTED_TITLE } from "@/lib/e2ee";
-import { Books, CloudCheck, Compass, ListChecks, LockKey, Storefront } from "@phosphor-icons/react";
+import { Books, Cloud, CloudCheck, Compass, ListChecks, LockKey, Storefront } from "@phosphor-icons/react";
+import { parseDriveHash, type DriveViewMode } from "@/lib/drive-shared";
 import { queueDrawioOpen, setDrawioEditor } from "@/lib/drawio-prefs";
 import { PersonalFontStyle } from "./personal-font-style";
 import { WorkspaceThemeStyle } from "./workspace-theme-style";
@@ -445,6 +446,7 @@ const SpaceManager = dynamic(() => loadView(() => import("./space-manager").then
 const ShareDialog = dynamic(() => loadView(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog }))), { ssr: false });
 // "Meine Aufgaben" brings the task status commands (Yjs): loaded when opened.
 const MyTasks = dynamic(() => loadView(() => import("./my-tasks").then((m) => ({ default: m.MyTasks }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
+const DriveWorkspace = dynamic(() => loadView(() => import("./drive/drive-workspace").then((m) => ({ default: m.DriveWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 type PageData = DatabaseData & {
   whiteboard?: { state: string; generation: string };
   workflow?: import("./workflow/model").WorkflowState;
@@ -530,7 +532,9 @@ type Screen =
   // shelves with the library search (components/library-home.tsx): #library.
   | "library"
   // Flashcards of all decks (components/study/screen.tsx): #study.
-  | "study";
+  | "study"
+  // Personal Cloud Drive (components/drive/drive-workspace.tsx): #drive, #drive?file=<id>.
+  | "drive";
 export default function WorkspaceApp({
   initial,
   useTemplate,
@@ -606,6 +610,7 @@ export default function WorkspaceApp({
   const [bootState, setBoot] = useState(initial),
     [pageId, setPageId] = useState<string | null>(null),
     [screen, setScreen] = useState<Screen>("home"),
+    [drivePlace, setDrivePlace] = useState<{ folderId?: string; fileId?: string; view?: DriveViewMode } | null>(null),
     // The placeholder drawn with the server's start page for a reload on
     // another place (lib/route-pending.ts): gone once the app shows the
     // place in the address.
@@ -2160,6 +2165,19 @@ export default function WorkspaceApp({
             { kind: "page" },
           );
         } else if (!keepNav) setMobile(false);
+      } else if (parseDriveHash(fragment)) {
+        const parsedDrive = parseDriveHash(fragment)!;
+        setDrivePlace(parsedDrive);
+        if (screenRef.current !== "drive") {
+          screenRef.current = "drive";
+          transitionView(
+            () => {
+              setScreen("drive");
+              if (!keepNav) setMobile(false);
+            },
+            { kind: "page" },
+          );
+        } else if (!keepNav) setMobile(false);
       } else if (
         ["home", "inbox", "tasks", "graph", "trash", "media", "settings", "tags", "study"].includes(
           fragment,
@@ -2611,6 +2629,8 @@ export default function WorkspaceApp({
         return screenLook(t("Medien", "Media"), ImageSquare);
       case "study":
         return screenLook(t("Lernen", "Study"), Cards);
+      case "drive":
+        return screenLook(t("Cloud Drive", "Drive"), Cloud);
       case "trash":
         return screenLook(t("Papierkorb", "Trash"), Trash);
       default:
@@ -2619,6 +2639,32 @@ export default function WorkspaceApp({
   };
   // The journal used last ("Journal: Heute", its shortcut).
   const usedJournal = data?.page.kind === "journal" ? data.page.id : data?.journalDay?.journalId || null;
+  // Single-click navigation for Drive file references (`/#drive?file=...`) anywhere in notes, TODOs, or Quick Memos.
+  // Hold Alt inside an editable document if you want to place the cursor inside the link text instead of jumping.
+  useEffect(() => {
+    const onDriveLinkClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.defaultPrevented || event.altKey) return;
+      const link = (event.target as Element | null)?.closest?.('a[href^="/#drive"], a[href^="#drive"]') as HTMLAnchorElement | null;
+      if (!link) return;
+      const raw = link.getAttribute("href") || "";
+      const hash = raw.startsWith("/#") ? raw.slice(2) : raw.startsWith("#") ? raw.slice(1) : "";
+      if (!parseDriveHash(hash)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (location.hash === `#${hash}`) {
+        const parsed = parseDriveHash(hash)!;
+        setDrivePlace({ ...parsed });
+        if (screenRef.current !== "drive") {
+          screenRef.current = "drive";
+          setScreen("drive");
+        }
+      } else {
+        location.hash = hash;
+      }
+    };
+    document.addEventListener("click", onDriveLinkClick, true);
+    return () => document.removeEventListener("click", onDriveLinkClick, true);
+  }, []);
   useEffect(() => {
     if (!usedJournal) return;
     try {
@@ -4294,6 +4340,7 @@ export default function WorkspaceApp({
       },
       { label: t("Posteingang öffnen", "Open inbox"), keywords: "inbox benachrichtigungen", icon: Bell, run: () => go("inbox") },
       { label: t("Meine Aufgaben", "My tasks"), keywords: t("tasks todo fällig", "tasks todo fällig due aufgaben"), icon: CheckSquare, run: () => go("tasks"), place: "tasks" },
+      { label: t("Cloud Drive", "Drive"), keywords: t("drive cloud dateien speicher ordner", "drive cloud files storage folder wangpan yunpan 云盘 网盘"), icon: Cloud, run: () => go("drive") },
       { label: t("Tags", "Tags"), keywords: t("tags schlagwörter eigenschaften", "tags labels properties schlagwörter"), icon: TagIcon, run: () => go("tags") },
       ...(hasLibrary ? [{ label: t("Bibliothek öffnen", "Open library"), keywords: t("bibliothek regale bücher wissen", "bibliothek regale bücher library shelves books knowledge"), icon: Books, run: openLibraryHome }] : []),
       { label: t("Medien", "Media"), keywords: t("bilder dateien", "bilder dateien images files media"), icon: ImageSquare, run: () => go("media") },
@@ -4826,6 +4873,15 @@ export default function WorkspaceApp({
               )}
             </button>
             )}
+            <button title={navCompact ? t("Cloud Drive", "Drive") : undefined}
+              className={screen === "drive" ? "selected" : ""}
+              data-open-place=""
+              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace("drive", openModeOf(e))) && go("drive")}
+              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace("drive", openModeOf(e))}
+            >
+              <Cloud size={19} />
+              <span className="main-nav-label">{t("Cloud Drive", "Drive")}</span>
+            </button>
             <button
               className="main-nav-toggle"
               aria-expanded={!navCompact}
@@ -5450,6 +5506,7 @@ export default function WorkspaceApp({
                     graph: t("Graph", "Graph"),
                     media: t("Medien", "Media"),
                     study: t("Lernen", "Study"),
+                    drive: t("Cloud Drive", "Drive"),
                     settings: t("Einstellungen", "Settings"),
                     page: missingPage && missingPage.id === pageId && !busy ? t("Seite nicht gefunden", "Page not found") : t("Seite", "Page"),
                   }[screen]
@@ -6523,6 +6580,22 @@ export default function WorkspaceApp({
               onError={notifyError}
               onChanged={() => void refresh()}
               onSeen={markTasksSeen}
+            />
+          )}
+          {screen === "drive" && (
+            <DriveWorkspace
+              workspaceId={boot.workspace.id}
+              initialFolderId={drivePlace?.folderId}
+              focusFileId={drivePlace?.fileId}
+              initialView={drivePlace?.view}
+              onClearFocus={() => {
+                setDrivePlace((cur) => (cur ? { ...cur, fileId: undefined } : null));
+                if (location.hash.startsWith("#drive?")) {
+                  window.history.replaceState(null, "", `${location.pathname}${location.search}#drive`);
+                }
+              }}
+              notify={notify}
+              notifyError={notifyError}
             />
           )}
           {screen === "inbox" && (

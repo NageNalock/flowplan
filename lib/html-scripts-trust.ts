@@ -127,7 +127,8 @@ export async function htmlScriptsList(user: Identity) {
   for (const entry of entries) {
     try {
       const file = await readableFile(user, entry.id);
-      out.push({ fileId: entry.id, name: file.name, pageId: file.page_id, page: pages.get(file.page_id) ?? "", at: entry.at, available: true });
+      const pid = file.page_id ?? "";
+      out.push({ fileId: entry.id, name: file.name, pageId: pid, page: pid ? (pages.get(pid) ?? "") : "", at: entry.at, available: true });
     } catch {
       out.push({ fileId: entry.id, name: "", pageId: "", page: "", at: entry.at, available: false });
     }

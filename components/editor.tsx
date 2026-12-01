@@ -153,6 +153,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import { Extension } from "@tiptap/core";
 import type { Editor as TiptapEditor, JSONContent } from "@tiptap/core";
 import { SlashMenu, type SlashItem } from "./slash-menu";
+import { DrivePickerModal } from "./drive/drive-picker-modal";
 import { EmojiSuggest, useEmojiSuggest } from "./emoji-suggest";
 import { AlignMenu, HeadingMenu, ToolbarGroupMenu, type ToolbarGroupEntry } from "./format-menus";
 import { readSlashRecents, rememberSlashCommand, slashSections, SUB_PAGE_KEYWORDS, type SlashSection } from "@/lib/slash-commands";
@@ -178,6 +179,7 @@ import {
   TreeView,
   ListNumbers,
   Books,
+  Cloud,
   CheckSquare,
   Quotes,
   Code,
@@ -502,6 +504,7 @@ export default function DocumentEditor({
       sub?: string | null;
     } | null>(null),
     [slashActive, setSlashActive] = useState(0),
+    [drivePickerOpen, setDrivePickerOpen] = useState(false),
     // Recently used blocks of this browser, shown first in the menu.
     [slashRecents, setSlashRecents] = useState<string[]>([]),
     [link, setLink] = useState(false),
@@ -2497,6 +2500,15 @@ export default function DocumentEditor({
         setReferences(true);
       },
     },
+    {
+      id: "drive-ref",
+      group: "media",
+      name: t("Drive-Datei verknüpfen", "Link Drive file"),
+      keywords: ["drive", "cloud", "file", "datei", "wangpan", "yunpan", "云盘", "网盘", "引用"],
+      description: t("Verweis auf eine Datei im Cloud Drive einfügen (öffnet die Vorschau)", "Insert a clickable link to browse a file in Drive"),
+      icon: Cloud,
+      run: () => setDrivePickerOpen(true),
+    },
     ...(rowId
       ? []
       : [
@@ -4442,6 +4454,27 @@ export default function DocumentEditor({
           </div>
         </form>
       </Modal>
+      <DrivePickerModal
+        open={drivePickerOpen}
+        workspaceId={pages.find((p) => p.id === pageId)?.workspace_id || pages[0]?.workspace_id || ""}
+        onClose={() => setDrivePickerOpen(false)}
+        onPick={(item) => {
+          setDrivePickerOpen(false);
+          if (!editor || editor.isDestroyed) return;
+          editor
+            .chain()
+            .focus()
+            .insertContent([
+              {
+                type: "text",
+                text: item.name,
+                marks: [{ type: "link", attrs: { href: item.referenceUrl } }],
+              },
+              { type: "text", text: " " },
+            ])
+            .run();
+        }}
+      />
     </div>
   );
 }

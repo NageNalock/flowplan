@@ -8,6 +8,7 @@ import {
   ArrowSquareOut,
   Check,
   CheckCircle,
+  Cloud,
   DotsThree,
   FilePlus,
   Image as ImageIcon,
@@ -31,6 +32,7 @@ import type { QuickMemoImage, QuickMemoItem, QuickMemoListPayload } from "@/lib/
 import type { HomeEnv } from "./widgets";
 import { QuickMemoDrawer } from "./quick-memo-drawer";
 import { QuickMemoArchiveModal } from "./quick-memo-archive-modal";
+import { DrivePickerModal } from "../drive/drive-picker-modal";
 
 type PendingUploadImage = {
   tempId: string;
@@ -132,6 +134,7 @@ export function QuickMemosWidget({
   // Overlays
   const [openMemo, setOpenMemo] = useState<QuickMemoItem | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<QuickMemoImage | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -736,6 +739,14 @@ export function QuickMemosWidget({
               </button>
               <button
                 type="button"
+                className="qm-composer-tool"
+                onClick={() => setDrivePickerOpen(true)}
+                title={t("Drive-Datei verknüpfen", "Link Drive file")}
+              >
+                <Cloud size={15} />
+              </button>
+              <button
+                type="button"
                 className={`qm-composer-tool${pinOnCreate ? " active" : ""}`}
                 onClick={() => setPinOnCreate((v) => !v)}
                 title={t("Direkt anheften", "Pin this memo")}
@@ -919,6 +930,17 @@ export function QuickMemosWidget({
                   </div>
                 )}
 
+                {memo.driveRefs && memo.driveRefs.length > 0 && (
+                  <div className="qm-card-drive-refs" onClick={(e) => e.stopPropagation()}>
+                    {memo.driveRefs.map((ref) => (
+                      <a key={ref.id} href={ref.href} className="drive-ref-pill">
+                        <Cloud size={12} weight="duotone" aria-hidden />
+                        <span>{ref.name}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+
                 {memo.tags.length > 0 && (
                   <div className="qm-card-tags" onClick={(e) => e.stopPropagation()}>
                     {memo.tags.slice(0, 4).map((tg) => (
@@ -997,6 +1019,19 @@ export function QuickMemosWidget({
         onPromoteToPage={handlePromoteToPage}
         onDelete={handleDelete}
         notifyError={env.notifyError}
+      />
+
+      {/* Drive File Picker for Quick Memo reference linking */}
+      <DrivePickerModal
+        open={drivePickerOpen}
+        workspaceId={env.boot.workspace.id}
+        onClose={() => setDrivePickerOpen(false)}
+        onPick={(item) => {
+          setDrivePickerOpen(false);
+          const md = `[${item.name}](${item.referenceUrl})`;
+          setDraft((prev) => (!prev.trim() ? `${md} ` : prev.endsWith(" ") || prev.endsWith("\n") ? `${prev}${md} ` : `${prev} ${md} `));
+          textareaRef.current?.focus();
+        }}
       />
 
       {/* Image Lightbox */}
