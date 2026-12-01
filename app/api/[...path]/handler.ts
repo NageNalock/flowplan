@@ -158,6 +158,16 @@ import {
   saveDailyTodoTemplate,
   setupDailyTodos,
 } from "@/lib/daily-todos";
+import {
+  bindQuickMemosToHome,
+  convertMemoToDailyTodo,
+  createQuickMemo,
+  deleteQuickMemo,
+  listQuickMemos,
+  promoteMemoToPage,
+  setupQuickMemos,
+  updateQuickMemo,
+} from "@/lib/quick-memos";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -353,6 +363,19 @@ async function handleGET(
           pageId: url.searchParams.get("pageId") || "",
           from: url.searchParams.get("from") || "",
           to: url.searchParams.get("to") || "",
+        }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    // Home Quick Memos stream listing & filtering.
+    if (path.length === 2 && path[0] === "quick-memos" && path[1] === "list")
+      return NextResponse.json(
+        await listQuickMemos(user, {
+          pageId: url.searchParams.get("pageId") || "",
+          archived: url.searchParams.get("archived") === "1" || url.searchParams.get("archived") === "true",
+          tag: url.searchParams.get("tag") || "",
+          q: url.searchParams.get("q") || "",
+          limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
+          offset: url.searchParams.get("offset") ? Number(url.searchParams.get("offset")) : undefined,
         }),
         { headers: { "Cache-Control": "no-store" } },
       );
@@ -1730,6 +1753,17 @@ async function handlePOST(
       if (path[1] === "template") return NextResponse.json(await saveDailyTodoTemplate(user, await req.json()), noStore);
       if (path[1] === "categories") return NextResponse.json(await saveDailyCategories(user, await req.json()), noStore);
       if (path[1] === "bind-home") return NextResponse.json(await bindDailyTodosToHome(user, await req.json()), noStore);
+    }
+    // Home Quick Memos actions (create, pin/archive, convert to TODO, promote to page).
+    if (path.length === 2 && path[0] === "quick-memos") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path[1] === "setup") return NextResponse.json(await setupQuickMemos(user, await req.json()), noStore);
+      if (path[1] === "bind-home") return NextResponse.json(await bindQuickMemosToHome(user, await req.json()), noStore);
+      if (path[1] === "create") return NextResponse.json(await createQuickMemo(user, await req.json()), noStore);
+      if (path[1] === "update") return NextResponse.json(await updateQuickMemo(user, await req.json()), noStore);
+      if (path[1] === "delete") return NextResponse.json(await deleteQuickMemo(user, await req.json()), noStore);
+      if (path[1] === "to-todo") return NextResponse.json(await convertMemoToDailyTodo(user, await req.json()), noStore);
+      if (path[1] === "promote") return NextResponse.json(await promoteMemoToPage(user, await req.json()), noStore);
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

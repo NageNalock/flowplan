@@ -242,6 +242,19 @@ export function DailyTodosWidget({
     void loadMonth(pageId, month);
   }, [pageId, month, loadMonth]);
 
+  // Refresh live when another Home widget (e.g. Quick Memos "Send to today's TODO") modifies this database.
+  useEffect(() => {
+    if (!pageId || typeof window === "undefined") return;
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ pageId?: string }>).detail;
+      if (!detail?.pageId || detail.pageId === pageId) {
+        void loadMonth(pageId, month);
+      }
+    };
+    window.addEventListener("flowplan:daily-todos-changed", onChanged);
+    return () => window.removeEventListener("flowplan:daily-todos-changed", onChanged);
+  }, [pageId, month, loadMonth]);
+
   // Server-side lazy rollover: runs at most once per (pageId, effectiveToday) when today has no entry yet.
   // Track mount lifetime & latest callbacks in refs so unrelated parent re-renders (e.g. clock ticks
   // or fresh `env` objects) never cancel the post-rollover calendar reload.

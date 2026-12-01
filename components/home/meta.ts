@@ -172,6 +172,12 @@ export const widgetMeta: Record<HomeWidgetKind, { icon: Icon; name: Text; descri
     description: { de: "Minimalistischer Monatskalender für tägliche Checklisten mit seitlicher Vorschau und automatischem Aufgaben-Übertrag.", en: "Minimalist monthly calendar for daily checklists with peek drawer and automatic carry-over." },
     group: "plan",
   },
+  quickMemos: {
+    icon: NotePencil,
+    name: { de: "Schnellnotizen", en: "Quick Memos" },
+    description: { de: "Flomo-inspirierter Notiz-Stream mit #Schlagwörtern, Bildern und Ein-Klick-Übernahme in heutige Aufgaben.", en: "Flomo-style memo stream with #tags, pasted images, and one-click conversion to today's TODOs." },
+    group: "write",
+  },
 };
 export const groupNames: Record<WidgetGroup, Text> = {
   overview: { de: "Überblick", en: "Overview" },

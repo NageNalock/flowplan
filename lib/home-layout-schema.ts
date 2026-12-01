@@ -43,6 +43,7 @@ export const homeWidgetKinds = [
   "myActivity",
   "study",
   "dailyTodos",
+  "quickMemos",
 ] as const;
 export type HomeWidgetKind = (typeof homeWidgetKinds)[number];
 export const serverWidgetKinds = ["tasks", "journal", "calendar", "database", "pinned", "focus", "habits", "counter", "activity", "stats", "instance", "myActivity", "study"] as const satisfies readonly HomeWidgetKind[];
@@ -161,6 +162,13 @@ export const widgetConfigs = {
     autoRollover: z.boolean().default(true),
     dayStartHour: z.number().int().min(0).max(6).default(0),
   }),
+  // flomo-style Quick Memos stream widget: zero-friction capture + light card grid + TODO/page promotion.
+  quickMemos: z.object({
+    title,
+    pageId: uuid.optional(),
+    peekMode: z.enum(["side", "center"]).default("side"),
+    maxCards: count(3, 18, 6),
+  }),
 } satisfies Record<HomeWidgetKind, z.ZodType>;
 export type WidgetConfig<K extends HomeWidgetKind> = z.infer<(typeof widgetConfigs)[K]>;
 
@@ -189,6 +197,7 @@ export const defaultSizes: Record<HomeWidgetKind, WidgetSize> = {
   myActivity: "m",
   study: "s",
   dailyTodos: "full",
+  quickMemos: "full",
 };
 
 const widgetId = z.string().regex(/^[a-z0-9-]{1,40}$/i);
@@ -337,6 +346,12 @@ export const inlineConfigs = {
       peekMode: z.enum(["side", "center"]).optional(),
       autoRollover: z.boolean().optional(),
       dayStartHour: z.number().int().min(0).max(6).optional(),
+    })
+    .strict(),
+  quickMemos: z
+    .object({
+      peekMode: z.enum(["side", "center"]).optional(),
+      maxCards: z.number().int().min(3).max(18).optional(),
     })
     .strict(),
 } satisfies Partial<Record<HomeWidgetKind, z.ZodObject>>;

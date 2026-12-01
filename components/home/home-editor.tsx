@@ -938,6 +938,30 @@ function WidgetSettings({ widget, workspaceId, pages, spaces, onClose, onSave }:
         </>
       );
       break;
+    case "quickMemos":
+      fields = (
+        <>
+          <PagePicker label={t("Datenbank", "Database")} value={c.pageId} pages={databases} onChange={(id) => set({ pageId: id })} />
+          <label>
+            {t("Karten auf der Startseite", "Cards shown on Home")}
+            <Select value={String(c.maxCards ?? 6)} onChange={(e) => set({ maxCards: Number(e.target.value) })}>
+              {[6, 9, 12, 18].map((n) => (
+                <option key={n} value={String(n)}>{n}</option>
+              ))}
+            </Select>
+          </label>
+          <Choice
+            legend={t("Notizansicht", "Memo peek style")}
+            value={c.peekMode || "side"}
+            options={[
+              ["side", t("Seitliche Vorschau", "Side peek")],
+              ["center", t("Zentriertes Fenster", "Center peek")],
+            ]}
+            onChange={(v) => set({ peekMode: v })}
+          />
+        </>
+      );
+      break;
   }
   return (
     <Modal open title={t(`${defaultName} einstellen`, `${defaultName} settings`)} onClose={onClose} className="home-settings">
