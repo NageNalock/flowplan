@@ -191,6 +191,23 @@ import {
   trashDriveEntries,
   unlockPublicDriveShare,
 } from "@/lib/drive";
+import {
+  agentMaxUploadMb,
+  appendAgentTurn,
+  cancelAgentTask,
+  createAgentTask,
+  deleteAgentNode,
+  deleteAgentTask,
+  getAgentsOverview,
+  getAgentTaskDetail,
+  retryAgentTask,
+  runnerClaimNextTurn,
+  runnerCompleteTurn,
+  runnerHeartbeat,
+  runnerReportProgress,
+  saveAgentTaskAsNote,
+  storeAgentUpload,
+} from "@/lib/agents";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -456,6 +473,30 @@ async function handleGET(
           folderIds,
           name: url.searchParams.get("name") || undefined,
         });
+      }
+    }
+    // Remote Agent Dispatch (nodes, task queue, turn thread).
+    if (path.length >= 2 && path[0] === "agents") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const wid = url.searchParams.get("workspaceId") || "";
+      if (path.length === 2 && path[1] === "overview") {
+        return NextResponse.json(
+          await getAgentsOverview(user, {
+            workspaceId: wid,
+            status: url.searchParams.get("status") || undefined,
+            limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
+          }),
+          noStore,
+        );
+      }
+      if (path.length === 2 && path[1] === "task") {
+        return NextResponse.json(
+          await getAgentTaskDetail(user, {
+            workspaceId: wid,
+            taskId: url.searchParams.get("taskId") || "",
+          }),
+          noStore,
+        );
       }
     }
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
@@ -1731,7 +1772,17 @@ async function handleGET(
 // Idempotency-Key (lib/idempotency.ts): /api/command reserves the key in
 // the action's transaction; every other change around its handler. Reads
 // with a body, cursors and presence go without one.
-const readsWithBody = new Set(["home/data", "presence", "clip", "transcribe", "capture/preview", "activity"]);
+const readsWithBody = new Set([
+  "home/data",
+  "presence",
+  "clip",
+  "transcribe",
+  "capture/preview",
+  "activity",
+  "agents/runner/heartbeat",
+  "agents/runner/claim",
+  "agents/runner/progress",
+]);
 export const POST = withRequestLocale(
   withIdempotency(handlePOST, {
     skip: (req) => {
@@ -1760,7 +1811,7 @@ async function handlePOST(
     // 12 MB below cut every larger upload off, whatever the limit said. So
     // is the Markdown/Notion ZIP (/api/import/zip), against the import limit.
     const zipImport = path.length === 2 && path[0] === "import" && path[1] === "zip";
-    const maxBody = rawImport || zipImport || (path.length === 1 && path[0] === "upload") || (path.length === 2 && path[0] === "drive" && path[1] === "upload")
+    const maxBody = rawImport || zipImport || (path.length === 1 && path[0] === "upload") || (path.length === 2 && (path[0] === "drive" || path[0] === "agents") && path[1] === "upload")
       ? Number.MAX_SAFE_INTEGER
       : path[0] === "import" || path[1] === "import" || path[2] === "import-markdown" || (path[0] === "marketplace" && path[1] === "check")
         ? ARCHIVE_LIMIT + 1_000_000
@@ -1897,6 +1948,71 @@ async function handlePOST(
       if (path[1] === "purge") return NextResponse.json(await purgeDriveEntries(user, await req.json()), noStore);
       if (path[1] === "share") return NextResponse.json({ share: await createDriveShare(user, await req.json()) }, noStore);
       if (path[1] === "share-revoke") return NextResponse.json(await revokeDriveShare(user, await req.json()), noStore);
+    }
+    // Remote Agent Dispatch mutations, streamed uploads, and Desktop runner endpoints.
+    if (path.length >= 2 && path[0] === "agents") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path.length === 2 && path[1] === "upload") {
+        const maxUpload = Math.min(await maxUploadMbFor(user), agentMaxUploadMb());
+        const tooLarge = () => new HttpError(413, `Die Datei ist zu groß: maximal ${maxUpload} MB.`);
+        const length = req.headers.get("content-length");
+        if (length && Number(length) > maxUpload * 1024 * 1024 + 1024 * 1024) throw tooLarge();
+        sweepIncoming(uploadsDir());
+        const data = await readMultipartStream(req.body, req.headers.get("content-type"), {
+          uploads: uploadsDir(),
+          maxFileBytes: maxUpload * 1024 * 1024,
+          tooLarge,
+          beforeFile: async (fields) => {
+            const wid = fields.get("workspaceId");
+            if (wid) await requireMember(user, z.uuid().parse(wid), "editor");
+          },
+        });
+        try {
+          const workspaceId = data.fields.get("workspaceId") || "";
+          const taskId = data.fields.get("taskId") || null;
+          const turnId = data.fields.get("turnId") || null;
+          const direction = data.fields.get("direction") === "output" ? "output" : "input";
+          const file = data.file;
+          if (!file) throw new HttpError(400, "Datei fehlt.");
+          const mime = uploadMime(file.type, file.name, file.head);
+          if (await stripLocationFile(file.path, mime)) file.size = statSync(file.path).size;
+          const name = sanitizeFileName(file.name);
+          const attachment = await storeAgentUpload(user, {
+            workspaceId,
+            taskId,
+            turnId,
+            direction,
+            file: { name, mime, path: file.path, size: file.size },
+          });
+          return NextResponse.json({ attachment }, noStore);
+        } finally {
+          if (data.file && existsSync(data.file.path)) rmSync(data.file.path, { force: true });
+        }
+      }
+      if (path.length === 2 && path[1] === "tasks")
+        return NextResponse.json(await createAgentTask(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "turns")
+        return NextResponse.json(await appendAgentTurn(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "cancel")
+        return NextResponse.json(await cancelAgentTask(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "retry")
+        return NextResponse.json(await retryAgentTask(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "delete")
+        return NextResponse.json(await deleteAgentTask(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "save-note")
+        return NextResponse.json(await saveAgentTaskAsNote(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "node-delete")
+        return NextResponse.json(await deleteAgentNode(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "runner") {
+        if (path[2] === "heartbeat")
+          return NextResponse.json(await runnerHeartbeat(user, await req.json()), noStore);
+        if (path[2] === "claim")
+          return NextResponse.json(await runnerClaimNextTurn(user, await req.json()), noStore);
+        if (path[2] === "progress")
+          return NextResponse.json(await runnerReportProgress(user, await req.json()), noStore);
+        if (path[2] === "complete")
+          return NextResponse.json(await runnerCompleteTurn(user, await req.json()), noStore);
+      }
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

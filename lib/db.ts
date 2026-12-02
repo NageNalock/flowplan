@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 143;
+export const SCHEMA_VERSION = 144;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -1729,6 +1729,9 @@ function migrate(d: DatabaseSync) {
   // file index referencing files(id) for COS/OCR/previews, and time-limited
   // external share links with optional passcodes.
   migrateDrive(d);
+  // Schema 144 – Remote Agent Dispatch (lib/agents.ts): desktop runner nodes,
+  // personal task queue, multi-turn thread history, and input/output attachments.
+  migrateAgents(d);
   // A database from a newer version keeps its number.
   if (Number((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < SCHEMA_VERSION)
     d.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
@@ -2618,6 +2621,84 @@ export function migrateDrive(d: DatabaseSync) {
       CREATE TRIGGER search_file_insert AFTER INSERT ON files WHEN NEW.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT NEW.page_id,'f:'||NEW.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=NEW.page_id AND row_id='f:'||NEW.id); END;
       CREATE TRIGGER search_file_delete AFTER DELETE ON files WHEN OLD.page_id IS NOT NULL BEGIN INSERT INTO search_dirty SELECT OLD.page_id,'f:'||OLD.id WHERE NOT EXISTS(SELECT 1 FROM search_dirty WHERE page_id=OLD.page_id AND row_id='f:'||OLD.id); END;`);
   }
+}
+export function migrateAgents(d: DatabaseSync) {
+  d.exec(`CREATE TABLE IF NOT EXISTS agent_nodes(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT '',
+      app_version TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'idle',
+      active_task_id TEXT,
+      active_task_title TEXT,
+      capabilities_json TEXT NOT NULL DEFAULT '{}',
+      last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS agent_nodes_owner ON agent_nodes(workspace_id,owner_id,last_heartbeat_at);
+    CREATE TABLE IF NOT EXISTS agent_tasks(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      node_id TEXT REFERENCES agent_nodes(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      agent_kind TEXT NOT NULL DEFAULT 'codex',
+      scene TEXT NOT NULL DEFAULT 'research',
+      model TEXT NOT NULL DEFAULT '',
+      effort TEXT NOT NULL DEFAULT '',
+      workdir TEXT NOT NULL DEFAULT '',
+      timeout_sec INTEGER NOT NULL DEFAULT 1200,
+      status TEXT NOT NULL DEFAULT 'queued',
+      session_id TEXT NOT NULL DEFAULT '',
+      saved_page_id TEXT,
+      error TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      started_at INTEGER,
+      finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS agent_tasks_owner ON agent_tasks(workspace_id,owner_id,status,updated_at);
+    CREATE INDEX IF NOT EXISTS agent_tasks_node ON agent_tasks(node_id,status);
+    CREATE TABLE IF NOT EXISTS agent_turns(
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      prompt TEXT NOT NULL,
+      agent_kind TEXT NOT NULL DEFAULT '',
+      model TEXT NOT NULL DEFAULT '',
+      effort TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'queued',
+      progress_text TEXT NOT NULL DEFAULT '',
+      response_markdown TEXT NOT NULL DEFAULT '',
+      summary_json TEXT NOT NULL DEFAULT '{}',
+      error TEXT NOT NULL DEFAULT '',
+      claimed_by_node TEXT,
+      claimed_at INTEGER,
+      started_at INTEGER,
+      finished_at INTEGER,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS agent_turns_task ON agent_turns(task_id,seq);
+    CREATE INDEX IF NOT EXISTS agent_turns_claim ON agent_turns(status,claimed_by_node,created_at);
+    CREATE TABLE IF NOT EXISTS agent_attachments(
+      id TEXT PRIMARY KEY,
+      task_id TEXT REFERENCES agent_tasks(id) ON DELETE CASCADE,
+      turn_id TEXT REFERENCES agent_turns(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      direction TEXT NOT NULL CHECK(direction IN ('input','output')),
+      file_id TEXT NOT NULL UNIQUE REFERENCES files(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS agent_attachments_task ON agent_attachments(task_id,turn_id,direction);
+    CREATE INDEX IF NOT EXISTS agent_attachments_file ON agent_attachments(file_id);`);
 }
 // Schema 91 – scopes of tags, property definitions and saved templates
 // (#136, lib/meta-scope-server.ts): `space_id` NULL means the whole

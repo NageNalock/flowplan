@@ -18,8 +18,16 @@ export async function readableFile(user: Identity, fileId: string): Promise<Stor
       "SELECT workspace_id, deleted_at FROM drive_items WHERE file_id=? LIMIT 1",
       file.id,
     );
-    if (!drive) throw new HttpError(404, "Datei fehlt.");
-    await requireMember(user, drive.workspace_id);
+    if (drive) {
+      await requireMember(user, drive.workspace_id);
+      return file;
+    }
+    const agentAtt = await one<{ workspace_id: string; owner_id: string }>(
+      "SELECT workspace_id, owner_id FROM agent_attachments WHERE file_id=? LIMIT 1",
+      file.id,
+    );
+    if (!agentAtt || agentAtt.owner_id !== user.id) throw new HttpError(404, "Datei fehlt.");
+    await requireMember(user, agentAtt.workspace_id);
     return file;
   }
   const owner = await requirePage(user, file.page_id);
