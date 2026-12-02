@@ -468,20 +468,17 @@ export function AgentsWorkspace({
     try {
       savePrefs({ nodeId, agentKind, scene, model, effort, workdir, timeoutSec });
       const res = await api<AgentTaskDetailPayload>("/api/agents/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          workspaceId,
-          nodeId: nodeId || null,
-          title: title.trim() || undefined,
-          prompt: trimmed,
-          agentKind,
-          scene,
-          model: model.trim(),
-          effort,
-          workdir: workdir.trim(),
-          timeoutSec,
-          inputFileIds: draftUploads.map((f) => f.fileId),
-        }),
+        workspaceId,
+        nodeId: nodeId || null,
+        title: title.trim() || undefined,
+        prompt: trimmed,
+        agentKind,
+        scene,
+        model: model.trim(),
+        effort,
+        workdir: workdir.trim(),
+        timeoutSec,
+        inputFileIds: draftUploads.map((f) => f.fileId),
       });
       setTitle("");
       setPrompt("");
@@ -504,16 +501,13 @@ export function AgentsWorkspace({
     setSendingFollow(true);
     try {
       const res = await api<AgentTaskDetailPayload>("/api/agents/turns", {
-        method: "POST",
-        body: JSON.stringify({
-          workspaceId,
-          taskId: detail.task.id,
-          prompt: followPrompt.trim(),
-          agentKind: followAgent,
-          model: followModel.trim(),
-          effort: followEffort,
-          inputFileIds: followUploads.map((f) => f.fileId),
-        }),
+        workspaceId,
+        taskId: detail.task.id,
+        prompt: followPrompt.trim(),
+        agentKind: followAgent,
+        model: followModel.trim(),
+        effort: followEffort,
+        inputFileIds: followUploads.map((f) => f.fileId),
       });
       setFollowPrompt("");
       setFollowUploads([]);
@@ -532,8 +526,9 @@ export function AgentsWorkspace({
     setBusyAction("cancel");
     try {
       const res = await api<AgentTaskDetailPayload>("/api/agents/cancel", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId, taskId: detail.task.id, force }),
+        workspaceId,
+        taskId: detail.task.id,
+        force,
       });
       setDetail(res);
       notify(force ? t("Zwangsweise abgebrochen.", "Force cancelled.") : t("Abbruch angefordert.", "Cancellation requested."));
@@ -550,8 +545,8 @@ export function AgentsWorkspace({
     setBusyAction("retry");
     try {
       const res = await api<AgentTaskDetailPayload>("/api/agents/retry", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId, taskId: detail.task.id }),
+        workspaceId,
+        taskId: detail.task.id,
       });
       setDetail(res);
       notify(t("Erneut eingereiht.", "Re-queued for retry."));
@@ -568,8 +563,8 @@ export function AgentsWorkspace({
     setBusyAction("save-note");
     try {
       const res = await api<{ pageId: string; title: string }>("/api/agents/save-note", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId, taskId: detail.task.id }),
+        workspaceId,
+        taskId: detail.task.id,
       });
       notify(t("Als Notiz gespeichert.", "Saved as note."));
       void fetchDetail(detail.task.id, true);
@@ -588,8 +583,8 @@ export function AgentsWorkspace({
     setBusyAction("delete");
     try {
       await api("/api/agents/delete", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId, taskId: detail.task.id }),
+        workspaceId,
+        taskId: detail.task.id,
       });
       setDetail(null);
       setSelectedTaskId(null);
@@ -608,8 +603,8 @@ export function AgentsWorkspace({
     if (!window.confirm(t("Diesen Offline-Knoten aus der Liste entfernen?", "Remove this offline runner node from the list?"))) return;
     try {
       await api("/api/agents/node-delete", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId, nodeId: idToRemove }),
+        workspaceId,
+        nodeId: idToRemove,
       });
       void fetchOverview(true);
     } catch (err) {
