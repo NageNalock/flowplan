@@ -25,6 +25,7 @@ const {
 } = await import("../lib/daily-todos");
 const { parseCategoryTagPrefix, DEFAULT_DAILY_CATEGORIES_ZH } = await import("../lib/daily-categories");
 const { reconcileParentTasks } = await import("../lib/daily-outline");
+const { buildDailyReviewAnalytics } = await import("../lib/daily-review-projects");
 const { rewriteSchema } = await import("../lib/document-rewrite");
 const { EditorState } = await import("@tiptap/pm/state");
 
@@ -338,4 +339,174 @@ test("dailyTodoReview aggregates daily completed accomplishments with ancestor p
   assert.ok(nestedDone);
   assert.deepEqual(nestedDone.path, ["重构模块 A"]);
   assert.equal(nestedDone.category, "work");
+  assert.equal(nestedDone.durationDays, 1);
+  assert.equal(nestedDone.originDate, "2026-11-28");
+});
+
+test("buildDailyReviewAnalytics handles dynamic decomposition, pure leaf progress, historical preservation, renames, deletions, and daily habits", () => {
+  const analytics = buildDailyReviewAnalytics(
+    [
+      {
+        date: "2026-11-28",
+        rowId: "r-nov28",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="p_alpha" data-origin-date="2026-11-28">
+            <p>项目 Alpha</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_impl" data-origin-date="2026-11-28"><p>实现核心逻辑</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_docs" data-origin-date="2026-11-28"><p>补充说明文档</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_drop" data-origin-date="2026-11-28"><p>待放弃的草稿项</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="true" data-category="study"><p>每日阅读 30 分钟</p></li>
+        </ul>`,
+      },
+      {
+        date: "2026-12-01",
+        rowId: "r-dec01",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="p_alpha" data-origin-date="2026-11-28">
+            <p>项目 Alpha</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_impl" data-origin-date="2026-11-28">
+                <p>实现核心逻辑</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="true" data-task-uid="s_sub1" data-origin-date="2026-12-01"><p>拆解步骤 1</p></li>
+                  <li data-type="taskItem" data-checked="false" data-task-uid="s_sub2" data-origin-date="2026-12-01"><p>拆解步骤 2</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_docs" data-origin-date="2026-11-28"><p>补充说明文档（改名后）</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="true" data-category="study"><p>每日阅读 30 分钟</p></li>
+        </ul>`,
+      },
+      {
+        date: "2026-12-03",
+        rowId: "r-dec03",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="p_alpha" data-origin-date="2026-11-28">
+            <p>项目 Alpha</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="true" data-task-uid="s_impl" data-origin-date="2026-11-28">
+                <p>实现核心逻辑</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="true" data-task-uid="s_sub2" data-origin-date="2026-12-01"><p>拆解步骤 2</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="s_docs" data-origin-date="2026-11-28"><p>补充说明文档（改名后）</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+    ],
+    { from: "2026-12-01", to: "2026-12-07" },
+    "2026-12-03",
+  );
+
+  // Project Alpha started before range (2026-11-28) and is still active on 2026-12-03 (6 calendar days)
+  const alpha = analytics.projects.find((p) => p.title === "项目 Alpha");
+  assert.ok(alpha);
+  assert.equal(alpha.isProject, true);
+  assert.equal(alpha.status, "active");
+  assert.equal(alpha.startDate, "2026-11-28");
+  assert.equal(alpha.startedBeforeRange, true);
+  assert.equal(alpha.endDate, "2026-12-03");
+  assert.equal(alpha.durationDays, 6);
+  assert.equal(alpha.activeDays, 3);
+
+  // Pure leaf progress: s_sub1 (done 12/01) + s_sub2 (done 12/03) + s_docs (open); s_drop was deleted unchecked -> excluded!
+  assert.equal(alpha.leafDone, 2);
+  assert.equal(alpha.leafTotal, 3);
+  assert.equal(alpha.initialLeafCount, 1); // s_docs
+  assert.equal(alpha.addedAfterStart, 2); // s_sub1 + s_sub2 decomposed on 12/01
+
+  // Stage node "实现核心逻辑" upgraded from leaf to container without splitting, and preserved s_sub1 from 12/01!
+  const implStage = alpha.children.find((c) => c.text === "实现核心逻辑");
+  assert.ok(implStage);
+  assert.equal(implStage.isLeaf, false);
+  assert.equal(implStage.subDone, 2);
+  assert.equal(implStage.subTotal, 2);
+  assert.equal(implStage.completedDate, "2026-12-03");
+  assert.equal(implStage.durationDays, 6); // 11/28 -> 12/03
+
+  const sub1 = implStage.children.find((c) => c.text === "拆解步骤 1");
+  const sub2 = implStage.children.find((c) => c.text === "拆解步骤 2");
+  assert.ok(sub1 && sub2);
+  assert.equal(sub1.completedDate, "2026-12-01");
+  assert.equal(sub1.durationDays, 1); // same day
+  assert.equal(sub1.addedAfterStart, true);
+  assert.equal(sub2.completedDate, "2026-12-03");
+  assert.equal(sub2.durationDays, 3); // 12/01 -> 12/03
+
+  // Renamed leaf kept lineage via taskUid (originDate remains 2026-11-28)
+  const docsLeaf = alpha.children.find((c) => c.taskUid === "s_docs");
+  assert.ok(docsLeaf);
+  assert.equal(docsLeaf.text, "补充说明文档（改名后）");
+  assert.equal(docsLeaf.originDate, "2026-11-28");
+  assert.equal(docsLeaf.durationDays, 6);
+
+  // Repeating completed daily habit on 12/01 is NOT merged with 11/28's completed habit
+  const habitInDec = analytics.projects.find((p) => p.title === "每日阅读 30 分钟");
+  assert.ok(habitInDec);
+  assert.equal(habitInDec.isProject, false);
+  assert.equal(habitInDec.startDate, "2026-12-01");
+  assert.equal(habitInDec.durationDays, 1);
+
+  // Timeline items inside [12/01, 12/07] carry accurate cross-day durations
+  const dec03 = analytics.days.find((d) => d.date === "2026-12-03");
+  assert.ok(dec03);
+  const sub2Timeline = dec03.completedItems.find((i) => i.text === "拆解步骤 2");
+  assert.ok(sub2Timeline);
+  assert.equal(sub2Timeline.originDate, "2026-12-01");
+  assert.equal(sub2Timeline.durationDays, 3);
+});
+
+test("rollDailyTodoToday preserves taskUid and originDate lineage and dailyTodoReview computes cross-day project duration", async () => {
+  const user = await makeUser("lineage-owner");
+  const wid = await createWorkspace(user.id, "Lineage Space");
+  const boot = await bootstrap(user, wid);
+  const sid = boot.spaces[0].id;
+  const { databaseId } = await setupDailyTodos(user, { workspaceId: wid, spaceId: sid, title: "每日待办" });
+
+  // Day 1: create task via quickAdd (automatically stamps taskUid + originDate)
+  await quickAddDailyTodo(user, {
+    pageId: databaseId,
+    date: "2026-12-01",
+    text: "季度复盘",
+    category: "work",
+  });
+
+  // Roll over to Day 2 (2026-12-03) -> preserves taskUid and originDate="2026-12-01"
+  const rolled = await rollDailyTodoToday(user, { pageId: databaseId, date: "2026-12-03" });
+  assert.equal(rolled.rolled, true);
+  if (!rolled.rolled) return;
+
+  const day2Doc = await one<{ html: string }>("SELECT html FROM row_documents WHERE row_id=?", rolled.rowId);
+  assert.ok(day2Doc?.html.includes('data-origin-date="2026-12-01"'));
+  assert.ok(/data-task-uid="t_[a-z0-9_-]+"/i.test(day2Doc?.html || ""));
+
+  // Mark it completed on Day 2
+  await replaceRowDocument(
+    rolled.rowId,
+    day2Doc!.html.replace('data-checked="false"', 'data-checked="true"'),
+    user.id,
+  );
+
+  // Review [2026-12-02 .. 2026-12-04] still traces back to 2026-12-01 -> durationDays = 3!
+  const review = await dailyTodoReview(user, {
+    pageId: databaseId,
+    from: "2026-12-02",
+    to: "2026-12-04",
+    today: "2026-12-03",
+  });
+  assert.equal(review.days.length, 1);
+  assert.equal(review.days[0].completedItems[0].originDate, "2026-12-01");
+  assert.equal(review.days[0].completedItems[0].durationDays, 3);
+  assert.equal(review.projects.length, 1);
+  assert.equal(review.projects[0].status, "completed");
+  assert.equal(review.projects[0].startDate, "2026-12-01");
+  assert.equal(review.projects[0].endDate, "2026-12-03");
+  assert.equal(review.projects[0].durationDays, 3);
+  assert.equal(review.projectTotals.medianDurationDays, 3);
 });

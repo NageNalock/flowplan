@@ -430,6 +430,7 @@ export function DailyTodoDrawer({
     if (!currentRowId) return null;
     return {
       rowId: currentRowId,
+      dayDate: date,
       rootLabel: dateInfo.hero,
       categories,
       activeCategory,
@@ -439,7 +440,7 @@ export function DailyTodoDrawer({
       onStateChange: setOutlineSnap,
       onRequestCategoryMenu: setCatPickerTarget,
     };
-  }, [currentRowId, dateInfo.hero, categories, activeCategory, hideCompleted, editable, outlineLabels]);
+  }, [currentRowId, date, dateInfo.hero, categories, activeCategory, hideCompleted, editable, outlineLabels]);
 
   const saveCustomTitle = async () => {
     setEditingTitle(false);

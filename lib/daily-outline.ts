@@ -46,6 +46,7 @@ export type DailyOutlineCategoryTarget = {
 
 export type DailyOutlineConfig = {
   rowId: string;
+  dayDate?: string; // YYYY-MM-DD of the day record (used to stamp originDate on newly created tasks)
   rootLabel: string;
   categories: DailyCategory[];
   activeCategory: string | null; // null = all, "__none__" = uncategorized, or category.id
@@ -91,6 +92,15 @@ type TaskInfo = {
 
 export const dailyOutlineKey = new PluginKey<OutlinePluginState>("dailyOutline");
 const FOLD_STORAGE_PREFIX = "flowplan:daily-fold:";
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Generates a compact, collision-resistant cross-day task lineage ID. */
+export function makeTaskUid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `t_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  }
+  return `t_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function taskOwnText(node: PMNode): string {
   const first = node.firstChild;
@@ -242,9 +252,12 @@ export function reconcileParentTasks(
   transactions: readonly Transaction[],
   oldState: EditorState,
   newState: EditorState,
+  dayDate?: string,
 ): Transaction | null {
   const own = transactions.filter((tr) => tr.docChanged && !tr.getMeta(ySyncPluginKey));
   if (!own.length) return null;
+
+  const validDay = dayDate && ISO_DAY_RE.test(dayDate) ? dayDate : null;
 
   const mapping = new Mapping();
   for (const tr of transactions) mapping.appendMapping(tr.mapping);
@@ -319,6 +332,10 @@ export function reconcileParentTasks(
     effectiveChecked.set(entry.pos, taskIsChecked(entry.node));
   }
 
+  const seenUids = new Set<string>();
+  const hasUidAttr = !!newState.schema.nodes.taskItem?.spec.attrs?.taskUid;
+  const hasOriginAttr = !!newState.schema.nodes.taskItem?.spec.attrs?.originDate;
+
   for (const entry of postOrder) {
     const { pos, node, depth, directChildPositions } = entry;
     let nextAttrs = node.attrs;
@@ -328,6 +345,36 @@ export function reconcileParentTasks(
     if (depth > 0 && nextAttrs.category) {
       nextAttrs = { ...nextAttrs, category: null };
       changed = true;
+    }
+
+    // 1b. Stamp invisible cross-day lineage (`taskUid` + `originDate`) on tasks
+    //     edited inside a Daily TODO day record, and disambiguate pasted duplicates.
+    if (validDay && hasUidAttr && hasOriginAttr) {
+      const ownText = taskOwnText(node);
+      const existingUid = typeof nextAttrs.taskUid === "string" && nextAttrs.taskUid ? nextAttrs.taskUid : null;
+      const existingOrigin =
+        typeof nextAttrs.originDate === "string" && ISO_DAY_RE.test(nextAttrs.originDate)
+          ? nextAttrs.originDate
+          : null;
+
+      if (existingUid && seenUids.has(existingUid)) {
+        // Duplicate UID (e.g. copy-pasted task within the same day) -> mint fresh lineage.
+        const freshUid = makeTaskUid();
+        seenUids.add(freshUid);
+        nextAttrs = { ...nextAttrs, taskUid: freshUid, originDate: validDay };
+        changed = true;
+      } else if (existingUid) {
+        seenUids.add(existingUid);
+        if (!existingOrigin) {
+          nextAttrs = { ...nextAttrs, originDate: validDay };
+          changed = true;
+        }
+      } else if (ownText || directChildPositions.length > 0) {
+        const freshUid = makeTaskUid();
+        seenUids.add(freshUid);
+        nextAttrs = { ...nextAttrs, taskUid: freshUid, originDate: existingOrigin || validDay };
+        changed = true;
+      }
     }
 
     // 2. Bottom-up parent <-> child completion synchronization.
@@ -1271,8 +1318,9 @@ export const DailyOutline = Extension.create<DailyOutlineOptions>({
           },
         },
         appendTransaction(transactions, oldState, newState) {
-          if (!getConfig()) return null;
-          return reconcileParentTasks(transactions, oldState, newState);
+          const cfg = getConfig();
+          if (!cfg) return null;
+          return reconcileParentTasks(transactions, oldState, newState, cfg.dayDate);
         },
         view(editorView) {
           const pluginState = dailyOutlineKey.getState(editorView.state);

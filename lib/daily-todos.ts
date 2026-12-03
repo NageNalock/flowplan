@@ -19,9 +19,29 @@ import { homeLayout, saveHomeLayout } from "./home-layout";
 import { makeWidget } from "./home-layout-schema";
 import { ct } from "./content-locale";
 import { dailyCategorySchema, type DailyCategory } from "./daily-categories";
+import { makeTaskUid } from "./daily-outline";
+import {
+  buildDailyReviewAnalytics,
+  type DailyCategoryCounts,
+  type DailyDayHtmlInput,
+  type DailyProjectActivityPoint,
+  type DailyProjectNode,
+  type DailyProjectTotals,
+  type DailyReviewDay,
+  type DailyReviewItem,
+  type DailyReviewProject,
+} from "./daily-review-projects";
 import type { Identity, Page, Row } from "./types";
 
-export type DailyCategoryCounts = { total: number; done: number };
+export type {
+  DailyCategoryCounts,
+  DailyProjectActivityPoint,
+  DailyProjectNode,
+  DailyProjectTotals,
+  DailyReviewDay,
+  DailyReviewItem,
+  DailyReviewProject,
+};
 
 export type DailyDayRecord = {
   id: string;
@@ -75,31 +95,14 @@ export type DailyRolloverResult =
   | { rolled: true; rowId: string; date: string; fromDate: string; openCount: number }
   | { rolled: false; reason: "exists" | "already-rolled" | "no-prior" | "readonly"; rowId?: string };
 
-export type DailyReviewItem = {
-  text: string;
-  path: string[];
-  category: string;
-  checked: boolean;
-  hasSubtasks: boolean;
-  rowId: string;
-};
-
-export type DailyReviewDay = {
-  date: string;
-  rowIds: string[];
-  total: number;
-  done: number;
-  byCategory: Record<string, DailyCategoryCounts>;
-  completedItems: DailyReviewItem[];
-  openItems: DailyReviewItem[];
-};
-
 export type DailyReviewPayload = {
   databaseId: string;
   from: string;
   to: string;
   categories: DailyCategory[] | null;
   days: DailyReviewDay[];
+  projects: DailyReviewProject[];
+  projectTotals: DailyProjectTotals;
   totals: {
     activeDays: number;
     daysWithDone: number;
@@ -455,9 +458,11 @@ export async function dailyTodoMonth(
 /**
  * Recursively keeps only unchecked task items (preserving a parent task when
  * it still contains unchecked subtasks, and keeping nested hierarchy intact).
+ * Also preserves (or backfills) cross-day `taskUid` and `originDate` lineage.
  */
-export function extractOpenTaskNodes(doc: PMNode): { nodes: PMNode[]; openCount: number } {
+export function extractOpenTaskNodes(doc: PMNode, sourceDate?: string): { nodes: PMNode[]; openCount: number } {
   let openCount = 0;
+  const fallbackOrigin = sourceDate && /^\d{4}-\d{2}-\d{2}$/.test(sourceDate) ? sourceDate : null;
 
   const filterTaskItem = (item: PMNode): PMNode | null => {
     const isChecked = !!item.attrs.checked || item.attrs.status === "cancelled";
@@ -489,8 +494,26 @@ export function extractOpenTaskNodes(doc: PMNode): { nodes: PMNode[]; openCount:
     if (isChecked && !hasOpenChild) return null;
 
     if (hasText) openCount++;
+    const nextTaskUid =
+      typeof item.attrs.taskUid === "string" && item.attrs.taskUid.trim()
+        ? item.attrs.taskUid.trim()
+        : makeTaskUid();
+    const existingOrigin =
+      typeof item.attrs.originDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.attrs.originDate)
+        ? item.attrs.originDate
+        : typeof item.attrs.journalSince === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.attrs.journalSince)
+          ? item.attrs.journalSince
+          : null;
     return item.type.create(
-      { ...item.attrs, checked: false, status: null, journalContinued: null, journalWas: null },
+      {
+        ...item.attrs,
+        checked: false,
+        status: null,
+        journalContinued: null,
+        journalWas: null,
+        taskUid: nextTaskUid,
+        originDate: existingOrigin || fallbackOrigin,
+      },
       keptChildren,
       item.marks,
     );
@@ -529,9 +552,10 @@ async function findPriorRowWithOpenTasks(
     try {
       Y.applyUpdate(ydoc, stored.state);
       const pm = PMNode.fromJSON(rewriteSchema(), yDocToProsemirrorJSON(ydoc, "default"));
-      const { nodes, openCount } = extractOpenTaskNodes(pm);
       const cells = parseCells(row.cells);
-      return { row, date: rowDateOf(cells, dateFieldId) || beforeDate, openNodes: nodes, openCount };
+      const srcDate = rowDateOf(cells, dateFieldId) || beforeDate;
+      const { nodes, openCount } = extractOpenTaskNodes(pm, srcDate);
+      return { row, date: srcDate, openNodes: nodes, openCount };
     } finally {
       ydoc.destroy();
     }
@@ -552,7 +576,7 @@ async function findPriorRowWithOpenTasks(
     try {
       Y.applyUpdate(ydoc, stored.state);
       const pm = PMNode.fromJSON(rewriteSchema(), yDocToProsemirrorJSON(ydoc, "default"));
-      const { nodes, openCount } = extractOpenTaskNodes(pm);
+      const { nodes, openCount } = extractOpenTaskNodes(pm, candidate.date);
       if (nodes.length) return { row: candidate.row, date: candidate.date, openNodes: nodes, openCount };
     } finally {
       ydoc.destroy();
@@ -562,7 +586,10 @@ async function findPriorRowWithOpenTasks(
 }
 
 function uncheckHtml(html: string): string {
-  return html.replace(/data-checked="true"/g, 'data-checked="false"');
+  return html
+    .replace(/data-checked="true"/g, 'data-checked="false"')
+    .replace(/\sdata-task-uid="[^"]*"/g, "")
+    .replace(/\sdata-origin-date="[^"]*"/g, "");
 }
 
 function isEffectivelyEmptyDoc(doc: PMNode): boolean {
@@ -831,13 +858,14 @@ export async function quickAddDailyTodo(
   const page = await requirePage(user, pageId, true);
   if (page.kind !== "database") throw new HttpError(400, ct("Keine Datenbank.", "Not a database."));
   await requireUnlocked(user, page);
-  const { db } = await resolveDatabaseFields(pageId);
+  const { dateField, db } = await resolveDatabaseFields(pageId);
   const categoryOrder = (db.settings?.dailyCategories || []).map((c) => c.id);
 
   let rowId = input.rowId ? uuid.parse(input.rowId) : null;
+  let targetDate: string | null = input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : null;
   if (!rowId) {
     const date = daySchema.parse(input.date);
-    const { dateField } = await resolveDatabaseFields(pageId);
+    targetDate = date;
     const rows = await all<Row>("SELECT * FROM rows WHERE page_id=? ORDER BY position ASC", pageId);
     const existing = rows.find((r) => rowDateOf(parseCells(r.cells), dateField.id) === date);
     if (existing) {
@@ -849,12 +877,18 @@ export async function quickAddDailyTodo(
   }
 
   const { row } = await requireRow(user, pageId, rowId, true);
+  if (!targetDate) targetDate = rowDateOf(parseCells(row.cells), dateField.id);
   await ensureRowDocument(row);
 
   const schema = rewriteSchema();
   const taskNode = schema.nodeFromJSON({
     type: "taskItem",
-    attrs: { checked: false, ...(category ? { category } : {}) },
+    attrs: {
+      checked: false,
+      taskUid: makeTaskUid(),
+      ...(targetDate ? { originDate: targetDate } : {}),
+      ...(category ? { category } : {}),
+    },
     content: [{ type: "paragraph", content: [{ type: "text", text }] }],
   });
 
@@ -1082,6 +1116,7 @@ export async function bindDailyTodosToHome(
 export function extractDailyReviewItems(
   html: string,
   rowId: string,
+  dayDate = "",
 ): {
   total: number;
   done: number;
@@ -1112,6 +1147,9 @@ export function extractDailyReviewItems(
         const status = node.attribs["data-status"];
         const checked = node.attribs["data-checked"] === "true" || status === "cancelled";
         const hasSubtasks = hasNestedTask(node);
+        const rawOrigin = node.attribs["data-origin-date"]?.trim() || node.attribs["data-journal-since"]?.trim() || "";
+        const originDate = /^\d{4}-\d{2}-\d{2}$/.test(rawOrigin) ? rawOrigin : dayDate;
+        const rawUid = node.attribs["data-task-uid"]?.trim() || undefined;
         if (text) {
           total++;
           if (checked) done++;
@@ -1125,6 +1163,12 @@ export function extractDailyReviewItems(
             checked,
             hasSubtasks,
             rowId,
+            ...(rawUid ? { taskUid: rawUid } : {}),
+            originDate,
+            completedDate: checked && dayDate ? dayDate : null,
+            durationDays: 1,
+            activeDays: 1,
+            isLeaf: !hasSubtasks,
           };
           if (checked) completedItems.push(item);
           else openItems.push(item);
@@ -1140,18 +1184,19 @@ export function extractDailyReviewItems(
 }
 
 /**
- * Aggregates daily accomplishments & completion metrics over a date range
- * (`from`..`to`, max 366 days) for periodic review & weekly/monthly summaries.
+ * Aggregates daily accomplishments, per-task cycle durations, and cross-day
+ * merged project progress over a date range (`from`..`to`, max 366 days).
  */
 export async function dailyTodoReview(
   user: Identity,
-  input: { pageId: string; from: string; to: string },
+  input: { pageId: string; from: string; to: string; today?: string },
 ): Promise<DailyReviewPayload> {
   const pageId = uuid.parse(input.pageId);
   const rawFrom = daySchema.parse(input.from);
   const rawTo = daySchema.parse(input.to);
   const from = rawFrom <= rawTo ? rawFrom : rawTo;
   const to = rawFrom <= rawTo ? rawTo : rawFrom;
+  const asOf = input.today && /^\d{4}-\d{2}-\d{2}$/.test(input.today) ? input.today : new Date().toISOString().slice(0, 10);
 
   const spanDays = Math.round(
     (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000,
@@ -1178,34 +1223,19 @@ export async function dailyTodoReview(
     hiddenRowIds(user, page),
   ]);
 
-  const byDate = new Map<string, DailyReviewDay>();
+  // Include all historical days up to `to` so tasks started before `from` keep
+  // their true originDate, cycle duration, and pre-range completed subtasks.
+  const dayDocs: DailyDayHtmlInput[] = [];
   for (const r of rows) {
     if (hidden.has(r.id)) continue;
     const date = rowDateOf(parseCells(r.cells), dateField.id);
-    if (!date || date < from || date > to) continue;
-
+    if (!date || date > to) continue;
     const html = r.doc_html ?? r.content ?? "";
-    const parsed = extractDailyReviewItems(html, r.id);
-    if (parsed.total === 0 && parsed.completedItems.length === 0 && parsed.openItems.length === 0) continue;
-
-    let day = byDate.get(date);
-    if (!day) {
-      day = { date, rowIds: [], total: 0, done: 0, byCategory: {}, completedItems: [], openItems: [] };
-      byDate.set(date, day);
-    }
-    day.rowIds.push(r.id);
-    day.total += parsed.total;
-    day.done += parsed.done;
-    for (const [cat, c] of Object.entries(parsed.byCategory)) {
-      const b = (day.byCategory[cat] ??= { total: 0, done: 0 });
-      b.total += c.total;
-      b.done += c.done;
-    }
-    day.completedItems.push(...parsed.completedItems);
-    day.openItems.push(...parsed.openItems);
+    if (!html || html === "<p></p>") continue;
+    dayDocs.push({ date, rowId: r.id, html });
   }
 
-  const days = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const { days, projects, projectTotals } = buildDailyReviewAnalytics(dayDocs, { from, to }, asOf);
 
   let totalDone = 0;
   let totalTasks = 0;
@@ -1236,6 +1266,8 @@ export async function dailyTodoReview(
     to,
     categories: db.settings?.dailyCategories?.length ? db.settings.dailyCategories : null,
     days,
+    projects,
+    projectTotals,
     totals: {
       activeDays,
       daysWithDone,

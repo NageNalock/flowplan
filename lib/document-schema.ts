@@ -731,6 +731,30 @@ export const FlowTaskItem = TaskItem.extend<FlowTaskItemOptions>({
         renderHTML: (attributes) =>
           attributes.category ? { "data-category": attributes.category } : {},
       },
+      // Stable cross-day identity for Daily TODO rollover & project review tracking.
+      // `keepOnSplit: false` ensures pressing Enter spawns a brand-new task identity.
+      taskUid: {
+        default: null,
+        keepOnSplit: false,
+        parseHTML: (element) => {
+          const value = element.getAttribute("data-task-uid");
+          return value && /^[a-z0-9_-]{6,48}$/i.test(value) ? value : null;
+        },
+        renderHTML: (attributes) =>
+          attributes.taskUid ? { "data-task-uid": attributes.taskUid } : {},
+      },
+      // First calendar day (YYYY-MM-DD) this Daily TODO item originated on;
+      // preserved across rollovers so Completion Review can measure cycle duration.
+      originDate: {
+        default: null,
+        keepOnSplit: false,
+        parseHTML: (element) => {
+          const value = element.getAttribute("data-origin-date");
+          return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+        },
+        renderHTML: (attributes) =>
+          attributes.originDate ? { "data-origin-date": attributes.originDate } : {},
+      },
     };
   },
 });

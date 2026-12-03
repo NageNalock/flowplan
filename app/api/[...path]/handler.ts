@@ -421,6 +421,7 @@ async function handleGET(
           pageId: url.searchParams.get("pageId") || "",
           from: url.searchParams.get("from") || "",
           to: url.searchParams.get("to") || "",
+          today: url.searchParams.get("today") || undefined,
         }),
         { headers: { "Cache-Control": "no-store" } },
       );
