@@ -67,6 +67,7 @@ export type AgentWorkspacePreset = {
   id: string;
   label: string;
   path: string;
+  accessible?: boolean;
 };
 
 export type AgentNodeCapabilities = {

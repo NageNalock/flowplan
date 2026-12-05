@@ -169,6 +169,14 @@ type AttachmentRow = {
   created_at: string;
 };
 
+function toIsoUtc(ts: string | null | undefined): string {
+  if (!ts) return "";
+  const s = String(ts).trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) return `${s.replace(" ", "T")}Z`;
+  return s;
+}
+
 function toNode(row: NodeRow, now = Date.now()): AgentNodeSummary {
   const last = Number(row.last_heartbeat_at || 0);
   const online = last > 0 && now - last <= AGENT_NODE_ONLINE_TTL_MS;
@@ -184,8 +192,8 @@ function toNode(row: NodeRow, now = Date.now()): AgentNodeSummary {
     activeTaskTitle: row.active_task_title || null,
     capabilities: parseJsonObject<AgentNodeCapabilities>(row.capabilities_json, {}),
     lastHeartbeatAt: last,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: toIsoUtc(row.created_at),
+    updatedAt: toIsoUtc(row.updated_at),
   };
 }
 
@@ -203,7 +211,7 @@ function toAttachment(row: AttachmentRow): AgentAttachment {
     url: `/api/files/${row.file_id}`,
     downloadUrl: `/api/files/${row.file_id}?download=1`,
     isImage: isImageMimeOrName(mime, row.name),
-    createdAt: row.created_at,
+    createdAt: toIsoUtc(row.created_at),
   };
 }
 
@@ -227,8 +235,8 @@ function toTaskSummary(row: TaskRow): AgentTaskSummary {
     turnCount: Number(row.turn_count || 0),
     outputImageCount: Number(row.output_image_count || 0),
     lastPromptPreview: (row.last_prompt || "").replace(/\s+/g, " ").trim().slice(0, 140),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: toIsoUtc(row.created_at),
+    updatedAt: toIsoUtc(row.updated_at),
     startedAt: row.started_at ? Number(row.started_at) : null,
     finishedAt: row.finished_at ? Number(row.finished_at) : null,
   };
@@ -252,8 +260,8 @@ function toTurn(row: TurnRow, attachments: AgentAttachment[]): AgentTurn {
     claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
     startedAt: row.started_at ? Number(row.started_at) : null,
     finishedAt: row.finished_at ? Number(row.finished_at) : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: toIsoUtc(row.created_at),
+    updatedAt: toIsoUtc(row.updated_at),
     attachments,
   };
 }

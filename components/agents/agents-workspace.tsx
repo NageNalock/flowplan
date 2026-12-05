@@ -188,10 +188,10 @@ export function AgentsWorkspace({
       [
         {
           id: "research" as AgentScene,
-          label: t("Recherche & Schreiben", "Research & Writing"),
+          label: t("Recherche & Diagnose", "Research & Local Check"),
           desc: t(
-            "Nur-Lesen extern, Ergebnisse & Berichte in Flowplan.",
-            "Read-only workspace + isolated output artifacts for reports & notes.",
+            "Lokale Logs, Prozesse & Projekte prüfen, Berichte und Grafiken liefern.",
+            "Inspect local logs, processes & files, deliver reports and visuals.",
           ),
           icon: MagnifyingGlass,
         },
@@ -1088,7 +1088,9 @@ export function AgentsWorkspace({
                         <option value="">{t("Vorlage wählen…", "Preset folder…")}</option>
                         {workspacePresets.map((p) => (
                           <option key={p.id} value={p.path}>
+                            {p.accessible === false ? "⚠ " : ""}
                             {p.label} ({p.path})
+                            {p.accessible === false ? ` · ${t("Kein Zugriff", "No access")}` : ""}
                           </option>
                         ))}
                       </select>
