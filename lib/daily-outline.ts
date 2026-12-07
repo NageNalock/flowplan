@@ -973,8 +973,16 @@ function buildDecorations(
     const catColors = cat ? categoryColorVars(cat.color) : null;
     const attrs: Record<string, string> = {};
     if (classes.length) attrs.class = classes.join(" ");
+    const styleParts: string[] = [];
     if (depth === 0 && catColors) {
-      attrs.style = `--cat-fg: ${catColors.fg}; --cat-bg: ${catColors.bg};`;
+      styleParts.push(`--cat-fg: ${catColors.fg}; --cat-bg: ${catColors.bg};`);
+    }
+    if (isPartial && subTotal > 0) {
+      const pct = Math.max(18, Math.min(92, Math.round((subDone / subTotal) * 100)));
+      styleParts.push(`--task-progress: ${pct}%;`);
+    }
+    if (styleParts.length) {
+      attrs.style = styleParts.join(" ");
     }
     if (Object.keys(attrs).length) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, attrs));

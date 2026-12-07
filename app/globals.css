@@ -44776,6 +44776,7 @@ td > span > .required-missing:only-child {
 .daily-drawer-panel {
   --cat-fg: var(--chip-gray-fg);
   --cat-bg: var(--chip-gray-bg);
+  --task-progress: 0%;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -44833,16 +44834,15 @@ td > span > .required-missing:only-child {
   color: var(--muted);
 }
 
-/* One-click Hide Completed pill button */
+/* Lightweight ghost topbar filters */
 .daily-filter-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 28px;
-  padding: 0 10px;
-  margin-right: 4px;
-  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: 999px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--secondary);
   font-size: var(--text-sm);
@@ -44853,9 +44853,16 @@ td > span > .required-missing:only-child {
 }
 .daily-filter-btn.is-active {
   background: var(--blue-light);
-  border-color: color-mix(in srgb, var(--blue) 30%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
   color: var(--accent-strong);
   font-weight: 600;
+}
+.daily-topbar-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border);
+  flex-shrink: 0;
 }
 @media (hover: hover) {
   .daily-filter-btn:hover {
@@ -44869,8 +44876,8 @@ td > span > .required-missing:only-child {
 
 /* ---- Compact Editorial Drawer Header ---- */
 .daily-drawer-header {
-  padding: 16px 30px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  padding: 16px 32px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   flex-shrink: 0;
 }
 .daily-drawer-head-row {
@@ -44891,10 +44898,10 @@ td > span > .required-missing:only-child {
 }
 .daily-drawer-hero-date {
   margin: 0;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 650;
   line-height: 1.2;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.028em;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
@@ -45010,27 +45017,31 @@ td > span > .required-missing:only-child {
   color: var(--accent-strong);
 }
 
-/* ---- Drawer Scrollable Canvas ---- */
+/* ---- Drawer Scrollable Canvas (Unified 32px Left Content Rail) ---- */
 .daily-drawer-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 30px 44px;
+  padding: 12px 32px 44px;
 }
 
-/* Borderless Things-3 inline quick-add row */
+/* Soft Paper Surface Quick-Add Row (avoids double-hairline collision with group headers) */
 .daily-quick-add {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 0;
-  margin-bottom: 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
-  transition: border-color 160ms var(--ease-out);
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface);
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
 .daily-quick-add:focus-within {
-  border-bottom-color: var(--blue);
+  background: var(--bg);
+  border-color: color-mix(in srgb, var(--blue) 52%, var(--border));
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .daily-quick-add-icon {
   color: var(--muted);
@@ -45044,13 +45055,15 @@ td > span > .required-missing:only-child {
   flex: 1;
   min-width: 0;
   height: 28px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--text);
-  font-size: var(--text-base);
+  font-size: 13.5px;
 }
 .daily-quick-add input:focus {
   outline: none;
+  box-shadow: none;
 }
 .daily-quick-add input::placeholder {
   color: var(--muted);
@@ -45068,7 +45081,7 @@ td > span > .required-missing:only-child {
   cursor: pointer;
 }
 
-/* ---- Things-3 Circular Checkboxes + Linear Tree Guides + Workflowy Outliner ---- */
+/* ---- Things-3 Circular Checkboxes + Aligned 28px Tree Guides + Clean Outliner ---- */
 .daily-drawer-loading {
   padding-top: 8px;
 }
@@ -45076,8 +45089,15 @@ td > span > .required-missing:only-child {
   min-width: 0;
   max-width: 100%;
 }
+/* Keep the Daily TODO outliner free of rich-document left block handles (+ / ⋮⋮) */
+.daily-drawer-editor .block-handle-layer {
+  display: none !important;
+}
+.daily-drawer-editor .block-editor-surface.with-block-handles {
+  padding-left: 0;
+}
 .daily-drawer-editor .editor-content-holder {
-  margin-left: calc(-1 * var(--block-editor-inset, 26px));
+  margin-left: 0;
 }
 .daily-drawer-editor .document-editor,
 .daily-drawer-editor .ProseMirror {
@@ -45085,10 +45105,10 @@ td > span > .required-missing:only-child {
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
-  padding-left: 16px;
+  padding-left: 0;
   padding-right: 0;
-  font-size: 14.5px;
-  line-height: 1.62;
+  font-size: 14px;
+  line-height: 22px;
 }
 .daily-drawer-editor .editor-toolbar {
   margin-bottom: 12px;
@@ -45103,8 +45123,8 @@ td > span > .required-missing:only-child {
 }
 .daily-drawer-editor ul[data-type="taskList"] > li:not(.daily-cat-group-header) {
   position: relative;
-  margin: 6px 0;
-  gap: 10px;
+  margin: 4px 0;
+  gap: 9px;
 }
 .daily-drawer-editor ul[data-type="taskList"] > li > div {
   position: static;
@@ -45114,79 +45134,147 @@ td > span > .required-missing:only-child {
 .daily-drawer-editor ul[data-type="taskList"] > li > div > p {
   margin: 0;
 }
+.daily-drawer-editor ul[data-type="taskList"] > li:not(.daily-cat-group-header) > div > p:first-of-type {
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: 6px;
+  transition: background 120ms var(--ease-out);
+}
+@media (hover: hover) {
+  .daily-drawer-editor ul[data-type="taskList"] > li:not(.daily-cat-group-header):hover:not(:has(li:hover)) > div > p:first-of-type {
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+  }
+}
 /* Top-level group headings (tasks with nested subtasks) breathe naturally like sections */
 .daily-drawer-editor .ProseMirror > ul[data-type="taskList"] > li.has-children {
   margin-top: 12px;
-  margin-bottom: 9px;
+  margin-bottom: 6px;
 }
-.daily-drawer-editor .ProseMirror > ul[data-type="taskList"] > li:first-child {
-  margin-top: 2px;
+.daily-drawer-editor .ProseMirror > ul[data-type="taskList"] > li:first-child,
+.daily-drawer-editor ul[data-type="taskList"] > li.daily-cat-group-header + li.has-children {
+  margin-top: 4px;
 }
 .daily-drawer-editor .ProseMirror > ul[data-type="taskList"] > li.has-children > div > p:first-of-type {
-  font-weight: 580;
-  color: var(--text);
+  font-weight: 600;
 }
-/* Subtle 1px Linear/Workflowy tree guide line for nested levels */
+/* 1px Tree guide anchored directly beneath parent 16px checkbox center (x = 8px); exact 28px/level indent */
 .daily-drawer-editor ul[data-type="taskList"] ul[data-type="taskList"] {
-  margin: 6px 0 4px 2px;
-  padding-left: 20px;
-  border-left: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  margin: 4px 0 2px -17px;
+  padding-left: 19px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  transition: border-color 140ms var(--ease-out);
+}
+@media (hover: hover) {
+  .daily-drawer-editor ul[data-type="taskList"] > li.has-children:hover > div > ul[data-type="taskList"] {
+    border-left-color: color-mix(in srgb, var(--blue) 32%, var(--border));
+  }
 }
 .daily-drawer-editor ul[data-type="taskList"] > li > div > ul:not([data-type="taskList"]) {
   margin: 5px 0 3px;
 }
 
-/* Circular, tactile Things-3 style checkbox */
+/* Circular 16x16 Things-3 checkbox locked to the 22px first-line vertical midline */
 .daily-drawer-editor ul[data-type="taskList"] > li > label {
-  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
   flex-shrink: 0;
 }
-.daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"] {
+.daily-drawer-editor ul[data-type="taskList"] > li > label > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
-  display: grid;
-  place-items: center;
-  width: 17px;
-  height: 17px;
+  position: relative;
+  box-sizing: border-box;
+  display: block;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  border: 1.5px solid color-mix(in srgb, var(--muted) 65%, transparent);
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 62%, transparent);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
-  transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), transform 160ms var(--ease-spring);
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), transform 160ms var(--ease-spring);
 }
-.daily-drawer-editor ul[data-type="taskList"] > li.is-partial > label > input[type="checkbox"] {
-  border-color: var(--blue);
-  box-shadow: inset 0 0 0 3.5px var(--bg), inset 0 0 0 9px color-mix(in srgb, var(--blue) 52%, transparent);
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:focus:not(:focus-visible) {
+  box-shadow: none;
 }
-.daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"]::after {
+/* Partial completion: ultramarine conic progress arc echoing the top-right day ring */
+.daily-drawer-editor ul[data-type="taskList"] > li.is-partial:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:not(:checked) {
+  border-color: transparent;
+}
+.daily-drawer-editor ul[data-type="taskList"] > li.is-partial:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:not(:checked)::before {
   content: "";
-  width: 9px;
-  height: 5px;
-  border-left: 1.8px solid var(--on-accent);
-  border-bottom: 1.8px solid var(--on-accent);
-  transform: rotate(-45deg) translate(0.5px, -1px) scale(0);
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--blue) 0 var(--task-progress),
+    color-mix(in srgb, var(--muted) 32%, transparent) var(--task-progress) 100%
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  pointer-events: none;
+}
+/* Pixel-centered SVG mask checkmark */
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  background: var(--on-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.2 8.2l2.6 2.6L11.8 5.4' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.2 8.2l2.6 2.6L11.8 5.4' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+  transform: scale(0.5);
   opacity: 0;
+  pointer-events: none;
   transition: transform 160ms var(--ease-spring), opacity 120ms var(--ease-out);
 }
 @media (hover: hover) {
-  .daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"]:hover {
+  .daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:hover {
     border-color: var(--blue);
     background: color-mix(in srgb, var(--blue-light) 65%, transparent);
   }
+  .daily-drawer-editor ul[data-type="taskList"] > li.is-partial:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:not(:checked):hover {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--blue-light) 70%, transparent);
+  }
 }
-.daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"]:checked {
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:active {
+  transform: scale(0.9);
+}
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:checked {
   border-color: var(--ok);
   background: var(--ok);
   box-shadow: none;
-  transform: scale(1.02);
 }
-.daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"]:checked::after {
-  transform: rotate(-45deg) translate(0.5px, -1px) scale(1);
+.daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:checked::after {
+  transform: scale(1);
   opacity: 1;
 }
-[data-theme="dark"] .daily-drawer-editor ul[data-type="taskList"] > li > label > input[type="checkbox"]:checked::after {
-  border-color: var(--bg);
+[data-theme="dark"] .daily-drawer-editor ul[data-type="taskList"] > li:not([data-status]):not([data-symbol]) > label > input[type="checkbox"]:checked::after {
+  background: var(--bg);
+}
+/* Keep explicit task status boxes (cancelled/deferred/progress) centered on the same 22px midline */
+.daily-drawer-editor ul[data-type="taskList"] > li:is([data-status], [data-symbol]) > label > input[type="checkbox"] {
+  margin: 0;
+  border-radius: 50%;
+}
+.daily-drawer-editor ul[data-type="taskList"] > li:is([data-status="cancelled"], [data-status="deferred"]) > label::after {
+  top: 3px;
+  inset-inline-start: 0;
 }
 .daily-drawer-editor ul[data-type="taskList"] > li[data-checked="true"] > div > p {
   color: var(--muted);
@@ -45199,33 +45287,38 @@ td > span > .required-missing:only-child {
   border: 1px solid var(--border);
 }
 
-/* ---- Outliner Fold Chevron, Subtree Progress Pill & Hover Micro-Actions ---- */
+/* ---- Outliner Fold Chevron, Minimal Subtree Count & Hover Micro-Actions ---- */
 .daily-fold-btn {
   position: absolute;
-  left: -19px;
-  top: 4px;
+  left: -18px;
+  top: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  opacity: 0.48;
+  opacity: 0.42;
   cursor: pointer;
+  transition: opacity 140ms var(--ease-out), background 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.daily-fold-btn svg {
   transform: rotate(90deg);
-  transition: transform 150ms var(--ease-out), opacity 140ms var(--ease-out), background 140ms var(--ease-out), color 140ms var(--ease-out);
+  transition: transform 150ms var(--ease-out);
 }
 .daily-fold-btn.is-collapsed {
-  transform: rotate(0deg);
   opacity: 0.92;
   color: var(--secondary);
 }
+.daily-fold-btn.is-collapsed svg {
+  transform: rotate(0deg);
+}
 @media (hover: hover) {
-  .daily-drawer-editor li.has-children:hover > div > .daily-fold-btn,
+  .daily-drawer-editor li.has-children:hover:not(:has(li:hover)) > div > .daily-fold-btn,
   .daily-fold-btn:hover {
     opacity: 1;
     color: var(--text);
@@ -45242,36 +45335,42 @@ td > span > .required-missing:only-child {
 .daily-task-tail {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-left: 8px;
-  vertical-align: middle;
+  gap: 3px;
+  margin-left: 7px;
+  vertical-align: -1px;
   user-select: none;
 }
 .daily-sub-pill {
   display: inline-flex;
   align-items: center;
-  height: 19px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 999px;
-  background: var(--surface);
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
   color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: 550;
+  font-size: var(--text-xs);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   cursor: pointer;
   transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
 }
 .daily-sub-pill.is-collapsed {
+  padding: 0 6px;
+  border-radius: 999px;
   background: var(--blue-light);
-  border-color: color-mix(in srgb, var(--blue) 25%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
   color: var(--accent-strong);
+  font-weight: 600;
 }
 .daily-sub-pill.is-done {
+  padding: 0 6px;
+  border-radius: 999px;
   background: var(--chip-green-bg);
-  border-color: color-mix(in srgb, var(--ok) 25%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
   color: var(--chip-green-fg);
+  font-weight: 600;
 }
 @media (hover: hover) {
   .daily-sub-pill:hover {
@@ -45286,11 +45385,11 @@ td > span > .required-missing:only-child {
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms var(--ease-out);
+  transition: opacity 130ms var(--ease-out);
 }
 @media (hover: hover) {
-  .daily-drawer-editor li:hover > div > p:first-of-type > .daily-task-tail .daily-task-actions,
-  .daily-drawer-editor li:focus-within > div > p:first-of-type > .daily-task-tail .daily-task-actions,
+  .daily-drawer-editor li:hover:not(:has(li:hover)) > div > p:first-of-type > .daily-task-tail .daily-task-actions,
+  .daily-drawer-editor li:focus-within:not(:has(li:focus-within)) > div > p:first-of-type > .daily-task-tail .daily-task-actions,
   .daily-task-tail:hover .daily-task-actions {
     opacity: 1;
     pointer-events: auto;
@@ -45382,23 +45481,26 @@ td > span > .required-missing:only-child {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 11px;
+  gap: 4px;
+  margin-top: 12px;
 }
 .daily-cat-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
-  padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
   color: var(--secondary);
   font-size: var(--text-xs-plus);
   font-weight: 500;
   cursor: pointer;
-  transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+.daily-cat-pill.is-empty:not(.is-active) {
+  opacity: 0.62;
 }
 .daily-cat-pill small {
   font-size: var(--text-2xs);
@@ -45407,18 +45509,28 @@ td > span > .required-missing:only-child {
 }
 .daily-cat-pill.is-active {
   background: var(--cat-bg);
-  border-color: color-mix(in srgb, var(--cat-fg) 32%, transparent);
+  border-color: color-mix(in srgb, var(--cat-fg) 26%, transparent);
   color: var(--cat-fg);
   font-weight: 600;
 }
 .daily-cat-pill.is-active small {
   color: var(--cat-fg);
-  opacity: 0.85;
+  opacity: 0.82;
+}
+.daily-cat-pill.is-all.is-active {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+.daily-cat-pill.is-all.is-active small {
+  color: var(--bg);
+  opacity: 0.72;
 }
 @media (hover: hover) {
   .daily-cat-pill:hover:not(.is-active) {
     background: var(--surface);
     color: var(--text);
+    opacity: 1;
   }
 }
 .daily-cat-manage-btn {
@@ -45515,19 +45627,19 @@ td > span > .required-missing:only-child {
   border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 
-/* Grouped View Section Headers inside the Editor */
+/* Grouped View Section Eyebrows aligned strictly to the 32px content rail */
 .daily-drawer-editor ul[data-type="taskList"] > li.daily-cat-group-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   list-style: none;
-  margin: 18px 0 8px -16px;
-  padding: 0 2px 6px 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  margin: 20px 0 6px 0;
+  padding: 0;
+  border-bottom: 0;
   user-select: none;
 }
 .daily-drawer-editor ul[data-type="taskList"] > li.daily-cat-group-header:first-child {
-  margin-top: 4px;
+  margin-top: 2px;
 }
 .daily-cat-group-label {
   display: inline-flex;
@@ -45761,7 +45873,7 @@ td > span > .required-missing:only-child {
 }
 /* Direct children of the zoomed root reclaim 100% drawer width from 0px indent */
 .daily-drawer-editor.is-zoomed li.is-zoom-root > div > ul[data-type="taskList"] {
-  margin: 4px 0 0 -27px;
+  margin: 6px 0 0 -25px;
   padding-left: 0;
   border-left: 0;
 }
@@ -46926,7 +47038,7 @@ td > span > .required-missing:only-child {
   }
   .daily-drawer-header,
   .daily-drawer-body {
-    padding-left: 18px;
+    padding-left: 22px;
     padding-right: 18px;
   }
 }

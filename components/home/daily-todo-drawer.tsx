@@ -129,8 +129,8 @@ function isGenericDayTitle(title: string | undefined, date: string): boolean {
 }
 
 function HeaderProgressRing({ done, total, accentColor }: { done: number; total: number; accentColor?: string }) {
-  const size = 34;
-  const stroke = 2.6;
+  const size = 32;
+  const stroke = 2.5;
   const r = (size - stroke * 2) / 2;
   const c = 2 * Math.PI * r;
   const allDone = total > 0 && done === total;
@@ -773,6 +773,10 @@ export function DailyTodoDrawer({
               </button>
             )}
 
+            {currentRowId && (outlineSnap?.hasCollapsible || effectiveCounts.done > 0) && (
+              <span className="daily-topbar-sep" aria-hidden />
+            )}
+
             <button
               type="button"
               className="icon-button"
@@ -964,7 +968,7 @@ export function DailyTodoDrawer({
                 type="button"
                 role="tab"
                 aria-selected={activeCategory === null}
-                className={`daily-cat-pill${activeCategory === null ? " is-active" : ""}`}
+                className={`daily-cat-pill is-all${activeCategory === null ? " is-active" : ""}`}
                 onClick={() => setActiveCategory(null)}
               >
                 <span>{t("Alle", "All")}</span>
@@ -983,7 +987,7 @@ export function DailyTodoDrawer({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    className={`daily-cat-pill${isActive ? " is-active" : ""}`}
+                    className={`daily-cat-pill${isActive ? " is-active" : ""}${count === 0 ? " is-empty" : ""}`}
                     style={{ "--cat-fg": vars.fg, "--cat-bg": vars.bg } as React.CSSProperties}
                     onClick={() => setActiveCategory(isActive ? null : cat.id)}
                   >
