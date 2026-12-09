@@ -237,6 +237,7 @@ type TrackedNode = {
   lastSeenDate: string;
   activeDates: Set<string>;
   removed: boolean;
+  hadChildrenDetached: boolean;
   order: number;
 };
 
@@ -249,6 +250,9 @@ type TrackedProject = {
   seenDates: Set<string>;
   dailyActivityMap: Map<string, DailyProjectActivityPoint>;
   nextOrder: number;
+  extractedChildren: boolean;
+  keptAfterExtract: boolean;
+  dissolved: boolean;
 };
 
 function createTrackedProject(idSeq: () => string, root: ParsedTaskNode, dayDate: string): TrackedProject {
@@ -266,6 +270,7 @@ function createTrackedProject(idSeq: () => string, root: ParsedTaskNode, dayDate
     lastSeenDate: dayDate,
     activeDates: new Set([dayDate]),
     removed: false,
+    hadChildrenDetached: false,
     order: 0,
   };
   const nodes = new Map<string, TrackedNode>([[rootNodeId, rootNode]]);
@@ -280,7 +285,108 @@ function createTrackedProject(idSeq: () => string, root: ParsedTaskNode, dayDate
     seenDates: new Set([dayDate]),
     dailyActivityMap: new Map(),
     nextOrder: 1,
+    extractedChildren: false,
+    keptAfterExtract: false,
+    dissolved: false,
   };
+}
+
+function collectSubtreeIds(proj: TrackedProject, rootId: string): string[] {
+  const childrenByParent = new Map<string, TrackedNode[]>();
+  for (const n of proj.nodes.values()) {
+    if (n.parentId === null) continue;
+    const list = childrenByParent.get(n.parentId) ?? [];
+    list.push(n);
+    childrenByParent.set(n.parentId, list);
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.order - b.order);
+  }
+
+  const out: string[] = [];
+  const walk = (id: string) => {
+    if (!proj.nodes.has(id)) return;
+    out.push(id);
+    for (const ch of childrenByParent.get(id) ?? []) {
+      walk(ch.id);
+    }
+  };
+  walk(rootId);
+  return out;
+}
+
+function cleanupEmptyDetachedAncestors(
+  proj: TrackedProject,
+  startParentId: string | null,
+  matchedNodeIdsToday: Set<string>,
+) {
+  let curId = startParentId;
+  while (curId && curId !== proj.rootId) {
+    const parent = proj.nodes.get(curId);
+    if (!parent) break;
+    parent.hadChildrenDetached = true;
+    if (
+      !matchedNodeIdsToday.has(parent.id) &&
+      parent.completedDate === null &&
+      getActiveChildren(proj, parent.id).length === 0
+    ) {
+      parent.removed = true;
+      curId = parent.parentId;
+    } else {
+      break;
+    }
+  }
+}
+
+function rebuildProjectDailyActivity(proj: TrackedProject, cutoffDate: string, inclusive: boolean) {
+  proj.dailyActivityMap.clear();
+  const root = proj.nodes.get(proj.rootId);
+  if (!root) return;
+  if (
+    proj.extractedChildren &&
+    !proj.keptAfterExtract &&
+    getActiveChildren(proj, proj.rootId).length === 0 &&
+    root.completedDate === null
+  ) {
+    return;
+  }
+
+  const visible = countVisibleLeaves(proj);
+  if (visible.leafIds.size === 0) return;
+
+  let startDate = root.originDate;
+  const findEarliest = (nodeId: string) => {
+    const node = proj.nodes.get(nodeId);
+    if (!node) return;
+    if (node.originDate < startDate) startDate = node.originDate;
+    for (const ch of getActiveChildren(proj, nodeId)) findEarliest(ch.id);
+  };
+  findEarliest(root.id);
+
+  const visibleLeaves = [...visible.leafIds].map((lid) => proj.nodes.get(lid)!);
+  const dates = [...proj.seenDates]
+    .filter((d) => (inclusive ? d <= cutoffDate : d < cutoffDate))
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const d of dates) {
+    let doneDelta = 0;
+    let addedDelta = 0;
+    let doneTotal = 0;
+    let leafTotal = 0;
+    for (const leaf of visibleLeaves) {
+      if (leaf.originDate <= d) leafTotal++;
+      if (leaf.completedDate !== null && leaf.completedDate <= d) doneTotal++;
+      if (leaf.completedDate === d) doneDelta++;
+      if (d > startDate && leaf.originDate === d) addedDelta++;
+    }
+    proj.dailyActivityMap.set(d, {
+      date: d,
+      doneDelta,
+      addedDelta,
+      doneTotal,
+      leafTotal,
+    });
+  }
 }
 
 function getActiveChildren(proj: TrackedProject, parentId: string): TrackedNode[] {
@@ -378,51 +484,189 @@ export function buildDailyReviewAnalytics(
 
   const allProjects: TrackedProject[] = [];
   const rootUidToProject = new Map<string, TrackedProject>();
+  const globalUidIndex = new Map<string, { proj: TrackedProject; nodeId: string }>();
 
   const reviewDaysByDate = new Map<string, DailyReviewDay>();
 
-  // Helper to match a top-level root task on `dayDate` to an existing tracked project.
-  const matchRootProject = (root: ParsedTaskNode, usedToday: Set<string>): TrackedProject | null => {
-    // 1. Exact taskUid match (handles renaming, reopening, and multi-day gaps)
-    if (root.uid) {
-      const byUid = rootUidToProject.get(root.uid);
-      if (byUid && !usedToday.has(byUid.id)) return byUid;
+  const registerNodeUid = (proj: TrackedProject, node: TrackedNode) => {
+    if (!node.uid) return;
+    proj.uidIndex.set(node.uid, node.id);
+    globalUidIndex.set(node.uid, { proj, nodeId: node.id });
+    if (node.id === proj.rootId) {
+      rootUidToProject.set(node.uid, proj);
     }
-    if (!root.norm) return null;
+  };
 
-    // 2. Fallback normalized title match for legacy nodes (without uid) or first rollover after stamping uid.
-    //    Prefer the most recently active UNFINISHED project with the same title.
-    //    Never merge a brand-new unchecked single-leaf task into an already-completed single-leaf habit!
-    for (let i = allProjects.length - 1; i >= 0; i--) {
-      const candidate = allProjects[i];
-      if (usedToday.has(candidate.id)) continue;
-      const candRoot = candidate.nodes.get(candidate.rootId)!;
-      if (candRoot.norm !== root.norm) continue;
-      // If both have explicit DIFFERENT taskUids, they are distinct tasks even with the same text.
-      if (root.uid && candRoot.uid && root.uid !== candRoot.uid) continue;
-
-      const candDone = isProjectCurrentlyCompleted(candidate);
-      const candHasSub = hasEverHadSubtasks(candidate);
-      const rootHasSub = root.children.length > 0;
-
-      // Active unfinished project or active unfinished single task -> definitely continuation.
-      if (!candDone) return candidate;
-
-      // If candidate was a multi-step project and today's root also carries subtasks (or explicit originDate <= candStart),
-      // treat as reopening/continuing the same project.
-      if (candHasSub && rootHasSub) return candidate;
-
-      // Otherwise candidate was a completed single-leaf task (e.g. daily repeating habit):
-      // only link if today's node explicitly declares an originDate pointing back to candidate's startDate.
-      if (root.originDate && root.originDate <= candRoot.originDate) return candidate;
+  const unregisterNodeUid = (proj: TrackedProject, node: TrackedNode) => {
+    if (!node.uid) return;
+    if (proj.uidIndex.get(node.uid) === node.id) {
+      proj.uidIndex.delete(node.uid);
     }
-    return null;
+    const existingGlobal = globalUidIndex.get(node.uid);
+    if (existingGlobal && existingGlobal.proj === proj && existingGlobal.nodeId === node.id) {
+      globalUidIndex.delete(node.uid);
+    }
+    if (node.id === proj.rootId && rootUidToProject.get(node.uid) === proj) {
+      rootUidToProject.delete(node.uid);
+    }
   };
 
   for (const dayDate of sortedDates) {
     const entries = docsByDate.get(dayDate)!;
     const usedProjectsToday = new Set<string>();
+    const matchedNodeIdsToday = new Set<string>();
     const inWindow = dayDate >= range.from && dayDate <= range.to;
+
+    const isSubtreeUntouchedToday = (proj: TrackedProject, nodeId: string): boolean => {
+      for (const id of collectSubtreeIds(proj, nodeId)) {
+        if (matchedNodeIdsToday.has(id)) return false;
+      }
+      return true;
+    };
+
+    const promoteSubtreeToProject = (
+      sourceProj: TrackedProject,
+      sourceNodeId: string,
+      targetCategory: string,
+    ): TrackedProject => {
+      const subtreeIds = collectSubtreeIds(sourceProj, sourceNodeId);
+      const sourceNode = sourceProj.nodes.get(sourceNodeId)!;
+      const oldParentId = sourceNode.parentId;
+
+      const newProj: TrackedProject = {
+        id: nextId(),
+        rootId: sourceNodeId,
+        category: targetCategory || sourceProj.category,
+        nodes: new Map(),
+        uidIndex: new Map(),
+        seenDates: new Set(),
+        dailyActivityMap: new Map(),
+        nextOrder: 0,
+        extractedChildren: false,
+        keptAfterExtract: false,
+        dissolved: false,
+      };
+
+      for (const nid of subtreeIds) {
+        const node = sourceProj.nodes.get(nid)!;
+        unregisterNodeUid(sourceProj, node);
+        sourceProj.nodes.delete(nid);
+        if (nid === sourceNodeId) {
+          node.parentId = null;
+        }
+        node.order = newProj.nextOrder++;
+        newProj.nodes.set(nid, node);
+        registerNodeUid(newProj, node);
+        if (nid === sourceNodeId || !node.removed || node.completedDate !== null) {
+          for (const d of node.activeDates) newProj.seenDates.add(d);
+        }
+      }
+
+      allProjects.push(newProj);
+      rebuildProjectDailyActivity(newProj, dayDate, false);
+
+      sourceProj.extractedChildren = true;
+      sourceProj.keptAfterExtract = matchedNodeIdsToday.has(sourceProj.rootId);
+      cleanupEmptyDetachedAncestors(sourceProj, oldParentId, matchedNodeIdsToday);
+      rebuildProjectDailyActivity(sourceProj, dayDate, usedProjectsToday.has(sourceProj.id));
+
+      return newProj;
+    };
+
+    const transplantSubtree = (
+      sourceProj: TrackedProject,
+      sourceNodeId: string,
+      targetProj: TrackedProject,
+      targetParentId: string,
+    ): TrackedNode => {
+      const subtreeIds = collectSubtreeIds(sourceProj, sourceNodeId);
+      const sourceNode = sourceProj.nodes.get(sourceNodeId)!;
+      const isMovingWholeProject = sourceNodeId === sourceProj.rootId;
+      const oldParentId = sourceNode.parentId;
+
+      for (const nid of subtreeIds) {
+        const node = sourceProj.nodes.get(nid)!;
+        unregisterNodeUid(sourceProj, node);
+        sourceProj.nodes.delete(nid);
+        if (nid === sourceNodeId) {
+          node.parentId = targetParentId;
+        }
+        node.order = targetProj.nextOrder++;
+        targetProj.nodes.set(nid, node);
+        registerNodeUid(targetProj, node);
+      }
+
+      if (isMovingWholeProject) {
+        sourceProj.dissolved = true;
+        sourceProj.dailyActivityMap.clear();
+      } else {
+        sourceProj.extractedChildren = true;
+        sourceProj.keptAfterExtract = matchedNodeIdsToday.has(sourceProj.rootId);
+        cleanupEmptyDetachedAncestors(sourceProj, oldParentId, matchedNodeIdsToday);
+        rebuildProjectDailyActivity(sourceProj, dayDate, usedProjectsToday.has(sourceProj.id));
+      }
+
+      return sourceNode;
+    };
+
+    // Helper to match a top-level root task on `dayDate` to an existing tracked project.
+    const matchRootProject = (root: ParsedTaskNode, usedToday: Set<string>): TrackedProject | null => {
+      // 1. Exact taskUid match against existing top-level projects (handles renaming, reopening, and multi-day gaps)
+      if (root.uid) {
+        const byUid = rootUidToProject.get(root.uid);
+        if (byUid && !byUid.dissolved && !usedToday.has(byUid.id)) return byUid;
+
+        // 1b. Subtree promotion: a previously nested task with this taskUid was outdented to top-level.
+        //     Detach its full historical subtree from its former container so lineage stays intact with no double-counting.
+        const loc = globalUidIndex.get(root.uid);
+        if (
+          loc &&
+          !loc.proj.dissolved &&
+          loc.nodeId !== loc.proj.rootId &&
+          isSubtreeUntouchedToday(loc.proj, loc.nodeId)
+        ) {
+          return promoteSubtreeToProject(loc.proj, loc.nodeId, root.category);
+        }
+      }
+      if (!root.norm) return null;
+
+      // 2. Fallback normalized title match for legacy nodes (without uid) or first rollover after stamping uid.
+      //    Prefer the most recently active UNFINISHED project with the same title.
+      //    Never merge a brand-new unchecked single-leaf task into an already-completed single-leaf habit!
+      for (let i = allProjects.length - 1; i >= 0; i--) {
+        const candidate = allProjects[i];
+        if (candidate.dissolved || usedToday.has(candidate.id)) continue;
+        const candRoot = candidate.nodes.get(candidate.rootId);
+        if (!candRoot || candRoot.norm !== root.norm) continue;
+        // Skip emptied wrapper containers whose children were all promoted elsewhere.
+        if (
+          candidate.extractedChildren &&
+          !candidate.keptAfterExtract &&
+          getActiveChildren(candidate, candidate.rootId).length === 0 &&
+          candRoot.completedDate === null
+        ) {
+          continue;
+        }
+        // If both have explicit DIFFERENT taskUids, they are distinct tasks even with the same text.
+        if (root.uid && candRoot.uid && root.uid !== candRoot.uid) continue;
+
+        const candDone = isProjectCurrentlyCompleted(candidate);
+        const candHasSub = hasEverHadSubtasks(candidate);
+        const rootHasSub = root.children.length > 0;
+
+        // Active unfinished project or active unfinished single task -> definitely continuation.
+        if (!candDone) return candidate;
+
+        // If candidate was a multi-step project and today's root also carries subtasks (or explicit originDate <= candStart),
+        // treat as reopening/continuing the same project.
+        if (candHasSub && rootHasSub) return candidate;
+
+        // Otherwise candidate was a completed single-leaf task (e.g. daily repeating habit):
+        // only link if today's node explicitly declares an originDate pointing back to candidate's startDate.
+        if (root.originDate && root.originDate <= candRoot.originDate) return candidate;
+      }
+      return null;
+    };
 
     let reviewDay: DailyReviewDay | null = null;
     if (inWindow) {
@@ -446,7 +690,7 @@ export function buildDailyReviewAnalytics(
         if (!proj) {
           proj = createTrackedProject(nextId, root, dayDate);
           allProjects.push(proj);
-          if (root.uid) rootUidToProject.set(root.uid, proj);
+          registerNodeUid(proj, proj.nodes.get(proj.rootId)!);
         }
         usedProjectsToday.add(proj.id);
 
@@ -464,6 +708,7 @@ export function buildDailyReviewAnalytics(
         // Update root node
         const rootNode = proj.nodes.get(proj.rootId)!;
         matchedToday.add(rootNode.id);
+        matchedNodeIdsToday.add(rootNode.id);
         if (root.text) {
           rootNode.text = root.text;
           rootNode.norm = root.norm;
@@ -471,8 +716,7 @@ export function buildDailyReviewAnalytics(
         if (root.category) proj.category = root.category;
         if (root.uid && !rootNode.uid) {
           rootNode.uid = root.uid;
-          proj.uidIndex.set(root.uid, rootNode.id);
-          rootUidToProject.set(root.uid, proj);
+          registerNodeUid(proj, rootNode);
         }
         if (root.originDate) {
           rootNode.originDate = minDate(rootNode.originDate, root.originDate);
@@ -480,6 +724,9 @@ export function buildDailyReviewAnalytics(
         rootNode.lastSeenDate = dayDate;
         rootNode.activeDates.add(dayDate);
         rootNode.removed = false;
+        if (proj.extractedChildren) {
+          proj.keptAfterExtract = true;
+        }
         if (root.checked) {
           if (!rootNode.completedDate) rootNode.completedDate = dayDate;
         } else {
@@ -531,6 +778,20 @@ export function buildDailyReviewAnalytics(
               }
             }
 
+            // 1b. Cross-project reparent / demotion by exact taskUid:
+            //     A task (or entire former top-level project) moved from another project into this parent.
+            if (!matched && child.uid) {
+              const loc = globalUidIndex.get(child.uid);
+              if (
+                loc &&
+                loc.proj !== proj &&
+                !loc.proj.dissolved &&
+                isSubtreeUntouchedToday(loc.proj, loc.nodeId)
+              ) {
+                matched = transplantSubtree(loc.proj, loc.nodeId, proj!, parentTracked.id);
+              }
+            }
+
             // 2. Fallback: normalized title match under the same parent (prefer active/unchecked first)
             if (!matched && child.norm) {
               let sameParentMatch: TrackedNode | null = null;
@@ -554,6 +815,7 @@ export function buildDailyReviewAnalytics(
 
             if (matched) {
               matchedToday.add(matched.id);
+              matchedNodeIdsToday.add(matched.id);
               if (child.text) {
                 matched.text = child.text;
                 matched.norm = child.norm;
@@ -561,7 +823,7 @@ export function buildDailyReviewAnalytics(
               matched.parentId = parentTracked.id;
               if (child.uid && !matched.uid) {
                 matched.uid = child.uid;
-                proj!.uidIndex.set(child.uid, matched.id);
+                registerNodeUid(proj!, matched);
               }
               if (child.originDate) {
                 matched.originDate = minDate(matched.originDate, child.originDate);
@@ -588,11 +850,13 @@ export function buildDailyReviewAnalytics(
                 lastSeenDate: dayDate,
                 activeDates: new Set([dayDate]),
                 removed: false,
+                hadChildrenDetached: false,
                 order: proj!.nextOrder++,
               };
               proj!.nodes.set(newId, matched);
-              if (child.uid) proj!.uidIndex.set(child.uid, newId);
+              registerNodeUid(proj!, matched);
               matchedToday.add(newId);
+              matchedNodeIdsToday.add(newId);
               newlyCreatedToday.add(newId);
             }
 
@@ -654,7 +918,18 @@ export function buildDailyReviewAnalytics(
   const projects: DailyReviewProject[] = [];
 
   for (const proj of allProjects) {
-    const root = proj.nodes.get(proj.rootId)!;
+    if (proj.dissolved) continue;
+    const root = proj.nodes.get(proj.rootId);
+    if (!root) continue;
+    // Skip emptied wrapper containers whose active children were all promoted/moved elsewhere.
+    if (
+      proj.extractedChildren &&
+      !proj.keptAfterExtract &&
+      getActiveChildren(proj, proj.rootId).length === 0 &&
+      root.completedDate === null
+    ) {
+      continue;
+    }
     const isProject = hasEverHadSubtasks(proj);
 
     // Determine true startDate (earliest originDate across root and active descendants)

@@ -510,3 +510,261 @@ test("rollDailyTodoToday preserves taskUid and originDate lineage and dailyTodoR
   assert.equal(review.projects[0].durationDays, 3);
   assert.equal(review.projectTotals.medianDurationDays, 3);
 });
+
+test("buildDailyReviewAnalytics preserves lineage without double-counting when nested subtasks are promoted to top-level or moved across projects", () => {
+  const analytics = buildDailyReviewAnalytics(
+    [
+      // Day 1 (legacy pre-UID): all study items nested under a single wrapper root "学习"
+      {
+        date: "2026-10-26",
+        rowId: "r-oct26",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false">
+            <p>学习</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false">
+                <p>业务</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false"><p>历史已完成项</p></li>
+                  <li data-type="taskItem" data-checked="false"><p>广告飞轮</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false">
+                <p>中间件</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false"><p>Flink failover</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false"><p>专题 A</p></li>
+              <li data-type="taskItem" data-checked="false"><p>待合并子项</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+      // Day 2: one leaf completed inside 业务 before UIDs existed
+      {
+        date: "2026-11-05",
+        rowId: "r-nov05",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false">
+            <p>学习</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false">
+                <p>业务</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="true"><p>历史已完成项</p></li>
+                  <li data-type="taskItem" data-checked="false"><p>广告飞轮</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false">
+                <p>中间件</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false"><p>Flink failover</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false"><p>专题 A</p></li>
+              <li data-type="taskItem" data-checked="false"><p>待合并子项</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+      // Day 3: UIDs + category stamped, plus a temporary child added & later deleted
+      {
+        date: "2026-12-06",
+        rowId: "r-dec06",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="study" data-task-uid="u_study_wrap" data-origin-date="2026-12-03">
+            <p>学习</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_biz" data-origin-date="2026-12-03">
+                <p>业务</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false" data-task-uid="u_flywheel" data-origin-date="2026-12-03"><p>广告飞轮</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_mw" data-origin-date="2026-12-03">
+                <p>中间件</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false" data-task-uid="u_flink" data-origin-date="2026-12-03"><p>Flink failover</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_topic" data-origin-date="2026-12-03"><p>专题 A</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_pr" data-origin-date="2026-12-03"><p>待合并子项</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_temp" data-origin-date="2026-12-06"><p>临时草稿</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+      // Day 4: temporary draft deleted while still under wrapper
+      {
+        date: "2026-12-07",
+        rowId: "r-dec07",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="study" data-task-uid="u_study_wrap" data-origin-date="2026-12-03">
+            <p>学习</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_biz" data-origin-date="2026-12-03">
+                <p>业务</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false" data-task-uid="u_flywheel" data-origin-date="2026-12-03"><p>广告飞轮</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_mw" data-origin-date="2026-12-03">
+                <p>中间件</p>
+                <ul data-type="taskList">
+                  <li data-type="taskItem" data-checked="false" data-task-uid="u_flink" data-origin-date="2026-12-03"><p>Flink failover</p></li>
+                </ul>
+              </li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_topic" data-origin-date="2026-12-03"><p>专题 A</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_pr" data-origin-date="2026-12-03"><p>待合并子项</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+      // Day 5: wrapper "学习" removed; children promoted to top-level study projects,
+      // "业务" renamed to "业务学习", and "待合并子项" moved under "专题 A" & checked off
+      {
+        date: "2026-12-09",
+        rowId: "r-dec09",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="study" data-task-uid="u_biz" data-origin-date="2026-12-03">
+            <p>业务学习</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_flywheel" data-origin-date="2026-12-03"><p>广告飞轮</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="false" data-category="study" data-task-uid="u_mw" data-origin-date="2026-12-03">
+            <p>中间件</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="true" data-task-uid="u_flink" data-origin-date="2026-12-03"><p>Flink failover</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="false" data-category="study" data-task-uid="u_topic" data-origin-date="2026-12-03">
+            <p>专题 A</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="true" data-task-uid="u_pr" data-origin-date="2026-12-03"><p>待合并子项</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+    ],
+    { from: "2026-12-01", to: "2026-12-31" },
+    "2026-12-09",
+  );
+
+  // Emptied wrapper "学习" and deleted draft "临时草稿" must NOT appear as zombie projects
+  assert.equal(analytics.projects.find((p) => p.title === "学习"), undefined);
+  assert.equal(analytics.projects.find((p) => p.title === "临时草稿"), undefined);
+  assert.equal(analytics.projects.length, 3);
+
+  // Total unique leaves: 2 (业务学习: 1 done + 1 open) + 1 (中间件: 1 done) + 1 (专题 A: 1 done) = 3/4
+  assert.equal(analytics.projectTotals.uniqueDoneLeaves, 3);
+  assert.equal(analytics.projectTotals.uniqueTotalLeaves, 4);
+
+  // Promoted "业务学习" keeps pre-UID startDate (2026-10-26), 5 activeDays, and historical 11/05 completed leaf
+  const biz = analytics.projects.find((p) => p.title === "业务学习");
+  assert.ok(biz);
+  assert.equal(biz.category, "study");
+  assert.equal(biz.startDate, "2026-10-26");
+  assert.equal(biz.activeDays, 5);
+  assert.equal(biz.leafDone, 1);
+  assert.equal(biz.leafTotal, 2);
+  assert.ok(biz.children.some((c) => c.text === "历史已完成项" && c.completedDate === "2026-11-05"));
+  assert.ok(biz.dailyActivity.some((pt) => pt.date === "2026-11-05" && pt.doneDelta === 1));
+
+  // Promoted "中间件" completed on 12/09 with full duration from 10/26
+  const mw = analytics.projects.find((p) => p.title === "中间件");
+  assert.ok(mw);
+  assert.equal(mw.status, "completed");
+  assert.equal(mw.startDate, "2026-10-26");
+  assert.equal(mw.endDate, "2026-12-09");
+  assert.equal(mw.leafDone, 1);
+  assert.equal(mw.leafTotal, 1);
+
+  // Cross-project reparented "待合并子项" absorbed into "专题 A" without duplicating it
+  const topic = analytics.projects.find((p) => p.title === "专题 A");
+  assert.ok(topic);
+  assert.equal(topic.status, "completed");
+  assert.equal(topic.leafDone, 1);
+  assert.equal(topic.leafTotal, 1);
+  assert.equal(topic.children[0].text, "待合并子项");
+  assert.equal(topic.children[0].originDate, "2026-10-26");
+  assert.equal(topic.children[0].completedDate, "2026-12-09");
+});
+
+test("buildDailyReviewAnalytics supports partial promotion, top-level demotion, and keeping an emptied parent explicitly", () => {
+  const analytics = buildDailyReviewAnalytics(
+    [
+      {
+        date: "2026-12-01",
+        rowId: "r1",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="u_parent" data-origin-date="2026-12-01">
+            <p>大容器</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_child_keep" data-origin-date="2026-12-01"><p>留在原地</p></li>
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_child_promote" data-origin-date="2026-12-01"><p>拆出独立</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="u_standalone" data-origin-date="2026-12-01"><p>原顶层任务</p></li>
+          <li data-type="taskItem" data-checked="false" data-category="life" data-task-uid="u_kept_empty" data-origin-date="2026-12-01">
+            <p>保留空父级</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_outdent_only" data-origin-date="2026-12-01"><p>唯一子项</p></li>
+            </ul>
+          </li>
+        </ul>`,
+      },
+      {
+        date: "2026-12-03",
+        rowId: "r2",
+        html: `<ul data-type="taskList">
+          <li data-type="taskItem" data-checked="false" data-category="work" data-task-uid="u_parent" data-origin-date="2026-12-01">
+            <p>大容器</p>
+            <ul data-type="taskList">
+              <li data-type="taskItem" data-checked="false" data-task-uid="u_child_keep" data-origin-date="2026-12-01"><p>留在原地</p></li>
+              <li data-type="taskItem" data-checked="true" data-task-uid="u_standalone" data-origin-date="2026-12-01"><p>原顶层任务</p></li>
+            </ul>
+          </li>
+          <li data-type="taskItem" data-checked="true" data-category="work" data-task-uid="u_child_promote" data-origin-date="2026-12-01"><p>拆出独立</p></li>
+          <li data-type="taskItem" data-checked="false" data-category="life" data-task-uid="u_kept_empty" data-origin-date="2026-12-01"><p>保留空父级</p></li>
+          <li data-type="taskItem" data-checked="false" data-category="life" data-task-uid="u_outdent_only" data-origin-date="2026-12-01"><p>唯一子项</p></li>
+        </ul>`,
+      },
+    ],
+    { from: "2026-12-01", to: "2026-12-05" },
+    "2026-12-03",
+  );
+
+  // "原顶层任务" was demoted into "大容器" -> dissolved as top-level, counted once inside "大容器"
+  assert.equal(analytics.projects.find((p) => p.title === "原顶层任务"), undefined);
+  const parent = analytics.projects.find((p) => p.title === "大容器");
+  assert.ok(parent);
+  assert.equal(parent.leafDone, 1);
+  assert.equal(parent.leafTotal, 2);
+
+  // "拆出独立" was promoted out -> counted once as completed standalone with 3d duration
+  const promoted = analytics.projects.find((p) => p.title === "拆出独立");
+  assert.ok(promoted);
+  assert.equal(promoted.status, "completed");
+  assert.equal(promoted.startDate, "2026-12-01");
+  assert.equal(promoted.durationDays, 3);
+  assert.equal(promoted.leafDone, 1);
+  assert.equal(promoted.leafTotal, 1);
+
+  // "保留空父级" remained explicitly in Day 2's HTML after its only child was promoted -> stays visible!
+  const keptEmpty = analytics.projects.find((p) => p.title === "保留空父级");
+  assert.ok(keptEmpty);
+  assert.equal(keptEmpty.status, "active");
+  assert.equal(keptEmpty.leafDone, 0);
+  assert.equal(keptEmpty.leafTotal, 1);
+
+  const outdentOnly = analytics.projects.find((p) => p.title === "唯一子项");
+  assert.ok(outdentOnly);
+  assert.equal(outdentOnly.status, "active");
+  assert.equal(outdentOnly.leafTotal, 1);
+
+  // Total unique leaves: 2 (大容器) + 1 (拆出独立) + 1 (保留空父级) + 1 (唯一子项) = 5
+  assert.equal(analytics.projectTotals.uniqueDoneLeaves, 2);
+  assert.equal(analytics.projectTotals.uniqueTotalLeaves, 5);
+});
