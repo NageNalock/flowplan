@@ -296,7 +296,14 @@ export default function HomeEditor({
   // ---- Add, remove, resize ----
   const add = (kind: HomeWidgetKind) => {
     const widget = makeWidget(kind, newId(kind));
-    setWidgets((list) => [...list, widget]);
+    setWidgets((list) => {
+      if (kind === "pulseStrip") {
+        const greetIdx = list.findIndex((w) => w.kind === "greeting");
+        const insertAt = greetIdx >= 0 ? greetIdx + 1 : 0;
+        return [...list.slice(0, insertAt), widget, ...list.slice(insertAt)];
+      }
+      return [...list, widget];
+    });
     setGallery(false);
     say(t(`${widgetName(widget, t)} hinzugefügt`, `${widgetName(widget, t)} added`));
     // Widgets that need a page start with their settings.
@@ -959,6 +966,42 @@ function WidgetSettings({ widget, workspaceId, pages, spaces, onClose, onSave }:
             ]}
             onChange={(v) => set({ peekMode: v })}
           />
+        </>
+      );
+      break;
+    case "pulseStrip":
+      fields = (
+        <>
+          <label>
+            {t("Max. Chips in der Leiste", "Max pills shown in strip")}
+            <Select value={String(c.maxPills ?? 4)} onChange={(e) => set({ maxPills: Number(e.target.value) })}>
+              {[2, 3, 4, 5, 6, 8].map((n) => (
+                <option key={n} value={String(n)}>{n}</option>
+              ))}
+            </Select>
+          </label>
+          <label>
+            {t("Nur Gruppe anzeigen (optional)", "Filter by group (optional)")}
+            <input
+              value={c.group || ""}
+              maxLength={60}
+              placeholder={t("Alle Gruppen", "All groups")}
+              onChange={(e) => set({ group: e.target.value })}
+            />
+          </label>
+          <Choice
+            legend={t("Detailansicht", "Detail peek style")}
+            value={c.peekMode || "side"}
+            options={[
+              ["side", t("Seitliche Vorschau", "Side peek")],
+              ["center", t("Zentriertes Fenster", "Center peek")],
+            ]}
+            onChange={(v) => set({ peekMode: v })}
+          />
+          <label className="home-check">
+            <input type="checkbox" checked={!!c.hideWhenEmpty} onChange={(e) => set({ hideWhenEmpty: e.target.checked })} />
+            {t("Ausblenden, solange keine Tracks gemeldet sind", "Hide when no tracks have reported yet")}
+          </label>
         </>
       );
       break;

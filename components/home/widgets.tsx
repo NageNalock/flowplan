@@ -47,6 +47,7 @@ import type { ActivityPeriod, HomeWidget, WidgetConfig } from "@/lib/home-layout
 import type { ActivityFigure, MyActivity } from "@/lib/my-activity";
 import { DailyTodosWidget } from "./daily-todos-widget";
 import { QuickMemosWidget } from "./quick-memos-widget";
+import { PulseStripWidget } from "./pulse-strip-widget";
 import { widgetIcon, widgetName } from "./meta";
 import { clockTime, dayHeading, greeting, hours, longDate, relativeTime } from "./format";
 
@@ -119,7 +120,7 @@ export function kindLabel(kind: string, t: (de: string, en: string) => string) {
 
 // Widgets drawn without a card: they open the page or are a row of cards.
 export function plainWidget(widget: HomeWidget) {
-  if (widget.kind === "greeting" || widget.kind === "quick" || widget.kind === "dailyTodos" || widget.kind === "quickMemos") return true;
+  if (widget.kind === "greeting" || widget.kind === "quick" || widget.kind === "dailyTodos" || widget.kind === "quickMemos" || widget.kind === "pulseStrip") return true;
   if (widget.kind === "recent") return widget.config.style === "cards" || widget.size === "full";
   return widget.kind === "pages" && widget.size === "full";
 }
@@ -249,6 +250,8 @@ export function WidgetBody({ widget }: { widget: HomeWidget }) {
       return <DailyTodosWidgetBody widget={widget} config={widget.config} />;
     case "quickMemos":
       return <QuickMemosWidgetBody widget={widget} config={widget.config} />;
+    case "pulseStrip":
+      return <PulseStripWidgetBody widget={widget} config={widget.config} />;
     default:
       return <ServerWidget widget={widget} />;
   }
@@ -314,6 +317,11 @@ function DailyTodosWidgetBody({ widget, config }: Props<"dailyTodos">) {
 function QuickMemosWidgetBody({ widget, config }: Props<"quickMemos">) {
   const env = useEnv();
   return <QuickMemosWidget widget={widget} config={config} env={env} />;
+}
+
+function PulseStripWidgetBody({ widget, config }: Props<"pulseStrip">) {
+  const env = useEnv();
+  return <PulseStripWidget widget={widget} config={config} env={env} />;
 }
 
 function GreetingWidget({ config }: Props<"greeting">) {

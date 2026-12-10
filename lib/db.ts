@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 144;
+export const SCHEMA_VERSION = 145;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -1732,6 +1732,10 @@ function migrate(d: DatabaseSync) {
   // Schema 144 – Remote Agent Dispatch (lib/agents.ts): desktop runner nodes,
   // personal task queue, multi-turn thread history, and input/output attachments.
   migrateAgents(d);
+  // Schema 145 – Home Pulse Strip (lib/pulse.ts): lightweight routine status
+  // tracks, historical run snapshots, alert Ack/Snooze states, and narrow-scope
+  // ingest tokens (fpp_…).
+  migratePulse(d);
   // A database from a newer version keeps its number.
   if (Number((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < SCHEMA_VERSION)
     d.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
@@ -2699,6 +2703,72 @@ export function migrateAgents(d: DatabaseSync) {
     );
     CREATE INDEX IF NOT EXISTS agent_attachments_task ON agent_attachments(task_id,turn_id,direction);
     CREATE INDEX IF NOT EXISTS agent_attachments_file ON agent_attachments(file_id);`);
+}
+export function migratePulse(d: DatabaseSync) {
+  d.exec(`CREATE TABLE IF NOT EXISTS pulse_tracks(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL,
+      name TEXT NOT NULL,
+      short_name TEXT NOT NULL DEFAULT '',
+      group_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ok',
+      headline TEXT NOT NULL DEFAULT '',
+      primary_metric_json TEXT NOT NULL DEFAULT 'null',
+      metrics_json TEXT NOT NULL DEFAULT '[]',
+      links_json TEXT NOT NULL DEFAULT '[]',
+      next_action_json TEXT NOT NULL DEFAULT 'null',
+      active_alerts_json TEXT NOT NULL DEFAULT '[]',
+      expected_interval_sec INTEGER,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      muted INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      last_run_id TEXT,
+      last_run_at INTEGER NOT NULL DEFAULT 0,
+      last_changed_at INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(workspace_id,slug)
+    );
+    CREATE INDEX IF NOT EXISTS pulse_tracks_ws ON pulse_tracks(workspace_id,archived,pinned,last_run_at);
+    CREATE TABLE IF NOT EXISTS pulse_runs(
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'ok',
+      headline TEXT NOT NULL DEFAULT '',
+      primary_metric_json TEXT NOT NULL DEFAULT 'null',
+      metrics_json TEXT NOT NULL DEFAULT '[]',
+      alerts_json TEXT NOT NULL DEFAULT '[]',
+      report_markdown TEXT NOT NULL DEFAULT '',
+      has_changes INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS pulse_runs_track ON pulse_runs(track_id,created_at);
+    CREATE TABLE IF NOT EXISTS pulse_alert_states(
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      alert_key TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('acked','snoozed')),
+      fingerprint TEXT NOT NULL DEFAULT '',
+      ack_until INTEGER,
+      updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(track_id,alert_key)
+    );
+    CREATE INDEX IF NOT EXISTS pulse_alert_states_track ON pulse_alert_states(track_id,state);
+    CREATE TABLE IF NOT EXISTS pulse_tokens(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      expires_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS pulse_tokens_ws ON pulse_tokens(workspace_id,created_at);`);
 }
 // Schema 91 – scopes of tags, property definitions and saved templates
 // (#136, lib/meta-scope-server.ts): `space_id` NULL means the whole

@@ -208,6 +208,18 @@ import {
   saveAgentTaskAsNote,
   storeAgentUpload,
 } from "@/lib/agents";
+import {
+  actOnPulseAlert,
+  authenticatePulseToken,
+  bindPulseStripToHome,
+  createPulseToken,
+  getPulseOverview,
+  getPulseTrackDetail,
+  ingestPulseReport,
+  listPulseTokens,
+  revokePulseToken,
+  updatePulseTrack,
+} from "@/lib/pulse";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -498,6 +510,34 @@ async function handleGET(
           }),
           noStore,
         );
+      }
+    }
+    // Home Pulse Strip (routine status tracks, run history, narrow-scope tokens).
+    if (path.length === 2 && path[0] === "pulse") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const wid = url.searchParams.get("workspaceId") || "";
+      if (path[1] === "overview") {
+        return NextResponse.json(
+          await getPulseOverview(user, {
+            workspaceId: wid,
+            includeArchived: url.searchParams.get("includeArchived") === "1" || url.searchParams.get("includeArchived") === "true",
+          }),
+          noStore,
+        );
+      }
+      if (path[1] === "track") {
+        return NextResponse.json(
+          await getPulseTrackDetail(user, {
+            workspaceId: wid,
+            trackId: url.searchParams.get("trackId") || "",
+            onlyChanged: url.searchParams.get("onlyChanged") === "1" || url.searchParams.get("onlyChanged") === "true",
+            runId: url.searchParams.get("runId") || undefined,
+          }),
+          noStore,
+        );
+      }
+      if (path[1] === "tokens") {
+        return NextResponse.json(await listPulseTokens(user, wid), noStore);
       }
     }
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
@@ -1840,6 +1880,24 @@ async function handlePOST(
       const { cookieHeader } = await unlockPublicDriveShare(req, path[1], String(body.passcode || ""));
       return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store", "Set-Cookie": cookieHeader } });
     }
+    // Pulse Strip ingest: accepts narrow-scope `fpp_…` token OR signed-in / `fp_…` write user.
+    if (path.length === 2 && path[0] === "pulse" && path[1] === "ingest") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const authHeader = req.headers.get("authorization");
+      if (authHeader?.startsWith("Bearer fpp_")) {
+        const pulseAuth = await authenticatePulseToken(authHeader);
+        if (!pulseAuth) throw new HttpError(401, "Ungültiges oder abgelaufenes Pulse-Token.");
+        return NextResponse.json(
+          await ingestPulseReport({ kind: "pulse_token", auth: pulseAuth }, await req.json()),
+          noStore,
+        );
+      }
+      const ingestUser = await requireUser();
+      return NextResponse.json(
+        await ingestPulseReport({ kind: "user", user: ingestUser }, await req.json()),
+        noStore,
+      );
+    }
     const user = await requireUser();
     // Every POST here changes something; read tokens only read (the
     // Markdown export has a route of its own).
@@ -2014,6 +2072,20 @@ async function handlePOST(
         if (path[2] === "complete")
           return NextResponse.json(await runnerCompleteTurn(user, await req.json()), noStore);
       }
+    }
+    // Home Pulse Strip mutations (alert Ack/Snooze, track settings, ingest token management).
+    if (path.length >= 2 && path[0] === "pulse") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path.length === 2 && path[1] === "bind-home")
+        return NextResponse.json(await bindPulseStripToHome(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "alerts" && path[2] === "action")
+        return NextResponse.json(await actOnPulseAlert(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "track" && path[2] === "update")
+        return NextResponse.json(await updatePulseTrack(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "tokens" && path[2] === "create")
+        return NextResponse.json(await createPulseToken(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "tokens" && path[2] === "revoke")
+        return NextResponse.json(await revokePulseToken(user, await req.json()), noStore);
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

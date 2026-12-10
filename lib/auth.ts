@@ -466,7 +466,7 @@ export async function checkOrigin(req: Request) {
   await refuseWhileReadOnly(req);
   // Browsers never add a bearer token on their own, so such requests cannot
   // be forged by another site (the cookie is ignored for them).
-  if (req.headers.get("authorization")?.startsWith("Bearer fp_")) return;
+  if (req.headers.get("authorization")?.startsWith("Bearer fp_") || req.headers.get("authorization")?.startsWith("Bearer fpp_")) return;
   const origin = req.headers.get("origin");
   if (origin !== new URL(appUrl()).origin) {
     securityEvent("request.origin", { headers: req.headers, detail: `${origin || "no origin"} → ${new URL(req.url).pathname}` });

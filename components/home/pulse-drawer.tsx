@@ -1,0 +1,1308 @@
+"use client";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Archive,
+  ArrowClockwise,
+  ArrowLeft,
+  ArrowRight,
+  ArrowSquareOut,
+  BellSlash,
+  CaretDown,
+  CaretLeft,
+  CaretRight,
+  Check,
+  Clock,
+  Copy,
+  CornersOut,
+  Key,
+  MagnifyingGlass,
+  Plus,
+  Pulse,
+  PushPin,
+  SidebarSimple,
+  Trash,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
+import { useLocale, useT } from "../i18n";
+import { api } from "../ui";
+import { AgentMarkdown } from "../agents/agent-markdown";
+import { localeTag } from "@/lib/i18n";
+import type {
+  PulseAlertView,
+  PulseOverviewPayload,
+  PulseSparklineSeries,
+  PulseStatus,
+  PulseTokenSummary,
+  PulseTrackDetailPayload,
+  PulseTrackSummary,
+} from "@/lib/pulse-shared";
+
+export type PulseDrawerView = "all" | "detail" | "tokens";
+type DetailTab = "overview" | "history" | "settings";
+
+function formatRelative(tsMs: number, nowMs: number, t: (de: string, en: string) => string): string {
+  if (!tsMs) return t("Nie", "Never");
+  const diffSec = Math.max(0, Math.floor((nowMs - tsMs) / 1000));
+  if (diffSec < 30) return t("Gerade eben", "Just now");
+  if (diffSec < 60) return `${diffSec}s`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return t("vor {0} Min.", "{0}m ago").replace("{0}", String(mins));
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return t("vor {0} Std.", "{0}h ago").replace("{0}", String(hrs));
+  const days = Math.floor(hrs / 24);
+  return t("vor {0} Tg.", "{0}d ago").replace("{0}", String(days));
+}
+
+function formatStamp(tsMs: number, tag: string): string {
+  if (!tsMs) return "—";
+  const d = new Date(tsMs);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat(tag, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(d);
+}
+
+function formatDueTime(iso: string, tag: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return formatStamp(ms, tag);
+}
+
+function formatInterval(sec: number | null, t: (de: string, en: string) => string): string {
+  if (!sec) return t("Kein Zeitlimit", "No heartbeat check");
+  if (sec < 3600) return t("alle {0} Min.", "every {0}m").replace("{0}", String(Math.round(sec / 60)));
+  if (sec < 48 * 3600) {
+    const h = sec / 3600;
+    return t("alle {0} Std.", "every {0}h").replace("{0}", Number.isInteger(h) ? String(h) : h.toFixed(1));
+  }
+  return t("alle {0} Tage", "every {0}d").replace("{0}", String(Math.round(sec / 86_400)));
+}
+
+function nextMorning9amMs(): number {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
+function statusDotClass(status: PulseStatus, stale?: boolean, muted?: boolean): string {
+  if (muted) return "is-muted";
+  if (stale || status === "error") return "is-error";
+  if (status === "warn") return "is-warn";
+  if (status === "attention") return "is-attention";
+  if (status === "pending") return "is-pending";
+  return "is-ok";
+}
+
+function PulseSparkline({ series }: { series: PulseSparklineSeries }) {
+  const pts = series.points;
+  if (pts.length < 2) return null;
+  const w = 132;
+  const h = 34;
+  const pad = 3;
+  const values = pts.map((p) => p.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const coords = pts.map((p, idx) => {
+    const x = pad + (idx / (pts.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((p.value - min) / span) * (h - pad * 2);
+    return { x, y, v: p.value };
+  });
+  const linePath = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${h - pad} L${coords[0].x.toFixed(1)},${h - pad} Z`;
+  const last = coords[coords.length - 1];
+  const firstVal = values[0];
+  const lastVal = values[values.length - 1];
+  const diff = lastVal - firstVal;
+  const diffStr = diff === 0 ? "0" : diff > 0 ? `+${Number(diff.toFixed(2))}` : `${Number(diff.toFixed(2))}`;
+
+  return (
+    <div className="pulse-spark-card">
+      <div className="pulse-spark-head">
+        <span className="pulse-spark-label">{series.label}</span>
+        <span className={`pulse-spark-diff${diff > 0 ? " is-up" : diff < 0 ? " is-down" : ""}`}>{diffStr}</span>
+      </div>
+      <svg className="pulse-spark-svg" viewBox={`0 0 ${w} ${h}`} width={w} height={h} aria-hidden="true">
+        <path className="pulse-spark-area" d={areaPath} />
+        <path className="pulse-spark-line" d={linePath} />
+        <circle className="pulse-spark-dot" cx={last.x} cy={last.y} r={2.5} />
+      </svg>
+      <div className="pulse-spark-foot">
+        <span>{Number(min.toFixed(2))}</span>
+        <span>{Number(max.toFixed(2))}</span>
+      </div>
+    </div>
+  );
+}
+
+const INTERVAL_PRESETS: { value: string; sec: number | null; de: string; en: string }[] = [
+  { value: "none", sec: null, de: "Keine Überwachung", en: "No heartbeat check" },
+  { value: "10800", sec: 10800, de: "3 Stunden", en: "3 hours" },
+  { value: "43200", sec: 43200, de: "12 Stunden", en: "12 hours" },
+  { value: "93600", sec: 93600, de: "26 Stunden (täglich)", en: "26 hours (daily)" },
+  { value: "648000", sec: 648000, de: "7,5 Tage (wöchentlich)", en: "7.5 days (weekly)" },
+];
+
+export function PulseDrawer({
+  open,
+  workspaceId,
+  initialView,
+  initialTrackId,
+  peekMode,
+  overview,
+  canEdit,
+  onClose,
+  onTogglePeekMode,
+  onOverviewChanged,
+  notify,
+  notifyError,
+}: {
+  open: boolean;
+  workspaceId: string;
+  initialView: PulseDrawerView;
+  initialTrackId: string | null;
+  peekMode: "side" | "center";
+  overview: PulseOverviewPayload | null;
+  canEdit: boolean;
+  onClose: () => void;
+  onTogglePeekMode: () => void;
+  onOverviewChanged: () => Promise<void> | void;
+  notify: (msg: string) => void;
+  notifyError: (err: unknown) => void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const tag = localeTag(locale);
+
+  const [view, setView] = useState<PulseDrawerView>(initialView);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(initialTrackId);
+  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
+  const [onlyChanged, setOnlyChanged] = useState(true);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PulseTrackDetailPayload | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [showMutedAlerts, setShowMutedAlerts] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  // All-tracks filter state
+  const [allFilter, setAllFilter] = useState<"all" | "attention" | "archived">("all");
+  const [search, setSearch] = useState("");
+  const [archivedTracks, setArchivedTracks] = useState<PulseTrackSummary[] | null>(null);
+
+  // Settings form state
+  const [editName, setEditName] = useState("");
+  const [editShort, setEditShort] = useState("");
+  const [editGroup, setEditGroup] = useState("");
+  const [editInterval, setEditInterval] = useState<string>("none");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Token manager state
+  const [tokens, setTokens] = useState<PulseTokenSummary[]>([]);
+  const [tokensLoading, setTokensLoading] = useState(false);
+  const [tokenName, setTokenName] = useState("");
+  const [tokenDays, setTokenDays] = useState<string>("365");
+  const [freshToken, setFreshToken] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open) return;
+    setView(initialView);
+    setSelectedTrackId(initialTrackId);
+    setDetailTab("overview");
+    setSelectedRunId(null);
+    setShowMutedAlerts(false);
+    setConfirmDelete(false);
+    setFreshToken(null);
+    setNowMs(Date.now());
+  }, [open, initialView, initialTrackId]);
+
+  const activeTracks = useMemo(() => overview?.tracks || [], [overview]);
+
+  const loadDetail = useCallback(
+    async (tid: string, changedOnly: boolean, runId: string | null) => {
+      setDetailLoading(true);
+      try {
+        const qs = new URLSearchParams({ workspaceId, trackId: tid });
+        if (changedOnly) qs.set("onlyChanged", "1");
+        if (runId) qs.set("runId", runId);
+        const res = await api<PulseTrackDetailPayload>(`/api/pulse/track?${qs.toString()}`);
+        setDetail(res);
+      } catch (e) {
+        notifyError(e);
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [workspaceId, notifyError],
+  );
+
+  useEffect(() => {
+    if (!open || view !== "detail" || !selectedTrackId) return;
+    void loadDetail(selectedTrackId, onlyChanged, selectedRunId);
+  }, [open, view, selectedTrackId, onlyChanged, selectedRunId, loadDetail]);
+
+  useEffect(() => {
+    if (!detail?.track) return;
+    setEditName(detail.track.name);
+    setEditShort(detail.track.shortName);
+    setEditGroup(detail.track.group);
+    const sec = detail.track.expectedIntervalSec;
+    const preset = INTERVAL_PRESETS.find((p) => p.sec === sec);
+    setEditInterval(preset ? preset.value : sec ? String(sec) : "none");
+  }, [detail?.track?.id, detail?.track?.name, detail?.track?.shortName, detail?.track?.group, detail?.track?.expectedIntervalSec]);
+
+  const loadArchived = useCallback(async () => {
+    try {
+      const res = await api<PulseOverviewPayload>(
+        `/api/pulse/overview?workspaceId=${encodeURIComponent(workspaceId)}&includeArchived=1`,
+      );
+      setArchivedTracks(res.tracks.filter((tr) => tr.archived));
+    } catch (e) {
+      notifyError(e);
+    }
+  }, [workspaceId, notifyError]);
+
+  useEffect(() => {
+    if (open && view === "all" && allFilter === "archived") {
+      void loadArchived();
+    }
+  }, [open, view, allFilter, loadArchived]);
+
+  const loadTokens = useCallback(async () => {
+    if (!canEdit) return;
+    setTokensLoading(true);
+    try {
+      const res = await api<{ tokens: PulseTokenSummary[] }>(
+        `/api/pulse/tokens?workspaceId=${encodeURIComponent(workspaceId)}`,
+      );
+      setTokens(res.tokens);
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setTokensLoading(false);
+    }
+  }, [workspaceId, canEdit, notifyError]);
+
+  useEffect(() => {
+    if (open && view === "tokens") void loadTokens();
+  }, [open, view, loadTokens]);
+
+  const currentTrackIndex = useMemo(
+    () => (selectedTrackId ? activeTracks.findIndex((tr) => tr.id === selectedTrackId) : -1),
+    [activeTracks, selectedTrackId],
+  );
+
+  const stepTrack = useCallback(
+    (delta: number) => {
+      if (activeTracks.length < 2 || currentTrackIndex < 0) return;
+      const nextIdx = (currentTrackIndex + delta + activeTracks.length) % activeTracks.length;
+      setSelectedTrackId(activeTracks[nextIdx].id);
+      setSelectedRunId(null);
+      setDetailTab("overview");
+      setShowMutedAlerts(false);
+      setConfirmDelete(false);
+    },
+    [activeTracks, currentTrackIndex],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      } else if (!inInput && view === "detail" && e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepTrack(-1);
+      } else if (!inInput && view === "detail" && e.key === "ArrowRight") {
+        e.preventDefault();
+        stepTrack(1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, view, onClose, stepTrack]);
+
+  const handleAlertAction = async (alert: PulseAlertView, action: "ack" | "unack" | "snooze") => {
+    if (!detail?.track) return;
+    setBusyKey(`alert:${alert.key}:${action}`);
+    try {
+      const res = await api<{ track: PulseTrackSummary; allAlerts: PulseAlertView[] }>("/api/pulse/alerts/action", {
+        workspaceId,
+        trackId: detail.track.id,
+        alertKey: alert.key,
+        action,
+        fingerprint: alert.fingerprint,
+        ...(action === "snooze" ? { snoozeUntil: nextMorning9amMs() } : {}),
+      });
+      setDetail((prev) => (prev ? { ...prev, track: res.track, allAlerts: res.allAlerts } : prev));
+      await onOverviewChanged();
+      if (action === "ack") notify(t("Hinweis bestätigt.", "Alert acknowledged."));
+      else if (action === "snooze") notify(t("Bis morgen 09:00 zurückgestellt.", "Snoozed until tomorrow 09:00."));
+      else notify(t("Hinweis wieder aktiviert.", "Alert restored."));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUpdateTrack = async (patch: Record<string, unknown>, message?: string) => {
+    if (!detail?.track) return;
+    setBusyKey("track:update");
+    try {
+      const res = await api<{ deleted?: boolean; track?: PulseTrackSummary }>("/api/pulse/track/update", {
+        workspaceId,
+        trackId: detail.track.id,
+        ...patch,
+      });
+      await onOverviewChanged();
+      if (res.deleted || patch.archived === true) {
+        if (message) notify(message);
+        setView("all");
+        setSelectedTrackId(null);
+        setDetail(null);
+      } else if (res.track) {
+        setDetail((prev) => (prev ? { ...prev, track: res.track! } : prev));
+        if (message) notify(message);
+      }
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUnarchiveTrack = async (trackId: string) => {
+    setBusyKey(`unarchive:${trackId}`);
+    try {
+      await api("/api/pulse/track/update", { workspaceId, trackId, archived: false });
+      await onOverviewChanged();
+      await loadArchived();
+      notify(t("Track wiederhergestellt.", "Track restored."));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCreateToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = tokenName.trim();
+    if (!clean) return;
+    setBusyKey("token:create");
+    try {
+      const days = tokenDays === "never" ? null : Number(tokenDays) || 365;
+      const res = await api<{ token: string; record: PulseTokenSummary }>("/api/pulse/tokens/create", {
+        workspaceId,
+        name: clean,
+        days,
+      });
+      setFreshToken(res.token);
+      setTokenName("");
+      setTokens((prev) => [res.record, ...prev]);
+      notify(t("Pulse-Token erstellt.", "Pulse token created."));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRevokeToken = async (tokenId: string) => {
+    setBusyKey(`token:revoke:${tokenId}`);
+    try {
+      await api("/api/pulse/tokens/revoke", { workspaceId, tokenId });
+      setTokens((prev) => prev.filter((tk) => tk.id !== tokenId));
+      notify(t("Token widerrufen.", "Token revoked."));
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const copyText = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((k) => (k === key ? null : k)), 1600);
+    });
+  };
+
+  // Grouped tracks for All view
+  const groupedTracks = useMemo(() => {
+    const source = allFilter === "archived" ? archivedTracks || [] : activeTracks;
+    const q = search.trim().toLowerCase();
+    const filtered = source.filter((tr) => {
+      if (allFilter === "attention" && tr.activeAlerts.length === 0 && tr.effectiveStatus === "ok") return false;
+      if (!q) return true;
+      return (
+        tr.name.toLowerCase().includes(q) ||
+        tr.shortName.toLowerCase().includes(q) ||
+        tr.slug.toLowerCase().includes(q) ||
+        tr.group.toLowerCase().includes(q) ||
+        tr.headline.toLowerCase().includes(q)
+      );
+    });
+    const map = new Map<string, PulseTrackSummary[]>();
+    for (const tr of filtered) {
+      const g = tr.group || "";
+      const list = map.get(g);
+      if (list) list.push(tr);
+      else map.set(g, [tr]);
+    }
+    return [...map.entries()].sort(([a], [b]) => {
+      if (!a && b) return 1;
+      if (a && !b) return -1;
+      return a.localeCompare(b);
+    });
+  }, [activeTracks, archivedTracks, allFilter, search]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  const track = detail?.track || null;
+  const activeAlerts = (detail?.allAlerts || []).filter((a) => a.state === "active");
+  const mutedAlerts = (detail?.allAlerts || []).filter((a) => a.state !== "active");
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://your-flowplan";
+  const curlExample = `curl -sS -X POST "${origin}/api/pulse/ingest" \\
+  -H "Authorization: Bearer ${freshToken || "fpp_YOUR_TOKEN"}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "slug": "my-job",
+    "name": "Daily Job",
+    "shortName": "Job",
+    "group": "Automation",
+    "status": "ok",
+    "expectedIntervalSec": 93600,
+    "headline": "Completed cleanly",
+    "primaryMetric": {"label": "Total", "value": "42", "delta": "+3", "numeric": 42}
+  }'`;
+
+  return createPortal(
+    <div
+      className={`daily-drawer-backdrop pulse-drawer-backdrop mode-${peekMode}`}
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className={`daily-drawer-panel pulse-drawer mode-${peekMode}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={track ? track.name : t("Statusleiste", "Pulse")}
+      >
+        {/* ---- Top Navigation Header ---- */}
+        <div className="daily-drawer-topbar pulse-drawer-topbar">
+          <div className="pulse-drawer-nav">
+            {view !== "all" ? (
+              <button
+                type="button"
+                className="pulse-back-btn"
+                onClick={() => {
+                  setView("all");
+                  setConfirmDelete(false);
+                }}
+              >
+                <ArrowLeft size={14} aria-hidden />
+                <span>{t("Alle", "All")} ({activeTracks.length})</span>
+              </button>
+            ) : (
+              <div className="pulse-drawer-brand">
+                <Pulse size={16} aria-hidden />
+                <span>{t("Laufende Aufgaben", "Routine Pulse")}</span>
+              </div>
+            )}
+
+            {view === "detail" && activeTracks.length > 1 && (
+              <div className="pulse-step-btns">
+                <button
+                  type="button"
+                  className="qm-icon-btn"
+                  onClick={() => stepTrack(-1)}
+                  title={t("Vorheriger Track (←)", "Previous track (←)")}
+                  aria-label={t("Vorheriger Track", "Previous track")}
+                >
+                  <CaretLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="qm-icon-btn"
+                  onClick={() => stepTrack(1)}
+                  title={t("Nächster Track (→)", "Next track (→)")}
+                  aria-label={t("Nächster Track", "Next track")}
+                >
+                  <CaretRight size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="daily-drawer-controls">
+            {view === "detail" && track && canEdit && (
+              <button
+                type="button"
+                className={`qm-icon-btn${track.pinned ? " active" : ""}`}
+                disabled={busyKey !== null}
+                onClick={() =>
+                  void handleUpdateTrack(
+                    { pinned: !track.pinned },
+                    track.pinned ? t("Von der Leiste gelöst.", "Unpinned from strip.") : t("Oben angeheftet.", "Pinned to strip."),
+                  )
+                }
+                title={track.pinned ? t("Lösen", "Unpin") : t("In Leiste anheften", "Pin to strip")}
+                aria-label={track.pinned ? t("Lösen", "Unpin") : t("In Leiste anheften", "Pin to strip")}
+              >
+                <PushPin size={15} weight={track.pinned ? "fill" : "regular"} />
+              </button>
+            )}
+
+            {view === "detail" && track && (
+              <button
+                type="button"
+                className="qm-icon-btn"
+                disabled={detailLoading}
+                onClick={() => void loadDetail(track.id, onlyChanged, selectedRunId)}
+                title={t("Aktualisieren", "Refresh")}
+                aria-label={t("Aktualisieren", "Refresh")}
+              >
+                <ArrowClockwise size={15} className={detailLoading ? "pulse-spin" : ""} />
+              </button>
+            )}
+
+            {canEdit && view !== "tokens" && (
+              <button
+                type="button"
+                className="qm-icon-btn"
+                onClick={() => setView("tokens")}
+                title={t("Ingest-Tokens & API", "Ingest tokens & API")}
+                aria-label={t("Ingest-Tokens & API", "Ingest tokens & API")}
+              >
+                <Key size={15} />
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="qm-icon-btn"
+              onClick={onTogglePeekMode}
+              title={peekMode === "side" ? t("Zentriert öffnen", "Center peek") : t("Seitlich öffnen", "Side peek")}
+              aria-label={peekMode === "side" ? t("Zentriert öffnen", "Center peek") : t("Seitlich öffnen", "Side peek")}
+            >
+              {peekMode === "side" ? <CornersOut size={15} /> : <SidebarSimple size={15} />}
+            </button>
+
+            <button
+              type="button"
+              className="qm-icon-btn"
+              onClick={onClose}
+              title={t("Schließen (Esc)", "Close (Esc)")}
+              aria-label={t("Schließen", "Close")}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* ---- VIEW 1: ALL TRACKS OVERVIEW ---- */}
+        {view === "all" && (
+          <div className="pulse-drawer-body">
+            <div className="pulse-all-toolbar">
+              <div className="pulse-seg" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={allFilter === "all"}
+                  className={allFilter === "all" ? "active" : ""}
+                  onClick={() => setAllFilter("all")}
+                >
+                  {t("Aktiv", "Active")} ({activeTracks.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={allFilter === "attention"}
+                  className={allFilter === "attention" ? "active" : ""}
+                  onClick={() => setAllFilter("attention")}
+                >
+                  {t("Achtung", "Attention")} ({activeTracks.filter((tr) => tr.activeAlerts.length > 0 || tr.effectiveStatus !== "ok").length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={allFilter === "archived"}
+                  className={allFilter === "archived" ? "active" : ""}
+                  onClick={() => setAllFilter("archived")}
+                >
+                  {t("Archiv", "Archived")}
+                </button>
+              </div>
+              <div className="pulse-search-box">
+                <MagnifyingGlass size={14} aria-hidden />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t("Tracks durchsuchen…", "Search tracks…")}
+                />
+              </div>
+            </div>
+
+            {groupedTracks.length === 0 ? (
+              <div className="pulse-empty-panel">
+                <Pulse size={28} aria-hidden />
+                <p>
+                  {allFilter === "archived"
+                    ? t("Keine archivierten Tracks.", "No archived tracks.")
+                    : allFilter === "attention"
+                      ? t("Alles ruhig – aktuell keine offenen Hinweise.", "All clear — no active alerts right now.")
+                      : t("Noch keine Routine-Berichte eingegangen.", "No routine status reports ingested yet.")}
+                </p>
+                {canEdit && allFilter === "all" && activeTracks.length === 0 && (
+                  <button type="button" className="button primary compact" onClick={() => setView("tokens")}>
+                    <Key size={14} aria-hidden />
+                    {t("Ingest-Token erstellen", "Create ingest token")}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="pulse-group-list">
+                {groupedTracks.map(([groupName, tracks]) => (
+                  <section key={groupName || "__ungrouped"} className="pulse-group-section">
+                    <h3 className="pulse-group-heading">
+                      {groupName || t("Ohne Gruppe", "Ungrouped")}
+                      <span>{tracks.length}</span>
+                    </h3>
+                    <div className="pulse-track-list">
+                      {tracks.map((tr) => (
+                        <div
+                          key={tr.id}
+                          className={`pulse-track-row${tr.activeAlerts.length > 0 ? " has-alerts" : ""}${tr.muted ? " is-muted" : ""}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            if (tr.archived) return;
+                            setSelectedTrackId(tr.id);
+                            setSelectedRunId(null);
+                            setDetailTab("overview");
+                            setView("detail");
+                          }}
+                          onKeyDown={(e) => {
+                            if ((e.key === "Enter" || e.key === " ") && !tr.archived) {
+                              e.preventDefault();
+                              setSelectedTrackId(tr.id);
+                              setSelectedRunId(null);
+                              setDetailTab("overview");
+                              setView("detail");
+                            }
+                          }}
+                        >
+                          <div className="pulse-track-row-top">
+                            <span className={`pulse-dot ${statusDotClass(tr.effectiveStatus, tr.stale, tr.muted)}`} aria-hidden />
+                            <span className="pulse-track-row-name">{tr.name}</span>
+                            {tr.pinned && <PushPin size={12} weight="fill" className="pulse-pin-mark" aria-hidden />}
+                            {tr.muted && (
+                              <span className="pulse-mini-badge is-muted">
+                                <BellSlash size={11} aria-hidden />
+                                {t("Pausiert", "Muted")}
+                              </span>
+                            )}
+                            {tr.activeAlerts.length > 0 && (
+                              <span className={`pulse-mini-badge is-${tr.effectiveStatus}`}>
+                                {tr.activeAlerts.length}
+                              </span>
+                            )}
+                            <span className="pulse-track-row-time">{formatRelative(tr.lastRunAt, nowMs, t)}</span>
+                          </div>
+                          {tr.headline && <p className="pulse-track-row-headline">{tr.headline}</p>}
+                          <div className="pulse-track-row-bottom">
+                            <div className="pulse-track-row-metrics">
+                              {tr.metrics.slice(0, 3).map((m, idx) => (
+                                <span key={m.key || idx} className="pulse-inline-kpi">
+                                  <span className="pulse-inline-kpi-label">{m.label}</span>
+                                  <span className="pulse-inline-kpi-val">{m.value}</span>
+                                  {m.delta && <span className="pulse-inline-kpi-delta">{m.delta}</span>}
+                                </span>
+                              ))}
+                            </div>
+                            {tr.archived && canEdit ? (
+                              <button
+                                type="button"
+                                className="button compact"
+                                disabled={busyKey !== null}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleUnarchiveTrack(tr.id);
+                                }}
+                              >
+                                {t("Wiederherstellen", "Restore")}
+                              </button>
+                            ) : (
+                              <ArrowRight size={14} className="pulse-row-arrow" aria-hidden />
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ---- VIEW 2: SINGLE TRACK DETAIL ---- */}
+        {view === "detail" && (
+          <div className="pulse-drawer-body">
+            {detailLoading && !track ? (
+              <div className="pulse-empty-panel">
+                <p>{t("Wird geladen…", "Loading…")}</p>
+              </div>
+            ) : !track ? (
+              <div className="pulse-empty-panel">
+                <p>{t("Track nicht gefunden.", "Track not found.")}</p>
+              </div>
+            ) : (
+              <>
+                <header className="pulse-detail-head">
+                  <div className="pulse-detail-title-row">
+                    <span className={`pulse-dot is-lg ${statusDotClass(track.effectiveStatus, track.stale, track.muted)}`} aria-hidden />
+                    <h2>{track.name}</h2>
+                    {track.group && <span className="pulse-group-chip">{track.group}</span>}
+                  </div>
+                  <div className="pulse-detail-meta">
+                    <span>
+                      <Clock size={12} aria-hidden />
+                      {t("Zuletzt", "Last report")} {formatRelative(track.lastRunAt, nowMs, t)} ({formatStamp(track.lastRunAt, tag)})
+                    </span>
+                    <span>·</span>
+                    <span>{formatInterval(track.expectedIntervalSec, t)}</span>
+                    {track.muted && (
+                      <>
+                        <span>·</span>
+                        <span className="pulse-muted-flag">{t("Überwachung pausiert", "Monitoring muted")}</span>
+                      </>
+                    )}
+                  </div>
+                  {track.headline && <p className="pulse-detail-headline">{track.headline}</p>}
+                </header>
+
+                <div className="pulse-detail-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "overview"}
+                    className={detailTab === "overview" ? "active" : ""}
+                    onClick={() => setDetailTab("overview")}
+                  >
+                    {t("Aktueller Stand", "Latest report")}
+                    {activeAlerts.length > 0 && <span className="pulse-tab-count">{activeAlerts.length}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === "history"}
+                    className={detailTab === "history" ? "active" : ""}
+                    onClick={() => setDetailTab("history")}
+                  >
+                    {t("Verlauf", "History")} ({detail?.runs.length ?? 0})
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={detailTab === "settings"}
+                      className={detailTab === "settings" ? "active" : ""}
+                      onClick={() => setDetailTab("settings")}
+                    >
+                      {t("Einstellungen", "Settings")}
+                    </button>
+                  )}
+                </div>
+
+                {/* --- DETAIL TAB 1: OVERVIEW --- */}
+                {detailTab === "overview" && (
+                  <div className="pulse-tab-content">
+                    {activeAlerts.length > 0 && (
+                      <section className="pulse-alerts-section">
+                        <h3 className="pulse-section-label">
+                          <WarningCircle size={14} aria-hidden />
+                          {t("Offene Hinweise", "Needs attention")} ({activeAlerts.length})
+                        </h3>
+                        <div className="pulse-alert-stack">
+                          {activeAlerts.map((a) => (
+                            <div key={a.key} className={`pulse-alert-card sev-${a.severity}`}>
+                              <div className="pulse-alert-main">
+                                <div className="pulse-alert-title-row">
+                                  <span className={`pulse-dot sev-${a.severity}`} aria-hidden />
+                                  <span className="pulse-alert-title">{a.title}</span>
+                                  {a.url && (
+                                    <a
+                                      href={a.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="pulse-alert-ext"
+                                      title={t("Link öffnen", "Open link")}
+                                    >
+                                      <ArrowSquareOut size={13} />
+                                    </a>
+                                  )}
+                                </div>
+                                {a.detail && <p className="pulse-alert-detail">{a.detail}</p>}
+                              </div>
+                              {canEdit && (
+                                <div className="pulse-alert-actions">
+                                  <button
+                                    type="button"
+                                    className="pulse-alert-btn"
+                                    disabled={busyKey !== null}
+                                    onClick={() => void handleAlertAction(a, "snooze")}
+                                  >
+                                    {t("Morgen erneut", "Snooze")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="pulse-alert-btn is-ack"
+                                    disabled={busyKey !== null}
+                                    onClick={() => void handleAlertAction(a, "ack")}
+                                  >
+                                    <Check size={12} aria-hidden />
+                                    {t("Bestätigen", "Ack")}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Upcoming scheduled human window (not yet due) */}
+                    {track.nextAction && !track.nextActionDue && (
+                      <div className="pulse-upcoming-card">
+                        <Clock size={14} aria-hidden />
+                        <div className="pulse-upcoming-text">
+                          <strong>{track.nextAction.title}</strong>
+                          <span>
+                            {t("Geplant ab", "Planned for")} {formatDueTime(track.nextAction.dueAt, tag)}
+                            {track.nextAction.detail ? ` · ${track.nextAction.detail}` : ""}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Metrics grid + Sparklines */}
+                    {(track.metrics.length > 0 || (detail?.sparklines.length || 0) > 0) && (
+                      <section className="pulse-kpi-section">
+                        {track.metrics.length > 0 && (
+                          <div className="pulse-kpi-grid">
+                            {track.metrics.map((m, idx) => (
+                              <div key={m.key || idx} className={`pulse-kpi-card tone-${m.tone || "neutral"}`}>
+                                <span className="pulse-kpi-label">{m.label}</span>
+                                <div className="pulse-kpi-val-row">
+                                  <span className="pulse-kpi-val">{m.value}</span>
+                                  {m.delta && <span className="pulse-kpi-delta">{m.delta}</span>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {detail && detail.sparklines.length > 0 && (
+                          <div className="pulse-spark-grid">
+                            {detail.sparklines.slice(0, 3).map((s) => (
+                              <PulseSparkline key={s.key} series={s} />
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    {/* Quick external links */}
+                    {track.links.length > 0 && (
+                      <div className="pulse-links-row">
+                        {track.links.map((lk, idx) => (
+                          <a
+                            key={idx}
+                            href={lk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="pulse-link-chip"
+                          >
+                            <span>{lk.label}</span>
+                            <ArrowSquareOut size={12} aria-hidden />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Full Markdown Report */}
+                    {detail?.reportMarkdown ? (
+                      <section className="pulse-report-section">
+                        <div className="pulse-report-head">
+                          <span>{t("Vollständiger Bericht", "Full report")}</span>
+                          {selectedRunId && selectedRunId !== track.lastRunId && (
+                            <button
+                              type="button"
+                              className="pulse-link-reset"
+                              onClick={() => setSelectedRunId(null)}
+                            >
+                              {t("Zurück zum neuesten", "Back to latest")}
+                            </button>
+                          )}
+                        </div>
+                        <div className="pulse-markdown-wrap">
+                          <AgentMarkdown text={detail.reportMarkdown} />
+                        </div>
+                      </section>
+                    ) : (
+                      <p className="pulse-no-report">{t("Kein ausführlicher Markdown-Bericht angehängt.", "No detailed Markdown report attached.")}</p>
+                    )}
+
+                    {/* Muted / Acked historical alerts */}
+                    {mutedAlerts.length > 0 && (
+                      <section className="pulse-muted-section">
+                        <button
+                          type="button"
+                          className="pulse-muted-toggle"
+                          onClick={() => setShowMutedAlerts((v) => !v)}
+                        >
+                          {showMutedAlerts ? <CaretDown size={13} /> : <CaretRight size={13} />}
+                          <span>
+                            {t("Bestätigte / zurückgestellte Hinweise", "Acknowledged / snoozed alerts")} ({mutedAlerts.length})
+                          </span>
+                        </button>
+                        {showMutedAlerts && (
+                          <div className="pulse-muted-list">
+                            {mutedAlerts.map((a) => (
+                              <div key={a.key} className="pulse-muted-row">
+                                <div className="pulse-muted-info">
+                                  <span className="pulse-muted-title">{a.title}</span>
+                                  <span className="pulse-muted-sub">
+                                    {a.state === "snoozed" && a.ackUntil
+                                      ? t("Zurückgestellt bis {0}", "Snoozed until {0}").replace("{0}", formatStamp(a.ackUntil, tag))
+                                      : t("Bestätigt (stumm bis zur Änderung)", "Acknowledged (muted until changed)")}
+                                  </span>
+                                </div>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    className="pulse-alert-btn"
+                                    disabled={busyKey !== null}
+                                    onClick={() => void handleAlertAction(a, "unack")}
+                                  >
+                                    {t("Wiederherstellen", "Restore")}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                )}
+
+                {/* --- DETAIL TAB 2: HISTORY TIMELINE --- */}
+                {detailTab === "history" && (
+                  <div className="pulse-tab-content">
+                    <div className="pulse-history-bar">
+                      <label className="pulse-check-toggle">
+                        <input
+                          type="checkbox"
+                          checked={onlyChanged}
+                          onChange={(e) => setOnlyChanged(e.target.checked)}
+                        />
+                        <span>{t("Nur Läufe mit Änderungen zeigen", "Only show runs with changes")}</span>
+                      </label>
+                    </div>
+                    {!detail || detail.runs.length === 0 ? (
+                      <div className="pulse-empty-panel">
+                        <p>
+                          {onlyChanged
+                            ? t("Keine geänderten Läufe vorhanden.", "No runs with changes recorded yet.")
+                            : t("Noch keine Verlaufsdaten.", "No run history yet.")}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="pulse-timeline">
+                        {detail.runs.map((r) => {
+                          const isSelected = detail.selectedRunId === r.id;
+                          return (
+                            <div
+                              key={r.id}
+                              className={`pulse-run-item${isSelected ? " is-selected" : ""}${r.hasReport ? " is-clickable" : ""}`}
+                              onClick={() => {
+                                if (!r.hasReport) return;
+                                setSelectedRunId(r.id);
+                                setDetailTab("overview");
+                              }}
+                            >
+                              <div className="pulse-run-top">
+                                <span className={`pulse-dot ${statusDotClass(r.status)}`} aria-hidden />
+                                <span className="pulse-run-time">{formatStamp(r.createdAt, tag)}</span>
+                                {r.hasChanges && <span className="pulse-change-tag">{t("Änderung", "Changed")}</span>}
+                                {r.primaryMetric && (
+                                  <span className="pulse-run-metric">
+                                    {r.primaryMetric.value}
+                                    {r.primaryMetric.delta ? ` (${r.primaryMetric.delta})` : ""}
+                                  </span>
+                                )}
+                              </div>
+                              {r.headline && <p className="pulse-run-headline">{r.headline}</p>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* --- DETAIL TAB 3: TRACK SETTINGS --- */}
+                {detailTab === "settings" && canEdit && (
+                  <div className="pulse-tab-content">
+                    <form
+                      className="pulse-settings-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const sec =
+                          editInterval === "none"
+                            ? null
+                            : Number(editInterval) >= 60
+                              ? Math.round(Number(editInterval))
+                              : null;
+                        void handleUpdateTrack(
+                          {
+                            name: editName.trim() || track.name,
+                            shortName: editShort.trim(),
+                            group: editGroup.trim(),
+                            expectedIntervalSec: sec,
+                          },
+                          t("Einstellungen gespeichert.", "Track settings saved."),
+                        );
+                      }}
+                    >
+                      <label>
+                        <span>{t("Anzeigename", "Display name")}</span>
+                        <input value={editName} maxLength={80} onChange={(e) => setEditName(e.target.value)} />
+                      </label>
+                      <label>
+                        <span>{t("Kurzname in der Statusleiste", "Short label in top strip")}</span>
+                        <input value={editShort} maxLength={32} onChange={(e) => setEditShort(e.target.value)} />
+                      </label>
+                      <label>
+                        <span>{t("Gruppe / Projekt", "Group / Project")}</span>
+                        <input
+                          value={editGroup}
+                          maxLength={60}
+                          placeholder={t("z. B. Nebenprojekte, Infrastruktur", "e.g. Side projects, Infra")}
+                          onChange={(e) => setEditGroup(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>{t("Heartbeat-Zeitlimit", "Stale heartbeat threshold")}</span>
+                        <select value={editInterval} onChange={(e) => setEditInterval(e.target.value)}>
+                          {INTERVAL_PRESETS.map((p) => (
+                            <option key={p.value} value={p.value}>
+                              {t(p.de, p.en)}
+                            </option>
+                          ))}
+                          {editInterval !== "none" && !INTERVAL_PRESETS.some((p) => p.value === editInterval) && (
+                            <option value={editInterval}>{formatInterval(Number(editInterval), t)}</option>
+                          )}
+                        </select>
+                      </label>
+
+                      <div className="pulse-settings-actions">
+                        <button type="submit" className="button primary compact" disabled={busyKey !== null}>
+                          {t("Speichern", "Save changes")}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="pulse-settings-divider" />
+
+                    <div className="pulse-danger-zone">
+                      <div className="pulse-danger-row">
+                        <div>
+                          <strong>{track.muted ? t("Überwachung fortsetzen", "Resume monitoring") : t("Überwachung pausieren", "Mute track")}</strong>
+                          <p>{t("Pausierte Tracks lösen weder Warnungen noch Zeitüberschreitungen aus.", "Muted tracks stay quiet and suppress alerts and stale warnings.")}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void handleUpdateTrack(
+                              { muted: !track.muted },
+                              track.muted ? t("Überwachung aktiv.", "Track unmuted.") : t("Track pausiert.", "Track muted."),
+                            )
+                          }
+                        >
+                          <BellSlash size={14} aria-hidden />
+                          {track.muted ? t("Aktivieren", "Unmute") : t("Pausieren", "Mute")}
+                        </button>
+                      </div>
+
+                      <div className="pulse-danger-row">
+                        <div>
+                          <strong>{t("Track archivieren", "Archive track")}</strong>
+                          <p>{t("Aus der Statusleiste ausblenden; Verlauf bleibt im Archiv erhalten.", "Hide from the top strip while keeping history in Archived.")}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="button compact"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleUpdateTrack({ archived: true }, t("Track archiviert.", "Track archived."))}
+                        >
+                          <Archive size={14} aria-hidden />
+                          {t("Archivieren", "Archive")}
+                        </button>
+                      </div>
+
+                      <div className="pulse-danger-row">
+                        <div>
+                          <strong>{t("Endgültig löschen", "Delete permanently")}</strong>
+                          <p>{t("Löscht den Track samt vollständigem Verlauf.", "Deletes this track and all of its run history.")}</p>
+                        </div>
+                        {!confirmDelete ? (
+                          <button
+                            type="button"
+                            className="button compact danger"
+                            onClick={() => setConfirmDelete(true)}
+                          >
+                            <Trash size={14} aria-hidden />
+                            {t("Löschen", "Delete")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="button compact danger-solid"
+                            disabled={busyKey !== null}
+                            onClick={() => void handleUpdateTrack({ delete: true }, t("Track gelöscht.", "Track deleted."))}
+                          >
+                            {t("Wirklich löschen", "Confirm delete")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ---- VIEW 3: INGEST TOKENS & PROTOCOL ---- */}
+        {view === "tokens" && (
+          <div className="pulse-drawer-body">
+            <header className="pulse-detail-head">
+              <div className="pulse-detail-title-row">
+                <Key size={18} aria-hidden />
+                <h2>{t("Ingest-Tokens & API", "Ingest Tokens & API")}</h2>
+              </div>
+              <p className="pulse-detail-headline">
+                {t(
+                  "Schmale Schreib-Tokens (fpp_…) ausschließlich für Status-Uploads. Kein Zugriff auf Notizen, Dateien oder Aufgaben – ideal für Remote-Server und Cronjobs.",
+                  "Narrow write-only tokens (fpp_…) scoped strictly to status ingestion. Zero access to notes, files, or tasks — safe for remote servers and cron jobs.",
+                )}
+              </p>
+            </header>
+
+            {canEdit && (
+              <form className="pulse-token-form" onSubmit={handleCreateToken}>
+                <input
+                  value={tokenName}
+                  maxLength={80}
+                  placeholder={t("Name (z. B. prod-server, GitHub Actions)", "Name (e.g. prod-server, GitHub Actions)")}
+                  onChange={(e) => setTokenName(e.target.value)}
+                />
+                <select value={tokenDays} onChange={(e) => setTokenDays(e.target.value)}>
+                  <option value="90">{t("90 Tage", "90 days")}</option>
+                  <option value="365">{t("1 Jahr", "1 year")}</option>
+                  <option value="never">{t("Kein Ablauf", "No expiry")}</option>
+                </select>
+                <button type="submit" className="button primary compact" disabled={busyKey !== null || !tokenName.trim()}>
+                  <Plus size={14} aria-hidden />
+                  {t("Erstellen", "Create")}
+                </button>
+              </form>
+            )}
+
+            {freshToken && (
+              <div className="pulse-fresh-token">
+                <div className="pulse-fresh-token-head">
+                  <strong>{t("Token jetzt kopieren – wird nur einmal angezeigt", "Copy token now — shown only once")}</strong>
+                  <button
+                    type="button"
+                    className="button compact"
+                    onClick={() => copyText("fresh-token", freshToken)}
+                  >
+                    {copiedKey === "fresh-token" ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey === "fresh-token" ? t("Kopiert", "Copied") : t("Kopieren", "Copy")}
+                  </button>
+                </div>
+                <code>{freshToken}</code>
+              </div>
+            )}
+
+            <section className="pulse-token-list-sec">
+              <h3 className="pulse-section-label">{t("Aktive Pulse-Tokens", "Active Pulse tokens")} ({tokens.length})</h3>
+              {tokensLoading ? (
+                <p className="pulse-no-report">{t("Wird geladen…", "Loading…")}</p>
+              ) : tokens.length === 0 ? (
+                <p className="pulse-no-report">{t("Noch keine Pulse-Tokens angelegt.", "No pulse tokens created yet.")}</p>
+              ) : (
+                <div className="pulse-token-list">
+                  {tokens.map((tk) => (
+                    <div key={tk.id} className="pulse-token-row">
+                      <div className="pulse-token-info">
+                        <strong>{tk.name}</strong>
+                        <span>
+                          <code>{tk.prefix}…</code> · {t("Erstellt", "Created")} {formatStamp(tk.createdAt, tag)}
+                          {tk.lastUsedAt ? ` · ${t("Zuletzt", "Used")} ${formatRelative(tk.lastUsedAt, nowMs, t)}` : ""}
+                        </span>
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="button compact danger"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleRevokeToken(tk.id)}
+                        >
+                          {t("Widerrufen", "Revoke")}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="pulse-snippet-sec">
+              <div className="pulse-report-head">
+                <span>{t("Push-Beispiel (POST /api/pulse/ingest)", "Push example (POST /api/pulse/ingest)")}</span>
+                <button type="button" className="pulse-link-reset" onClick={() => copyText("curl", curlExample)}>
+                  {copiedKey === "curl" ? t("Kopiert", "Copied") : t("Kopieren", "Copy")}
+                </button>
+              </div>
+              <pre className="pulse-code-snippet">
+                <code>{curlExample}</code>
+              </pre>
+            </section>
+          </div>
+        )}
+      </aside>
+    </div>,
+    document.body,
+  );
+}

@@ -44,6 +44,7 @@ export const homeWidgetKinds = [
   "study",
   "dailyTodos",
   "quickMemos",
+  "pulseStrip",
 ] as const;
 export type HomeWidgetKind = (typeof homeWidgetKinds)[number];
 export const serverWidgetKinds = ["tasks", "journal", "calendar", "database", "pinned", "focus", "habits", "counter", "activity", "stats", "instance", "myActivity", "study"] as const satisfies readonly HomeWidgetKind[];
@@ -169,6 +170,14 @@ export const widgetConfigs = {
     peekMode: z.enum(["side", "center"]).default("side"),
     maxCards: count(3, 18, 6),
   }),
+  // Ultra-minimal top status strip for routine / automated jobs with slide-over peek drawer.
+  pulseStrip: z.object({
+    title,
+    peekMode: z.enum(["side", "center"]).default("side"),
+    maxPills: count(2, 8, 4),
+    group: z.string().trim().max(60).default(""),
+    hideWhenEmpty: z.boolean().default(false),
+  }),
 } satisfies Record<HomeWidgetKind, z.ZodType>;
 export type WidgetConfig<K extends HomeWidgetKind> = z.infer<(typeof widgetConfigs)[K]>;
 
@@ -198,6 +207,7 @@ export const defaultSizes: Record<HomeWidgetKind, WidgetSize> = {
   study: "s",
   dailyTodos: "full",
   quickMemos: "full",
+  pulseStrip: "full",
 };
 
 const widgetId = z.string().regex(/^[a-z0-9-]{1,40}$/i);
@@ -352,6 +362,14 @@ export const inlineConfigs = {
     .object({
       peekMode: z.enum(["side", "center"]).optional(),
       maxCards: z.number().int().min(3).max(18).optional(),
+    })
+    .strict(),
+  pulseStrip: z
+    .object({
+      peekMode: z.enum(["side", "center"]).optional(),
+      maxPills: z.number().int().min(2).max(8).optional(),
+      group: z.string().trim().max(60).optional(),
+      hideWhenEmpty: z.boolean().optional(),
     })
     .strict(),
 } satisfies Partial<Record<HomeWidgetKind, z.ZodObject>>;

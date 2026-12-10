@@ -178,6 +178,12 @@ export const widgetMeta: Record<HomeWidgetKind, { icon: Icon; name: Text; descri
     description: { de: "Flomo-inspirierter Notiz-Stream mit #Schlagwörtern, Bildern und Ein-Klick-Übernahme in heutige Aufgaben.", en: "Flomo-style memo stream with #tags, pasted images, and one-click conversion to today's TODOs." },
     group: "write",
   },
+  pulseStrip: {
+    icon: Pulse,
+    name: { de: "Statusleiste (Pulse)", en: "Routine Pulse Strip" },
+    description: { de: "Kompakte Statusleiste oben auf der Startseite für wiederkehrende Jobs, Remote-Skripte und Hinweise.", en: "Ultra-minimal top status bar for scheduled jobs, remote monitors, and acknowledged alerts." },
+    group: "overview",
+  },
 };
 export const groupNames: Record<WidgetGroup, Text> = {
   overview: { de: "Überblick", en: "Overview" },
