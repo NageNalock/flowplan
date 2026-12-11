@@ -1,12 +1,48 @@
 export type PulseStatus = "ok" | "pending" | "attention" | "warn" | "error";
 
+export type PulseSourceMode = "push" | "http_json" | "collector";
+
 export type PulseAlertSeverity = "info" | "action" | "warn" | "error";
 
 export type PulseMetricTone = "neutral" | "ok" | "warn" | "error" | "accent";
 
 export const PULSE_STATUSES: readonly PulseStatus[] = ["ok", "pending", "attention", "warn", "error"] as const;
+export const PULSE_SOURCE_MODES: readonly PulseSourceMode[] = ["push", "http_json", "collector"] as const;
 export const PULSE_ALERT_SEVERITIES: readonly PulseAlertSeverity[] = ["info", "action", "warn", "error"] as const;
 export const PULSE_METRIC_TONES: readonly PulseMetricTone[] = ["neutral", "ok", "warn", "error", "accent"] as const;
+
+export type PulseHttpExtractMetric = {
+  key?: string;
+  label: string;
+  path: string;
+  prefix?: string;
+  suffix?: string;
+  sparkline?: boolean;
+};
+
+export type PulseHttpExtractConfig = {
+  nativePulse?: boolean;
+  headlineTemplate?: string;
+  primaryLabel?: string;
+  primaryPath?: string;
+  primaryPrefix?: string;
+  primarySuffix?: string;
+  metrics?: PulseHttpExtractMetric[];
+};
+
+export type PulseSourceView = {
+  mode: PulseSourceMode;
+  intervalSec: number | null;
+  url?: string;
+  method?: "GET" | "POST";
+  body?: string;
+  extract?: PulseHttpExtractConfig;
+  collector?: string;
+  params?: Record<string, unknown>;
+  secretKeys: string[];
+  lastPullAt: number;
+  lastPullError: string;
+};
 
 export type PulseMetric = {
   key?: string;
@@ -46,7 +82,7 @@ export type PulseAlertView = {
   detail: string;
   url: string;
   fingerprint: string;
-  source: "report" | "next_action" | "stale";
+  source: "report" | "next_action" | "stale" | "pull_error";
   state: "active" | "acked" | "snoozed";
   ackUntil: number | null;
   dueAt?: string | null;
@@ -79,6 +115,7 @@ export type PulseTrackSummary = {
   lastRunId: string | null;
   lastRunAt: number;
   lastChangedAt: number;
+  source: PulseSourceView;
 };
 
 export type PulseRunSummary = {
@@ -135,6 +172,14 @@ export type PulseTokenSummary = {
   createdAt: number;
   lastUsedAt: number | null;
   expiresAt: number | null;
+};
+
+export type PulseRefreshResult = {
+  refreshed: number;
+  skipped: number;
+  failed: number;
+  results: { trackId: string; slug: string; ok: boolean; skipped?: boolean; error?: string }[];
+  overview: PulseOverviewPayload;
 };
 
 export function pulseSeverityRank(severity: PulseAlertSeverity): number {

@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 145;
+export const SCHEMA_VERSION = 146;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -1732,8 +1732,9 @@ function migrate(d: DatabaseSync) {
   // Schema 144 – Remote Agent Dispatch (lib/agents.ts): desktop runner nodes,
   // personal task queue, multi-turn thread history, and input/output attachments.
   migrateAgents(d);
-  // Schema 145 – Home Pulse Strip (lib/pulse.ts): lightweight routine status
-  // tracks, historical run snapshots, alert Ack/Snooze states, and narrow-scope
+  // Schema 145/146 – Home Pulse Strip (lib/pulse.ts, lib/pulse-pull.ts):
+  // routine status tracks, server-side Pull sources & scheduler state,
+  // historical run snapshots, alert Ack/Snooze states, and narrow-scope
   // ingest tokens (fpp_…).
   migratePulse(d);
   // A database from a newer version keeps its number.
@@ -2724,6 +2725,12 @@ export function migratePulse(d: DatabaseSync) {
       muted INTEGER NOT NULL DEFAULT 0,
       archived INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
+      source_mode TEXT NOT NULL DEFAULT 'push',
+      source_config_json TEXT NOT NULL DEFAULT '{}',
+      source_secrets_sealed TEXT NOT NULL DEFAULT '',
+      pull_interval_sec INTEGER,
+      last_pull_at INTEGER NOT NULL DEFAULT 0,
+      last_pull_error TEXT NOT NULL DEFAULT '',
       last_run_id TEXT,
       last_run_at INTEGER NOT NULL DEFAULT 0,
       last_changed_at INTEGER NOT NULL DEFAULT 0,
@@ -2769,6 +2776,15 @@ export function migratePulse(d: DatabaseSync) {
       expires_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS pulse_tokens_ws ON pulse_tokens(workspace_id,created_at);`);
+  // Schema 146 upgrade for existing 145 databases: add Pull source columns safely.
+  const cols = new Set((d.prepare("PRAGMA table_info(pulse_tracks)").all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has("source_mode")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'push'");
+  if (!cols.has("source_config_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_config_json TEXT NOT NULL DEFAULT '{}'");
+  if (!cols.has("source_secrets_sealed")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_secrets_sealed TEXT NOT NULL DEFAULT ''");
+  if (!cols.has("pull_interval_sec")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN pull_interval_sec INTEGER");
+  if (!cols.has("last_pull_at")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_at INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("last_pull_error")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_error TEXT NOT NULL DEFAULT ''");
+  d.exec("CREATE INDEX IF NOT EXISTS pulse_tracks_pull ON pulse_tracks(archived,muted,source_mode,pull_interval_sec,last_pull_at)");
 }
 // Schema 91 – scopes of tags, property definitions and saved templates
 // (#136, lib/meta-scope-server.ts): `space_id` NULL means the whole

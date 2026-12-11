@@ -8,23 +8,28 @@ import { securityEvent } from "./security-events";
 import { ct } from "./content-locale";
 import { homeLayout, saveHomeLayout, type HomeState } from "./home-layout";
 import { makeWidget } from "./home-layout-schema";
+import { openSecret, sealSecret } from "./secret-box";
 import type { Identity } from "./types";
 import {
   comparePulseTracks,
   PULSE_ALERT_SEVERITIES,
   PULSE_METRIC_TONES,
+  PULSE_SOURCE_MODES,
   PULSE_STATUSES,
   pulseSeverityRank,
   pulseStatusRank,
   type PulseAlertRecord,
   type PulseAlertSeverity,
   type PulseAlertView,
+  type PulseHttpExtractConfig,
   type PulseLink,
   type PulseMetric,
   type PulseNextAction,
   type PulseOverviewCounts,
   type PulseOverviewPayload,
   type PulseRunSummary,
+  type PulseSourceMode,
+  type PulseSourceView,
   type PulseSparklineSeries,
   type PulseStatus,
   type PulseTokenSummary,
@@ -102,7 +107,50 @@ const ingestSchema = z.object({
   changed: z.boolean().optional(),
 });
 
-type TrackRow = {
+export const COLLECTOR_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}\.(py|mjs|js|sh)$/i;
+
+const httpExtractMetricSchema = z.object({
+  key: z.string().trim().min(1).max(60).optional(),
+  label: z.string().trim().min(1).max(40),
+  path: z.string().trim().min(1).max(200),
+  prefix: z.string().max(16).optional(),
+  suffix: z.string().max(16).optional(),
+  sparkline: z.boolean().optional(),
+});
+
+const httpExtractSchema = z.object({
+  nativePulse: z.boolean().optional(),
+  headlineTemplate: z.string().max(240).optional(),
+  primaryLabel: z.string().trim().max(40).optional(),
+  primaryPath: z.string().trim().max(200).optional(),
+  primaryPrefix: z.string().max(16).optional(),
+  primarySuffix: z.string().max(16).optional(),
+  metrics: z.array(httpExtractMetricSchema).max(10).optional(),
+});
+
+const sourcePatchSchema = z.object({
+  mode: z.enum(PULSE_SOURCE_MODES).optional(),
+  intervalSec: z.number().int().min(60).max(7 * 86_400).nullable().optional(),
+  url: safeHttpUrl.optional(),
+  method: z.enum(["GET", "POST"]).optional(),
+  body: z.string().max(32_000).optional(),
+  extract: httpExtractSchema.optional(),
+  collector: z.string().trim().regex(COLLECTOR_NAME_RE, "Invalid collector filename.").optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+  setSecrets: z.record(z.string().trim().min(1).max(80), z.string().max(4096)).optional(),
+  removeSecretKeys: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+});
+
+export type StoredSourceConfig = {
+  url?: string;
+  method?: "GET" | "POST";
+  body?: string;
+  extract?: PulseHttpExtractConfig;
+  collector?: string;
+  params?: Record<string, unknown>;
+};
+
+export type TrackRow = {
   id: string;
   workspace_id: string;
   slug: string;
@@ -121,6 +169,12 @@ type TrackRow = {
   muted: number;
   archived: number;
   sort_order: number;
+  source_mode: string;
+  source_config_json: string;
+  source_secrets_sealed: string;
+  pull_interval_sec: number | null;
+  last_pull_at: number;
+  last_pull_error: string;
   last_run_id: string | null;
   last_run_at: number;
   last_changed_at: number;
@@ -188,6 +242,34 @@ function normalizeStatus(raw: string): PulseStatus {
   return (PULSE_STATUSES as readonly string[]).includes(raw) ? (raw as PulseStatus) : "ok";
 }
 
+function normalizeSourceMode(raw: string | null | undefined): PulseSourceMode {
+  return raw && (PULSE_SOURCE_MODES as readonly string[]).includes(raw) ? (raw as PulseSourceMode) : "push";
+}
+
+const sourceSecretAad = (trackId: string) => `pulse-source:${trackId}`;
+
+export function sealPulseSourceSecrets(trackId: string, secrets: Record<string, string>): string {
+  const entries = Object.entries(secrets).filter(([k, v]) => k.trim() && v !== "");
+  if (entries.length === 0) return "";
+  return sealSecret(JSON.stringify(Object.fromEntries(entries)), sourceSecretAad(trackId));
+}
+
+export function openPulseSourceSecrets(trackId: string, sealed: string | null | undefined): Record<string, string> {
+  if (!sealed) return {};
+  try {
+    const raw = sealed.startsWith("fps1:") ? openSecret(sealed, sourceSecretAad(trackId)) : sealed;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 function formatOverdueDuration(sec: number): string {
   if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))}m`;
   if (sec < 48 * 3600) return `${(sec / 3600).toFixed(sec < 10 * 3600 ? 1 : 0)}h`;
@@ -232,7 +314,7 @@ function buildTrackView(
     detail: string;
     url: string;
     fingerprint: string;
-    source: "report" | "next_action" | "stale";
+    source: "report" | "next_action" | "stale" | "pull_error";
     dueAt?: string | null;
   }> = [];
   const seenKeys = new Set<string>();
@@ -306,6 +388,22 @@ function buildTrackView(
     }
   }
 
+  if (!muted && !archived && row.last_pull_error) {
+    const pullErrKey = "system:pull-error";
+    if (!seenKeys.has(pullErrKey)) {
+      seenKeys.add(pullErrKey);
+      candidates.push({
+        key: pullErrKey,
+        severity: "error",
+        title: ct("Abruf fehlgeschlagen", "Live pull failed"),
+        detail: row.last_pull_error,
+        url: "",
+        fingerprint: alertFingerprint("error", "pull-error", row.last_pull_error),
+        source: "pull_error",
+      });
+    }
+  }
+
   const allAlerts: PulseAlertView[] = candidates.map((c) => {
     const st = stateMap.get(c.key);
     let state: "active" | "acked" | "snoozed" = "active";
@@ -364,6 +462,31 @@ function buildTrackView(
     }
   }
 
+  const sourceMode = normalizeSourceMode(row.source_mode);
+  const sourceCfg = parseJson<StoredSourceConfig>(row.source_config_json, {});
+  const secretKeys = Object.keys(openPulseSourceSecrets(row.id, row.source_secrets_sealed)).sort();
+  const source: PulseSourceView = {
+    mode: sourceMode,
+    intervalSec: row.pull_interval_sec ? Number(row.pull_interval_sec) : null,
+    ...(sourceMode === "http_json"
+      ? {
+          url: sourceCfg.url || "",
+          method: sourceCfg.method || "GET",
+          ...(sourceCfg.body ? { body: sourceCfg.body } : {}),
+          ...(sourceCfg.extract ? { extract: sourceCfg.extract } : {}),
+        }
+      : {}),
+    ...(sourceMode === "collector"
+      ? {
+          collector: sourceCfg.collector || "",
+          params: sourceCfg.params || {},
+        }
+      : {}),
+    secretKeys,
+    lastPullAt: Number(row.last_pull_at || 0),
+    lastPullError: row.last_pull_error || "",
+  };
+
   const summary: PulseTrackSummary = {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -391,6 +514,7 @@ function buildTrackView(
     lastRunId: row.last_run_id,
     lastRunAt: Number(row.last_run_at || 0),
     lastChangedAt: Number(row.last_changed_at || 0),
+    source,
   };
 
   return { summary, allAlerts };
@@ -515,7 +639,8 @@ export async function authenticatePulseToken(authHeader: string | null): Promise
 
 export type PulseIngestActor =
   | { kind: "pulse_token"; auth: PulseTokenAuth }
-  | { kind: "user"; user: Identity };
+  | { kind: "user"; user: Identity }
+  | { kind: "internal"; workspaceId: string };
 
 export async function ingestPulseReport(
   actor: PulseIngestActor,
@@ -524,7 +649,9 @@ export async function ingestPulseReport(
   const input = ingestSchema.parse(rawInput);
 
   let workspaceId: string;
-  if (actor.kind === "pulse_token") {
+  if (actor.kind === "internal") {
+    workspaceId = actor.workspaceId;
+  } else if (actor.kind === "pulse_token") {
     if (input.workspaceId && input.workspaceId !== actor.auth.workspaceId) {
       throw new HttpError(403, ct("Token gehört zu einem anderen Arbeitsbereich.", "Token belongs to a different workspace."));
     }
@@ -647,7 +774,7 @@ export async function ingestPulseReport(
         `UPDATE pulse_tracks
          SET name=?, short_name=?, group_name=?, status=?, headline=?,
              primary_metric_json=?, metrics_json=?, links_json=?, next_action_json=?, active_alerts_json=?,
-             expected_interval_sec=?,
+             expected_interval_sec=?, last_pull_error='',
              last_run_id=?, last_run_at=?, last_changed_at=?, updated_at=?
          WHERE id=?`,
         nextName,
@@ -694,7 +821,7 @@ export async function ingestPulseReport(
       trackId,
     );
     for (const st of existingStates) {
-      if (st.alert_key === "system:stale" || !activeKeySet.has(st.alert_key)) {
+      if (st.alert_key === "system:stale" || st.alert_key === "system:pull-error" || !activeKeySet.has(st.alert_key)) {
         await run("DELETE FROM pulse_alert_states WHERE track_id=? AND alert_key=?", trackId, st.alert_key);
       }
     }
@@ -962,6 +1089,106 @@ export async function actOnPulseAlert(
   return { track: summary, allAlerts };
 }
 
+export async function createPulseTrack(
+  user: Identity,
+  rawInput: unknown,
+): Promise<{ track: PulseTrackSummary }> {
+  const input = z
+    .object({
+      workspaceId: uuid,
+      slug: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "Slug must be 1–64 lowercase letters, digits, ., _, or -."),
+      name: z.string().trim().min(1).max(80),
+      shortName: z.string().trim().max(32).optional(),
+      group: z.string().trim().max(60).optional(),
+      expectedIntervalSec: z.number().int().min(60).max(30 * 86_400).nullable().optional(),
+      source: sourcePatchSchema,
+    })
+    .parse(rawInput);
+
+  await requireMember(user, input.workspaceId, "editor");
+  const mode = input.source.mode || "http_json";
+  if (mode === "collector" && !user.isAdmin) {
+    throw new HttpError(403, ct("Nur Administratoren können lokale Collector-Skripte verbinden.", "Only administrators can bind local collector scripts."));
+  }
+  if (mode === "http_json" && !input.source.url) {
+    throw new HttpError(400, ct("URL für HTTP-Abruf fehlt.", "URL is required for HTTP JSON pull source."));
+  }
+  if (mode === "collector" && !input.source.collector) {
+    throw new HttpError(400, ct("Collector-Skript fehlt.", "Collector script filename is required."));
+  }
+
+  const existing = await one<{ id: string }>(
+    "SELECT id FROM pulse_tracks WHERE workspace_id=? AND slug=?",
+    input.workspaceId,
+    input.slug,
+  );
+  if (existing) {
+    throw new HttpError(409, ct("Ein Track mit dieser Kennung existiert bereits.", "A track with this slug already exists."));
+  }
+
+  const trackId = id();
+  const cfg: StoredSourceConfig =
+    mode === "http_json"
+      ? {
+          url: input.source.url,
+          method: input.source.method || "GET",
+          ...(input.source.body ? { body: input.source.body } : {}),
+          ...(input.source.extract ? { extract: input.source.extract } : {}),
+        }
+      : mode === "collector"
+        ? {
+            collector: input.source.collector,
+            params: input.source.params || {},
+          }
+        : {};
+  const sealed = input.source.setSecrets ? sealPulseSourceSecrets(trackId, input.source.setSecrets) : "";
+  const pullInterval = mode === "push" ? null : (input.source.intervalSec ?? 1800);
+  const expectedInterval =
+    input.expectedIntervalSec !== undefined
+      ? input.expectedIntervalSec
+      : pullInterval
+        ? Math.max(pullInterval * 3, pullInterval + 900)
+        : null;
+  const nowStr = nowText();
+
+  await run(
+    `INSERT INTO pulse_tracks(
+       id,workspace_id,slug,name,short_name,group_name,status,headline,
+       primary_metric_json,metrics_json,links_json,next_action_json,active_alerts_json,
+       expected_interval_sec,pinned,muted,archived,sort_order,
+       source_mode,source_config_json,source_secrets_sealed,pull_interval_sec,last_pull_at,last_pull_error,
+       last_run_id,last_run_at,last_changed_at,created_at,updated_at
+     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,0,'',NULL,0,0,?,?)`,
+    trackId,
+    input.workspaceId,
+    input.slug,
+    input.name,
+    input.shortName || input.name.slice(0, 24),
+    input.group || "",
+    "pending",
+    ct("Wartet auf ersten Abruf…", "Waiting for first sync…"),
+    "null",
+    "[]",
+    "[]",
+    "null",
+    "[]",
+    expectedInterval,
+    mode,
+    JSON.stringify(cfg),
+    sealed,
+    pullInterval,
+    nowStr,
+    nowStr,
+  );
+
+  const row = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", trackId))!;
+  return { track: buildTrackView(row, [], Date.now()).summary };
+}
+
 export async function updatePulseTrack(
   user: Identity,
   rawInput: unknown,
@@ -978,6 +1205,7 @@ export async function updatePulseTrack(
       archived: z.boolean().optional(),
       sortOrder: z.number().int().min(-1000).max(1000).optional(),
       expectedIntervalSec: z.number().int().min(60).max(30 * 86_400).nullable().optional(),
+      source: sourcePatchSchema.optional(),
       delete: z.boolean().optional(),
     })
     .parse(rawInput);
@@ -995,9 +1223,55 @@ export async function updatePulseTrack(
     return { deleted: true };
   }
 
+  let nextMode = normalizeSourceMode(row.source_mode);
+  let nextCfg = parseJson<StoredSourceConfig>(row.source_config_json, {});
+  let nextSealed = row.source_secrets_sealed || "";
+  let nextPullInterval = row.pull_interval_sec;
+  let nextPullError = row.last_pull_error || "";
+
+  if (input.source) {
+    const sp = input.source;
+    if (sp.mode !== undefined) nextMode = sp.mode;
+    if (nextMode === "collector" && !user.isAdmin) {
+      throw new HttpError(403, ct("Nur Administratoren können lokale Collector-Skripte verbinden.", "Only administrators can bind local collector scripts."));
+    }
+    if (sp.intervalSec !== undefined) nextPullInterval = sp.intervalSec;
+    if (nextMode === "push") {
+      nextCfg = {};
+      nextPullInterval = null;
+      nextPullError = "";
+    } else if (nextMode === "http_json") {
+      nextCfg = {
+        url: sp.url !== undefined ? sp.url : nextCfg.url,
+        method: sp.method !== undefined ? sp.method : (nextCfg.method || "GET"),
+        ...(sp.body !== undefined ? (sp.body ? { body: sp.body } : {}) : nextCfg.body ? { body: nextCfg.body } : {}),
+        ...(sp.extract !== undefined ? { extract: sp.extract } : nextCfg.extract ? { extract: nextCfg.extract } : {}),
+      };
+      if (!nextCfg.url) throw new HttpError(400, ct("URL für HTTP-Abruf fehlt.", "URL is required for HTTP JSON pull source."));
+    } else if (nextMode === "collector") {
+      nextCfg = {
+        collector: sp.collector !== undefined ? sp.collector : nextCfg.collector,
+        params: sp.params !== undefined ? sp.params : (nextCfg.params || {}),
+      };
+      if (!nextCfg.collector) throw new HttpError(400, ct("Collector-Skript fehlt.", "Collector script filename is required."));
+    }
+
+    if (sp.setSecrets || sp.removeSecretKeys) {
+      const merged = openPulseSourceSecrets(row.id, nextSealed);
+      for (const rk of sp.removeSecretKeys || []) delete merged[rk];
+      for (const [k, v] of Object.entries(sp.setSecrets || {})) {
+        if (v === "") delete merged[k];
+        else merged[k] = v;
+      }
+      nextSealed = sealPulseSourceSecrets(row.id, merged);
+    }
+  }
+
   await run(
     `UPDATE pulse_tracks
-     SET name=?, short_name=?, group_name=?, pinned=?, muted=?, archived=?, sort_order=?, expected_interval_sec=?, updated_at=?
+     SET name=?, short_name=?, group_name=?, pinned=?, muted=?, archived=?, sort_order=?, expected_interval_sec=?,
+         source_mode=?, source_config_json=?, source_secrets_sealed=?, pull_interval_sec=?, last_pull_error=?,
+         updated_at=?
      WHERE id=?`,
     input.name ?? row.name,
     input.shortName !== undefined ? input.shortName : row.short_name,
@@ -1007,6 +1281,11 @@ export async function updatePulseTrack(
     input.archived !== undefined ? (input.archived ? 1 : 0) : row.archived,
     input.sortOrder !== undefined ? input.sortOrder : row.sort_order,
     input.expectedIntervalSec !== undefined ? input.expectedIntervalSec : row.expected_interval_sec,
+    nextMode,
+    JSON.stringify(nextCfg),
+    nextSealed,
+    nextPullInterval,
+    nextPullError,
     nowText(),
     row.id,
   );

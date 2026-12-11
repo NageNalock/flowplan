@@ -158,6 +158,9 @@ export async function register() {
     // The weekly error digest for the administrators (lib/error-digest.ts).
     const { startErrorDigestWorker } = await import("./lib/error-digest");
     startErrorDigestWorker();
+    // Home Pulse Strip server-side pull scheduler (lib/pulse-pull.ts).
+    const { startPulseWorker } = await import("./lib/pulse-pull");
+    startPulseWorker();
     // Usage statistics: requests per minute, active people, storage per day
     // (lib/metrics.ts; FLOWPLAN_METRICS=off switches them off).
     const { startMetricsWorker } = await import("./lib/metrics-worker");

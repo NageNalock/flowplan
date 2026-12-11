@@ -5,7 +5,7 @@ import { ArrowClockwise, CaretDown, Key, Pulse } from "@phosphor-icons/react";
 import { useT } from "../i18n";
 import { api } from "../ui";
 import type { HomeWidget, WidgetConfig } from "@/lib/home-layout-schema";
-import type { PulseOverviewPayload, PulseStatus, PulseTrackSummary } from "@/lib/pulse-shared";
+import type { PulseOverviewPayload, PulseRefreshResult, PulseStatus, PulseTrackSummary } from "@/lib/pulse-shared";
 import type { HomeEnv } from "./widgets";
 import { PulseDrawer, type PulseDrawerView } from "./pulse-drawer";
 
@@ -88,6 +88,7 @@ export function PulseStripWidget({
 
   const [overview, setOverview] = useState<PulseOverviewPayload | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshingLive, setRefreshingLive] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerView, setDrawerView] = useState<PulseDrawerView>("all");
   const [drawerTrackId, setDrawerTrackId] = useState<string | null>(null);
@@ -144,6 +145,40 @@ export function PulseStripWidget({
     if (!groupFilter) return all;
     return all.filter((tr) => tr.group === groupFilter);
   }, [overview, groupFilter]);
+
+  const hasPullTracks = useMemo(
+    () => tracks.some((tr) => !tr.muted && tr.source && tr.source.mode !== "push"),
+    [tracks],
+  );
+
+  const handleStripRefresh = useCallback(async () => {
+    if (env.canCreate && hasPullTracks) {
+      setRefreshingLive(true);
+      try {
+        const res = await api<PulseRefreshResult>("/api/pulse/refresh", { workspaceId });
+        lastLoadRef.current = Date.now();
+        setOverview(res.overview);
+        setNowMs(Date.now());
+        if (res.failed > 0) {
+          env.notify(
+            t("{0} aktualisiert · {1} fehlgeschlagen", "{0} synced · {1} failed")
+              .replace("{0}", String(res.refreshed))
+              .replace("{1}", String(res.failed)),
+          );
+        } else if (res.refreshed > 0) {
+          env.notify(t("{0} Tracks live aktualisiert.", "Live synced {0} tracks.").replace("{0}", String(res.refreshed)));
+        } else {
+          env.notify(t("Bereits aktuell.", "Already up to date."));
+        }
+      } catch (e) {
+        env.notifyError(e);
+      } finally {
+        setRefreshingLive(false);
+      }
+      return;
+    }
+    await loadOverview();
+  }, [env, hasPullTracks, workspaceId, loadOverview, t]);
 
   const visibleTracks = useMemo(() => tracks.slice(0, maxPills), [tracks, maxPills]);
   const hiddenTracks = useMemo(() => tracks.slice(maxPills), [tracks, maxPills]);
@@ -313,12 +348,16 @@ export function PulseStripWidget({
             <button
               type="button"
               className="pulse-ghost-icon"
-              disabled={loading}
-              onClick={() => void loadOverview()}
-              title={t("Status aktualisieren", "Refresh status")}
+              disabled={loading || refreshingLive}
+              onClick={() => void handleStripRefresh()}
+              title={
+                env.canCreate && hasPullTracks
+                  ? t("Live neu abrufen", "Live refresh from sources")
+                  : t("Status aktualisieren", "Refresh status")
+              }
               aria-label={t("Status aktualisieren", "Refresh status")}
             >
-              <ArrowClockwise size={13} className={loading ? "pulse-spin" : ""} />
+              <ArrowClockwise size={13} className={loading || refreshingLive ? "pulse-spin" : ""} />
             </button>
             {env.canCreate && (
               <button
@@ -383,9 +422,15 @@ export function PulseStripWidget({
         peekMode={peekMode}
         overview={overview}
         canEdit={env.canCreate}
+        isAdmin={env.boot.user.isAdmin}
         onClose={() => setDrawerOpen(false)}
         onTogglePeekMode={togglePeekMode}
         onOverviewChanged={loadOverview}
+        onOverviewUpdate={(next) => {
+          lastLoadRef.current = Date.now();
+          setOverview(next);
+          setNowMs(Date.now());
+        }}
         notify={env.notify}
         notifyError={env.notifyError}
       />

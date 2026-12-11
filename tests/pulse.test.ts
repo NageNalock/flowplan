@@ -212,3 +212,141 @@ test("Pulse Strip lifecycle: narrow fpp_ token isolation, ingest upsert, Ack/Sno
   await revokePulseToken(owner, { workspaceId: wid, tokenId: record.id });
   assert.equal(await authenticatePulseToken(`Bearer ${token}`), null);
 });
+
+test("Pulse Pull engine: http_json extraction with sealed headers, admin-only local collector execution, pull error self-healing, and due scheduler", async () => {
+  const { createServer } = await import("node:http");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { createPulseTrack } = await import("../lib/pulse");
+  const { listPulseCollectors, pollDuePulseTracks, pulseCollectorsDir, refreshPulseTracks } = await import("../lib/pulse-pull");
+
+  const admin = await makeUser("pulse-admin");
+  admin.isAdmin = true;
+  const editor = await makeUser("pulse-editor");
+  const wid = await createWorkspace(admin.id, "Pull Workspace");
+  await run("INSERT INTO members(workspace_id,user_id,role) VALUES(?,?,'editor')", wid, editor.id);
+
+  // Local test HTTP server serving JSON with header auth check
+  let seenAuth = "";
+  let failNext = false;
+  const server = createServer((req, res) => {
+    seenAuth = String(req.headers["authorization"] || "");
+    if (failNext) {
+      res.writeHead(503, { "Content-Type": "text/plain" });
+      res.end("upstream down");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "healthy", stats: { active: 128, queue: 4 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address() as { port: number };
+  const url = `http://127.0.0.1:${addr.port}/metrics`;
+
+  try {
+    // 1. Editor can create http_json pull track with sealed Authorization header
+    const createdHttp = await createPulseTrack(editor, {
+      workspaceId: wid,
+      slug: "api-health",
+      name: "API Health",
+      shortName: "API",
+      group: "Infra",
+      source: {
+        mode: "http_json",
+        intervalSec: 900,
+        url,
+        method: "GET",
+        extract: {
+          primaryPath: "stats.active",
+          primaryLabel: "Active",
+          headlineTemplate: "Status {{status}} · Active {{stats.active}} · Queue {{stats.queue}}",
+          metrics: [
+            { key: "active", label: "Active", path: "stats.active", sparkline: true },
+            { key: "queue", label: "Queue", path: "stats.queue" },
+          ],
+        },
+        setSecrets: { Authorization: "Bearer secret-header-123" },
+      },
+    });
+    assert.equal(createdHttp.track.source.mode, "http_json");
+    assert.deepEqual(createdHttp.track.source.secretKeys, ["Authorization"]);
+
+    // Non-admin editor MUST NOT bind local collector scripts
+    await assert.rejects(() =>
+      createPulseTrack(editor, {
+        workspaceId: wid,
+        slug: "bad-collector",
+        name: "Blocked",
+        source: { mode: "collector", collector: "demo.mjs", intervalSec: 900 },
+      }),
+    );
+
+    // 2. Live refresh fetches HTTP JSON with unsealed secret header and extracts metrics
+    const ref1 = await refreshPulseTracks(editor, { workspaceId: wid, trackId: createdHttp.track.id, force: true }, { allowPrivateHttp: true });
+    assert.equal(ref1.refreshed, 1);
+    assert.equal(ref1.failed, 0);
+    assert.equal(seenAuth, "Bearer secret-header-123");
+    const httpTrack = ref1.overview.tracks.find((t) => t.slug === "api-health")!;
+    assert.equal(httpTrack.primaryMetric?.value, "128");
+    assert.equal(httpTrack.headline, "Status healthy · Active 128 · Queue 4");
+
+    // 3. Failure surfaces system:pull-error alert, and next success self-heals it
+    failNext = true;
+    const refFail = await refreshPulseTracks(editor, { workspaceId: wid, trackId: createdHttp.track.id, force: true }, { allowPrivateHttp: true });
+    assert.equal(refFail.failed, 1);
+    const failedTrack = refFail.overview.tracks.find((t) => t.slug === "api-health")!;
+    assert.equal(failedTrack.effectiveStatus, "error");
+    assert.ok(failedTrack.activeAlerts.some((a) => a.key === "system:pull-error"));
+
+    failNext = false;
+    const refRecover = await refreshPulseTracks(editor, { workspaceId: wid, trackId: createdHttp.track.id, force: true }, { allowPrivateHttp: true });
+    assert.equal(refRecover.failed, 0);
+    const recovered = refRecover.overview.tracks.find((t) => t.slug === "api-health")!;
+    assert.equal(recovered.effectiveStatus, "ok");
+    assert.equal(recovered.activeAlerts.length, 0);
+
+    // 4. Local collector script execution + sealed env + dynamic params + due scheduler
+    const cDir = pulseCollectorsDir();
+    mkdirSync(cDir, { recursive: true });
+    writeFileSync(
+      join(cDir, "sample_collector.mjs"),
+      `import { readFileSync } from "node:fs";
+const input = JSON.parse(readFileSync(0, "utf8"));
+const out = {
+  slug: input.slug,
+  status: "ok",
+  headline: "Env=" + (process.env.DEMO_SECRET || "") + " Param=" + (input.params?.region || ""),
+  primaryMetric: { key: "val", label: "Val", value: "99", numeric: 99 },
+};
+process.stdout.write(JSON.stringify(out));
+`,
+      "utf8",
+    );
+
+    assert.deepEqual(listPulseCollectors(editor).collectors, []);
+    assert.ok(listPulseCollectors(admin).collectors.includes("sample_collector.mjs"));
+
+    const colTrack = await createPulseTrack(admin, {
+      workspaceId: wid,
+      slug: "local-agg",
+      name: "Local Aggregator",
+      shortName: "Agg",
+      group: "Infra",
+      source: {
+        mode: "collector",
+        collector: "sample_collector.mjs",
+        intervalSec: 900,
+        params: { region: "eu-central" },
+        setSecrets: { DEMO_SECRET: "ok-sealed" },
+      },
+    });
+    // pollDuePulseTracks picks up never-pulled collector track automatically
+    const polled = await pollDuePulseTracks();
+    assert.ok(polled >= 1);
+    const afterPoll = await getPulseOverview(admin, { workspaceId: wid });
+    const agg = afterPoll.tracks.find((t) => t.id === colTrack.track.id)!;
+    assert.equal(agg.headline, "Env=ok-sealed Param=eu-central");
+    assert.equal(agg.primaryMetric?.value, "99");
+  } finally {
+    server.close();
+  }
+});

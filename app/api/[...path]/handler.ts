@@ -213,6 +213,7 @@ import {
   authenticatePulseToken,
   bindPulseStripToHome,
   createPulseToken,
+  createPulseTrack,
   getPulseOverview,
   getPulseTrackDetail,
   ingestPulseReport,
@@ -220,6 +221,7 @@ import {
   revokePulseToken,
   updatePulseTrack,
 } from "@/lib/pulse";
+import { listPulseCollectors, refreshPulseTracks } from "@/lib/pulse-pull";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -538,6 +540,9 @@ async function handleGET(
       }
       if (path[1] === "tokens") {
         return NextResponse.json(await listPulseTokens(user, wid), noStore);
+      }
+      if (path[1] === "collectors") {
+        return NextResponse.json(listPulseCollectors(user), noStore);
       }
     }
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
@@ -2073,13 +2078,29 @@ async function handlePOST(
           return NextResponse.json(await runnerCompleteTurn(user, await req.json()), noStore);
       }
     }
-    // Home Pulse Strip mutations (alert Ack/Snooze, track settings, ingest token management).
+    // Home Pulse Strip mutations (alert Ack/Snooze, track settings, pull refresh, ingest tokens).
     if (path.length >= 2 && path[0] === "pulse") {
       const noStore = { headers: { "Cache-Control": "no-store" } };
       if (path.length === 2 && path[1] === "bind-home")
         return NextResponse.json(await bindPulseStripToHome(user, await req.json()), noStore);
+      if (path.length === 2 && path[1] === "refresh")
+        return NextResponse.json(await refreshPulseTracks(user, await req.json()), noStore);
       if (path.length === 3 && path[1] === "alerts" && path[2] === "action")
         return NextResponse.json(await actOnPulseAlert(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "track" && path[2] === "create") {
+        const body = await req.json();
+        const created = await createPulseTrack(user, body);
+        if (body?.pullNow && created.track.source.mode !== "push") {
+          const refreshed = await refreshPulseTracks(user, {
+            workspaceId: created.track.workspaceId,
+            trackId: created.track.id,
+            force: true,
+          });
+          const latest = refreshed.overview.tracks.find((tr) => tr.id === created.track.id) || created.track;
+          return NextResponse.json({ track: latest, refreshed }, noStore);
+        }
+        return NextResponse.json(created, noStore);
+      }
       if (path.length === 3 && path[1] === "track" && path[2] === "update")
         return NextResponse.json(await updatePulseTrack(user, await req.json()), noStore);
       if (path.length === 3 && path[1] === "tokens" && path[2] === "create")

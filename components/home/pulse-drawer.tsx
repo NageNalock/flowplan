@@ -32,6 +32,8 @@ import { localeTag } from "@/lib/i18n";
 import type {
   PulseAlertView,
   PulseOverviewPayload,
+  PulseRefreshResult,
+  PulseSourceMode,
   PulseSparklineSeries,
   PulseStatus,
   PulseTokenSummary,
@@ -39,7 +41,7 @@ import type {
   PulseTrackSummary,
 } from "@/lib/pulse-shared";
 
-export type PulseDrawerView = "all" | "detail" | "tokens";
+export type PulseDrawerView = "all" | "detail" | "tokens" | "create";
 type DetailTab = "overview" | "history" | "settings";
 
 function formatRelative(tsMs: number, nowMs: number, t: (de: string, en: string) => string): string {
@@ -143,11 +145,31 @@ function PulseSparkline({ series }: { series: PulseSparklineSeries }) {
 
 const INTERVAL_PRESETS: { value: string; sec: number | null; de: string; en: string }[] = [
   { value: "none", sec: null, de: "Keine Überwachung", en: "No heartbeat check" },
+  { value: "3600", sec: 3600, de: "1 Stunde", en: "1 hour" },
+  { value: "7200", sec: 7200, de: "2 Stunden", en: "2 hours" },
   { value: "10800", sec: 10800, de: "3 Stunden", en: "3 hours" },
   { value: "43200", sec: 43200, de: "12 Stunden", en: "12 hours" },
   { value: "93600", sec: 93600, de: "26 Stunden (täglich)", en: "26 hours (daily)" },
   { value: "648000", sec: 648000, de: "7,5 Tage (wöchentlich)", en: "7.5 days (weekly)" },
 ];
+
+const PULL_INTERVAL_PRESETS: { value: string; sec: number | null; de: string; en: string }[] = [
+  { value: "manual", sec: null, de: "Nur manuell", en: "Manual only" },
+  { value: "900", sec: 900, de: "Alle 15 Minuten", en: "Every 15 min" },
+  { value: "1800", sec: 1800, de: "Alle 30 Minuten", en: "Every 30 min" },
+  { value: "3600", sec: 3600, de: "Stündlich", en: "Every 1 hour" },
+  { value: "10800", sec: 10800, de: "Alle 3 Stunden", en: "Every 3 hours" },
+  { value: "21600", sec: 21600, de: "Alle 6 Stunden", en: "Every 6 hours" },
+  { value: "86400", sec: 86400, de: "Täglich", en: "Daily" },
+];
+
+function slugifyTrack(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+|-+$/g, "")
+    .slice(0, 64);
+}
 
 export function PulseDrawer({
   open,
@@ -157,9 +179,11 @@ export function PulseDrawer({
   peekMode,
   overview,
   canEdit,
+  isAdmin,
   onClose,
   onTogglePeekMode,
   onOverviewChanged,
+  onOverviewUpdate,
   notify,
   notifyError,
 }: {
@@ -170,9 +194,11 @@ export function PulseDrawer({
   peekMode: "side" | "center";
   overview: PulseOverviewPayload | null;
   canEdit: boolean;
+  isAdmin: boolean;
   onClose: () => void;
   onTogglePeekMode: () => void;
   onOverviewChanged: () => Promise<void> | void;
+  onOverviewUpdate?: (overview: PulseOverviewPayload) => void;
   notify: (msg: string) => void;
   notifyError: (err: unknown) => void;
 }) {
@@ -200,7 +226,37 @@ export function PulseDrawer({
   const [editShort, setEditShort] = useState("");
   const [editGroup, setEditGroup] = useState("");
   const [editInterval, setEditInterval] = useState<string>("none");
+  const [editSourceMode, setEditSourceMode] = useState<PulseSourceMode>("push");
+  const [editPullInterval, setEditPullInterval] = useState<string>("1800");
+  const [editHttpUrl, setEditHttpUrl] = useState("");
+  const [editHttpMethod, setEditHttpMethod] = useState<"GET" | "POST">("GET");
+  const [editPrimaryPath, setEditPrimaryPath] = useState("");
+  const [editPrimaryLabel, setEditPrimaryLabel] = useState("");
+  const [editHeadlineTpl, setEditHeadlineTpl] = useState("");
+  const [editCollector, setEditCollector] = useState("");
+  const [editParamsJson, setEditParamsJson] = useState("{}");
+  const [newSecretKey, setNewSecretKey] = useState("");
+  const [newSecretVal, setNewSecretVal] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Collectors list (admin only)
+  const [collectors, setCollectors] = useState<string[]>([]);
+
+  // Create new Pull track state
+  const [createName, setCreateName] = useState("");
+  const [createShort, setCreateShort] = useState("");
+  const [createSlug, setCreateSlug] = useState("");
+  const [createGroup, setCreateGroup] = useState("");
+  const [createMode, setCreateMode] = useState<PulseSourceMode>("http_json");
+  const [createPullInterval, setCreatePullInterval] = useState<string>("1800");
+  const [createHttpUrl, setCreateHttpUrl] = useState("");
+  const [createPrimaryPath, setCreatePrimaryPath] = useState("");
+  const [createPrimaryLabel, setCreatePrimaryLabel] = useState("");
+  const [createHeadlineTpl, setCreateHeadlineTpl] = useState("");
+  const [createCollector, setCreateCollector] = useState("");
+  const [createParamsJson, setCreateParamsJson] = useState("{}");
+  const [createSecretKey, setCreateSecretKey] = useState("");
+  const [createSecretVal, setCreateSecretVal] = useState("");
 
   // Token manager state
   const [tokens, setTokens] = useState<PulseTokenSummary[]>([]);
@@ -251,13 +307,36 @@ export function PulseDrawer({
 
   useEffect(() => {
     if (!detail?.track) return;
-    setEditName(detail.track.name);
-    setEditShort(detail.track.shortName);
-    setEditGroup(detail.track.group);
-    const sec = detail.track.expectedIntervalSec;
+    const tr = detail.track;
+    setEditName(tr.name);
+    setEditShort(tr.shortName);
+    setEditGroup(tr.group);
+    const sec = tr.expectedIntervalSec;
     const preset = INTERVAL_PRESETS.find((p) => p.sec === sec);
     setEditInterval(preset ? preset.value : sec ? String(sec) : "none");
-  }, [detail?.track?.id, detail?.track?.name, detail?.track?.shortName, detail?.track?.group, detail?.track?.expectedIntervalSec]);
+
+    const src = tr.source;
+    setEditSourceMode(src?.mode || "push");
+    const psec = src?.intervalSec ?? null;
+    const pPreset = PULL_INTERVAL_PRESETS.find((p) => p.sec === psec);
+    setEditPullInterval(pPreset ? pPreset.value : psec ? String(psec) : "manual");
+    setEditHttpUrl(src?.url || "");
+    setEditHttpMethod(src?.method || "GET");
+    setEditPrimaryPath(src?.extract?.primaryPath || "");
+    setEditPrimaryLabel(src?.extract?.primaryLabel || "");
+    setEditHeadlineTpl(src?.extract?.headlineTemplate || "");
+    setEditCollector(src?.collector || "");
+    setEditParamsJson(JSON.stringify(src?.params || {}, null, 2));
+    setNewSecretKey("");
+    setNewSecretVal("");
+  }, [detail?.track?.id, detail?.track?.name, detail?.track?.shortName, detail?.track?.group, detail?.track?.expectedIntervalSec, detail?.track?.source?.mode, detail?.track?.source?.intervalSec, detail?.track?.source?.url, detail?.track?.source?.collector]);
+
+  useEffect(() => {
+    if (!open || !isAdmin || (view !== "create" && detailTab !== "settings")) return;
+    void api<{ collectors: string[] }>("/api/pulse/collectors")
+      .then((res) => setCollectors(res.collectors || []))
+      .catch(() => {});
+  }, [open, isAdmin, view, detailTab]);
 
   const loadArchived = useCallback(async () => {
     try {
@@ -378,6 +457,108 @@ export function PulseDrawer({
       }
     } catch (e) {
       notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleLivePullTrack = async (trackId: string) => {
+    setBusyKey("track:pull");
+    try {
+      const res = await api<PulseRefreshResult>("/api/pulse/refresh", {
+        workspaceId,
+        trackId,
+        force: true,
+      });
+      if (onOverviewUpdate) onOverviewUpdate(res.overview);
+      else await onOverviewChanged();
+      await loadDetail(trackId, onlyChanged, null);
+      setSelectedRunId(null);
+      if (res.failed > 0) {
+        notify(t("Abruf fehlgeschlagen – Details im Hinweis.", "Pull failed — check alert details."));
+      } else {
+        notify(t("Live aktualisiert.", "Live synced."));
+      }
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCreatePullTrack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = createName.trim();
+    const slug = (createSlug.trim() || slugifyTrack(name)).toLowerCase();
+    if (!name || !slug) return;
+    let params: Record<string, unknown> | undefined;
+    if (createMode === "collector") {
+      try {
+        const parsed = JSON.parse(createParamsJson.trim() || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Params must be a JSON object.");
+        params = parsed as Record<string, unknown>;
+      } catch (err) {
+        notifyError(err);
+        return;
+      }
+    }
+    const intervalSec = createPullInterval === "manual" ? null : Number(createPullInterval) || 1800;
+    const setSecrets =
+      createSecretKey.trim() && createSecretVal.trim()
+        ? { [createSecretKey.trim()]: createSecretVal.trim() }
+        : undefined;
+
+    setBusyKey("track:create");
+    try {
+      const res = await api<{ track: PulseTrackSummary; refreshed?: PulseRefreshResult }>("/api/pulse/track/create", {
+        workspaceId,
+        slug,
+        name,
+        shortName: createShort.trim() || name.slice(0, 20),
+        group: createGroup.trim(),
+        pullNow: createMode !== "push",
+        source: {
+          mode: createMode,
+          intervalSec,
+          ...(createMode === "http_json"
+            ? {
+                url: createHttpUrl.trim(),
+                method: "GET",
+                extract: {
+                  ...(createPrimaryPath.trim() ? { primaryPath: createPrimaryPath.trim() } : {}),
+                  ...(createPrimaryLabel.trim() ? { primaryLabel: createPrimaryLabel.trim() } : {}),
+                  ...(createHeadlineTpl.trim() ? { headlineTemplate: createHeadlineTpl.trim() } : {}),
+                },
+              }
+            : {}),
+          ...(createMode === "collector"
+            ? {
+                collector: createCollector,
+                params,
+              }
+            : {}),
+          ...(setSecrets ? { setSecrets } : {}),
+        },
+      });
+      if (res.refreshed && onOverviewUpdate) onOverviewUpdate(res.refreshed.overview);
+      else await onOverviewChanged();
+      setCreateName("");
+      setCreateShort("");
+      setCreateSlug("");
+      setCreateHttpUrl("");
+      setCreatePrimaryPath("");
+      setCreatePrimaryLabel("");
+      setCreateHeadlineTpl("");
+      setCreateParamsJson("{}");
+      setCreateSecretKey("");
+      setCreateSecretVal("");
+      setSelectedTrackId(res.track.id);
+      setSelectedRunId(null);
+      setDetailTab("overview");
+      setView("detail");
+      notify(t("Track erstellt und abgerufen.", "Track created and synced."));
+    } catch (err) {
+      notifyError(err);
     } finally {
       setBusyKey(null);
     }
@@ -572,12 +753,22 @@ export function PulseDrawer({
               <button
                 type="button"
                 className="qm-icon-btn"
-                disabled={detailLoading}
-                onClick={() => void loadDetail(track.id, onlyChanged, selectedRunId)}
-                title={t("Aktualisieren", "Refresh")}
+                disabled={detailLoading || busyKey === "track:pull"}
+                onClick={() => {
+                  if (canEdit && track.source && track.source.mode !== "push") {
+                    void handleLivePullTrack(track.id);
+                  } else {
+                    void loadDetail(track.id, onlyChanged, selectedRunId);
+                  }
+                }}
+                title={
+                  canEdit && track.source && track.source.mode !== "push"
+                    ? t("Jetzt live abrufen", "Pull live now")
+                    : t("Aktualisieren", "Refresh")
+                }
                 aria-label={t("Aktualisieren", "Refresh")}
               >
-                <ArrowClockwise size={15} className={detailLoading ? "pulse-spin" : ""} />
+                <ArrowClockwise size={15} className={detailLoading || busyKey === "track:pull" ? "pulse-spin" : ""} />
               </button>
             )}
 
@@ -656,6 +847,19 @@ export function PulseDrawer({
                   placeholder={t("Tracks durchsuchen…", "Search tracks…")}
                 />
               </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="button primary compact"
+                  onClick={() => {
+                    setCreateMode("http_json");
+                    setView("create");
+                  }}
+                >
+                  <Plus size={13} aria-hidden />
+                  {t("Neu", "New track")}
+                </button>
+              )}
             </div>
 
             {groupedTracks.length === 0 ? (
@@ -786,7 +990,13 @@ export function PulseDrawer({
                       {t("Zuletzt", "Last report")} {formatRelative(track.lastRunAt, nowMs, t)} ({formatStamp(track.lastRunAt, tag)})
                     </span>
                     <span>·</span>
-                    <span>{formatInterval(track.expectedIntervalSec, t)}</span>
+                    <span>
+                      {track.source?.mode === "push"
+                        ? `${t("Push", "Push")} · ${formatInterval(track.expectedIntervalSec, t)}`
+                        : `${track.source?.mode === "collector" ? t("Server-Collector", "Server collector") : t("HTTP-Abruf", "HTTP pull")} · ${
+                            track.source?.intervalSec ? formatInterval(track.source.intervalSec, t) : t("manuell", "manual")
+                          }`}
+                    </span>
                     {track.muted && (
                       <>
                         <span>·</span>
@@ -1080,15 +1290,62 @@ export function PulseDrawer({
                             : Number(editInterval) >= 60
                               ? Math.round(Number(editInterval))
                               : null;
+                        let parsedParams: Record<string, unknown> | undefined;
+                        if (editSourceMode === "collector") {
+                          try {
+                            const p = JSON.parse(editParamsJson.trim() || "{}");
+                            if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("Params must be a JSON object.");
+                            parsedParams = p as Record<string, unknown>;
+                          } catch (err) {
+                            notifyError(err);
+                            return;
+                          }
+                        }
+                        const pullIntervalSec =
+                          editSourceMode === "push" || editPullInterval === "manual"
+                            ? null
+                            : Number(editPullInterval) >= 60
+                              ? Math.round(Number(editPullInterval))
+                              : null;
+                        const setSecrets =
+                          newSecretKey.trim() && newSecretVal.trim()
+                            ? { [newSecretKey.trim()]: newSecretVal.trim() }
+                            : undefined;
+
                         void handleUpdateTrack(
                           {
                             name: editName.trim() || track.name,
                             shortName: editShort.trim(),
                             group: editGroup.trim(),
                             expectedIntervalSec: sec,
+                            source: {
+                              mode: editSourceMode,
+                              intervalSec: pullIntervalSec,
+                              ...(editSourceMode === "http_json"
+                                ? {
+                                    url: editHttpUrl.trim(),
+                                    method: editHttpMethod,
+                                    extract: {
+                                      ...(editPrimaryPath.trim() ? { primaryPath: editPrimaryPath.trim() } : {}),
+                                      ...(editPrimaryLabel.trim() ? { primaryLabel: editPrimaryLabel.trim() } : {}),
+                                      ...(editHeadlineTpl.trim() ? { headlineTemplate: editHeadlineTpl.trim() } : {}),
+                                    },
+                                  }
+                                : {}),
+                              ...(editSourceMode === "collector"
+                                ? {
+                                    collector: editCollector,
+                                    params: parsedParams,
+                                  }
+                                : {}),
+                              ...(setSecrets ? { setSecrets } : {}),
+                            },
                           },
                           t("Einstellungen gespeichert.", "Track settings saved."),
-                        );
+                        ).then(() => {
+                          setNewSecretKey("");
+                          setNewSecretVal("");
+                        });
                       }}
                     >
                       <label>
@@ -1108,6 +1365,163 @@ export function PulseDrawer({
                           onChange={(e) => setEditGroup(e.target.value)}
                         />
                       </label>
+
+                      <div className="pulse-settings-divider" />
+                      <h3 className="pulse-section-label">{t("Datenquelle & Synchronisation", "Data source & sync")}</h3>
+
+                      <label>
+                        <span>{t("Modus", "Source mode")}</span>
+                        <select
+                          value={editSourceMode}
+                          onChange={(e) => setEditSourceMode(e.target.value as PulseSourceMode)}
+                        >
+                          <option value="push">{t("Externer Push (POST /api/pulse/ingest)", "External push (POST /api/pulse/ingest)")}</option>
+                          <option value="http_json">{t("Server-Abruf: HTTP JSON API", "Server pull: HTTP JSON API")}</option>
+                          {(isAdmin || editSourceMode === "collector") && (
+                            <option value="collector">{t("Server-Abruf: Lokaler Collector", "Server pull: Local collector script")}</option>
+                          )}
+                        </select>
+                      </label>
+
+                      {editSourceMode !== "push" && (
+                        <label>
+                          <span>{t("Abruf-Intervall", "Auto-sync interval")}</span>
+                          <select value={editPullInterval} onChange={(e) => setEditPullInterval(e.target.value)}>
+                            {PULL_INTERVAL_PRESETS.map((p) => (
+                              <option key={p.value} value={p.value}>
+                                {t(p.de, p.en)}
+                              </option>
+                            ))}
+                            {editPullInterval !== "manual" && !PULL_INTERVAL_PRESETS.some((p) => p.value === editPullInterval) && (
+                              <option value={editPullInterval}>{formatInterval(Number(editPullInterval), t)}</option>
+                            )}
+                          </select>
+                        </label>
+                      )}
+
+                      {editSourceMode === "http_json" && (
+                        <>
+                          <div className="pulse-inline-fields">
+                            <label className="pulse-field-grow">
+                              <span>URL</span>
+                              <input
+                                value={editHttpUrl}
+                                placeholder="https://api.example.com/status"
+                                onChange={(e) => setEditHttpUrl(e.target.value)}
+                              />
+                            </label>
+                            <label className="pulse-field-sm">
+                              <span>{t("Methode", "Method")}</span>
+                              <select
+                                value={editHttpMethod}
+                                onChange={(e) => setEditHttpMethod(e.target.value as "GET" | "POST")}
+                              >
+                                <option value="GET">GET</option>
+                                <option value="POST">POST</option>
+                              </select>
+                            </label>
+                          </div>
+                          <div className="pulse-inline-fields">
+                            <label className="pulse-field-grow">
+                              <span>{t("Primärwert-Pfad (JSON)", "Primary value path (JSON)")}</span>
+                              <input
+                                value={editPrimaryPath}
+                                placeholder="data.total"
+                                onChange={(e) => setEditPrimaryPath(e.target.value)}
+                              />
+                            </label>
+                            <label className="pulse-field-sm">
+                              <span>{t("Bezeichnung", "Label")}</span>
+                              <input
+                                value={editPrimaryLabel}
+                                placeholder="Total"
+                                onChange={(e) => setEditPrimaryLabel(e.target.value)}
+                              />
+                            </label>
+                          </div>
+                          <label>
+                            <span>{t("Zusammenfassungs-Vorlage", "Headline template")}</span>
+                            <input
+                              value={editHeadlineTpl}
+                              placeholder="Status {{status}} · Total {{data.total}}"
+                              onChange={(e) => setEditHeadlineTpl(e.target.value)}
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      {editSourceMode === "collector" && (
+                        <>
+                          <label>
+                            <span>{t("Collector-Skript", "Collector script")}</span>
+                            <select value={editCollector} onChange={(e) => setEditCollector(e.target.value)}>
+                              <option value="">{t("Bitte wählen…", "Select collector…")}</option>
+                              {collectors.map((c) => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                              {editCollector && !collectors.includes(editCollector) && (
+                                <option value={editCollector}>{editCollector}</option>
+                              )}
+                            </select>
+                          </label>
+                          <label>
+                            <span>{t("Dynamische Parameter (JSON)", "Dynamic parameters (JSON)")}</span>
+                            <textarea
+                              className="pulse-json-area"
+                              rows={4}
+                              value={editParamsJson}
+                              onChange={(e) => setEditParamsJson(e.target.value)}
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      {editSourceMode !== "push" && (
+                        <div className="pulse-secrets-box">
+                          <span className="pulse-secrets-label">
+                            {editSourceMode === "http_json"
+                              ? t("Verschlüsselte HTTP-Header", "Encrypted HTTP headers")
+                              : t("Verschlüsselte Umgebungsvariablen", "Encrypted environment secrets")}
+                          </span>
+                          {(track.source?.secretKeys || []).length > 0 && (
+                            <div className="pulse-secret-chips">
+                              {track.source.secretKeys.map((sk) => (
+                                <span key={sk} className="pulse-secret-chip">
+                                  <code>{sk}</code>
+                                  <button
+                                    type="button"
+                                    aria-label={t("Entfernen", "Remove")}
+                                    onClick={() =>
+                                      void handleUpdateTrack(
+                                        { source: { removeSecretKeys: [sk] } },
+                                        t("Geheimnis entfernt.", "Secret removed."),
+                                      )
+                                    }
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="pulse-inline-fields">
+                            <input
+                              className="pulse-field-sm"
+                              value={newSecretKey}
+                              placeholder={editSourceMode === "http_json" ? "Authorization" : "API_TOKEN"}
+                              onChange={(e) => setNewSecretKey(e.target.value)}
+                            />
+                            <input
+                              className="pulse-field-grow"
+                              type="password"
+                              value={newSecretVal}
+                              placeholder={t("Neuen Wert setzen (verschlüsselt gespeichert)", "Set new value (stored encrypted)")}
+                              onChange={(e) => setNewSecretVal(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      )}
+
                       <label>
                         <span>{t("Heartbeat-Zeitlimit", "Stale heartbeat threshold")}</span>
                         <select value={editInterval} onChange={(e) => setEditInterval(e.target.value)}>
@@ -1123,6 +1537,17 @@ export function PulseDrawer({
                       </label>
 
                       <div className="pulse-settings-actions">
+                        {editSourceMode !== "push" && (
+                          <button
+                            type="button"
+                            className="button compact"
+                            disabled={busyKey !== null}
+                            onClick={() => void handleLivePullTrack(track.id)}
+                          >
+                            <ArrowClockwise size={13} className={busyKey === "track:pull" ? "pulse-spin" : ""} aria-hidden />
+                            {t("Jetzt abrufen", "Pull now")}
+                          </button>
+                        )}
                         <button type="submit" className="button primary compact" disabled={busyKey !== null}>
                           {t("Speichern", "Save changes")}
                         </button>
@@ -1199,6 +1624,188 @@ export function PulseDrawer({
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {/* ---- VIEW 4: CREATE NEW PULL TRACK ---- */}
+        {view === "create" && canEdit && (
+          <div className="pulse-drawer-body">
+            <header className="pulse-detail-head">
+              <div className="pulse-detail-title-row">
+                <Plus size={18} aria-hidden />
+                <h2>{t("Neuen dynamischen Track anlegen", "Create dynamic pull track")}</h2>
+              </div>
+              <p className="pulse-detail-headline">
+                {t(
+                  "Flowplan ruft die Datenquelle automatisch im gewählten Intervall sowie per Klick auf Aktualisieren ab.",
+                  "Flowplan polls this source automatically on schedule and on demand when you click Refresh.",
+                )}
+              </p>
+            </header>
+
+            <form className="pulse-settings-form" onSubmit={handleCreatePullTrack}>
+              <div className="pulse-inline-fields">
+                <label className="pulse-field-grow">
+                  <span>{t("Anzeigename", "Display name")}</span>
+                  <input
+                    required
+                    value={createName}
+                    maxLength={80}
+                    placeholder={t("z. B. API-Status", "e.g. Service Status")}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setCreateName(v);
+                      if (!createSlug) setCreateShort(v.slice(0, 16));
+                    }}
+                  />
+                </label>
+                <label className="pulse-field-sm">
+                  <span>{t("Kurzname", "Short label")}</span>
+                  <input
+                    value={createShort}
+                    maxLength={32}
+                    placeholder="API"
+                    onChange={(e) => setCreateShort(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="pulse-inline-fields">
+                <label className="pulse-field-grow">
+                  <span>{t("Kennung (Slug)", "Slug")}</span>
+                  <input
+                    value={createSlug}
+                    maxLength={64}
+                    placeholder={slugifyTrack(createName) || "my-service"}
+                    onChange={(e) => setCreateSlug(e.target.value)}
+                  />
+                </label>
+                <label className="pulse-field-grow">
+                  <span>{t("Gruppe / Projekt", "Group / Project")}</span>
+                  <input
+                    value={createGroup}
+                    maxLength={60}
+                    placeholder={t("z. B. Nebenprojekte, Infrastruktur", "e.g. Side projects, Infra")}
+                    onChange={(e) => setCreateGroup(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="pulse-inline-fields">
+                <label className="pulse-field-grow">
+                  <span>{t("Datenquelle", "Source mode")}</span>
+                  <select value={createMode} onChange={(e) => setCreateMode(e.target.value as PulseSourceMode)}>
+                    <option value="http_json">{t("HTTP JSON API", "HTTP JSON API")}</option>
+                    {isAdmin && <option value="collector">{t("Lokaler Collector", "Local collector script")}</option>}
+                  </select>
+                </label>
+                <label className="pulse-field-grow">
+                  <span>{t("Abruf-Intervall", "Auto-sync interval")}</span>
+                  <select value={createPullInterval} onChange={(e) => setCreatePullInterval(e.target.value)}>
+                    {PULL_INTERVAL_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {t(p.de, p.en)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {createMode === "http_json" && (
+                <>
+                  <label>
+                    <span>URL</span>
+                    <input
+                      required
+                      value={createHttpUrl}
+                      placeholder="https://api.example.com/v1/summary"
+                      onChange={(e) => setCreateHttpUrl(e.target.value)}
+                    />
+                  </label>
+                  <div className="pulse-inline-fields">
+                    <label className="pulse-field-grow">
+                      <span>{t("Primärwert-Pfad (optional)", "Primary JSON path (optional)")}</span>
+                      <input
+                        value={createPrimaryPath}
+                        placeholder="data.count"
+                        onChange={(e) => setCreatePrimaryPath(e.target.value)}
+                      />
+                    </label>
+                    <label className="pulse-field-sm">
+                      <span>{t("Bezeichnung", "Label")}</span>
+                      <input
+                        value={createPrimaryLabel}
+                        placeholder="Count"
+                        onChange={(e) => setCreatePrimaryLabel(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    <span>{t("Zusammenfassungs-Vorlage (optional)", "Headline template (optional)")}</span>
+                    <input
+                      value={createHeadlineTpl}
+                      placeholder="Active {{data.count}} · Status {{status}}"
+                      onChange={(e) => setCreateHeadlineTpl(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+
+              {createMode === "collector" && (
+                <>
+                  <label>
+                    <span>{t("Collector-Skript", "Collector script")}</span>
+                    <select required value={createCollector} onChange={(e) => setCreateCollector(e.target.value)}>
+                      <option value="">{t("Bitte wählen…", "Select collector…")}</option>
+                      {collectors.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>{t("Dynamische Parameter (JSON)", "Dynamic parameters (JSON)")}</span>
+                    <textarea
+                      className="pulse-json-area"
+                      rows={4}
+                      value={createParamsJson}
+                      onChange={(e) => setCreateParamsJson(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="pulse-secrets-box">
+                <span className="pulse-secrets-label">
+                  {createMode === "http_json"
+                    ? t("Optionaler verschlüsselter Header", "Optional encrypted HTTP header")
+                    : t("Optionale verschlüsselte Umgebungsvariable", "Optional encrypted env secret")}
+                </span>
+                <div className="pulse-inline-fields">
+                  <input
+                    className="pulse-field-sm"
+                    value={createSecretKey}
+                    placeholder={createMode === "http_json" ? "Authorization" : "API_TOKEN"}
+                    onChange={(e) => setCreateSecretKey(e.target.value)}
+                  />
+                  <input
+                    className="pulse-field-grow"
+                    type="password"
+                    value={createSecretVal}
+                    placeholder={t("Geheimwert (verschlüsselt)", "Secret value (encrypted)")}
+                    onChange={(e) => setCreateSecretVal(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="pulse-settings-actions">
+                <button type="button" className="button compact" onClick={() => setView("all")}>
+                  {t("Abbrechen", "Cancel")}
+                </button>
+                <button type="submit" className="button primary compact" disabled={busyKey !== null}>
+                  {t("Anlegen & abrufen", "Create & pull now")}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
