@@ -219,6 +219,7 @@ import {
   ingestPulseReport,
   listPulseTokens,
   revokePulseToken,
+  sendPulseTrackTestEmail,
   updatePulseTrack,
 } from "@/lib/pulse";
 import { listPulseCollectors, refreshPulseTracks } from "@/lib/pulse-pull";
@@ -2103,6 +2104,8 @@ async function handlePOST(
       }
       if (path.length === 3 && path[1] === "track" && path[2] === "update")
         return NextResponse.json(await updatePulseTrack(user, await req.json()), noStore);
+      if (path.length === 3 && path[1] === "track" && path[2] === "email-test")
+        return NextResponse.json(await sendPulseTrackTestEmail(user, await req.json()), noStore);
       if (path.length === 3 && path[1] === "tokens" && path[2] === "create")
         return NextResponse.json(await createPulseToken(user, await req.json()), noStore);
       if (path.length === 3 && path[1] === "tokens" && path[2] === "revoke")

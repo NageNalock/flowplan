@@ -52081,6 +52081,96 @@ td > span > .required-missing:only-child {
   gap: 8px;
 }
 
+.pulse-email-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pulse-email-head .pulse-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.pulse-smtp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+
+.pulse-smtp-badge.is-ready {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.pulse-smtp-badge.is-off {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.pulse-email-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.pulse-email-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pulse-email-toggle {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  cursor: pointer;
+}
+
+.pulse-email-toggle input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.pulse-email-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.pulse-email-test-note {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: 1;
+  min-width: 180px;
+  line-height: 1.4;
+}
+
+.pulse-email-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+
 @media (max-width: 680px) {
   .pulse-inline-fields {
     flex-direction: column;

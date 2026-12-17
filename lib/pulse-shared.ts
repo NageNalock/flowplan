@@ -6,10 +6,31 @@ export type PulseAlertSeverity = "info" | "action" | "warn" | "error";
 
 export type PulseMetricTone = "neutral" | "ok" | "warn" | "error" | "accent";
 
+export type PulseEmailMode = "every_change" | "alerts_only" | "all_runs";
+
 export const PULSE_STATUSES: readonly PulseStatus[] = ["ok", "pending", "attention", "warn", "error"] as const;
 export const PULSE_SOURCE_MODES: readonly PulseSourceMode[] = ["push", "http_json", "collector"] as const;
 export const PULSE_ALERT_SEVERITIES: readonly PulseAlertSeverity[] = ["info", "action", "warn", "error"] as const;
 export const PULSE_METRIC_TONES: readonly PulseMetricTone[] = ["neutral", "ok", "warn", "error", "accent"] as const;
+export const PULSE_EMAIL_MODES: readonly PulseEmailMode[] = ["every_change", "alerts_only", "all_runs"] as const;
+
+export type PulseEmailConfig = {
+  enabled: boolean;
+  recipients: string[];
+  mode: PulseEmailMode;
+  minSeverity: PulseAlertSeverity;
+  cooldownSec: number;
+  includeReport: boolean;
+};
+
+export const DEFAULT_PULSE_EMAIL_CONFIG: PulseEmailConfig = {
+  enabled: false,
+  recipients: [],
+  mode: "every_change",
+  minSeverity: "action",
+  cooldownSec: 0,
+  includeReport: true,
+};
 
 export type PulseHttpExtractMetric = {
   key?: string;
@@ -116,6 +137,8 @@ export type PulseTrackSummary = {
   lastRunAt: number;
   lastChangedAt: number;
   source: PulseSourceView;
+  email: PulseEmailConfig;
+  emailLastSentAt: number;
 };
 
 export type PulseRunSummary = {
@@ -143,6 +166,7 @@ export type PulseTrackDetailPayload = {
   reportMarkdown: string;
   sparklines: PulseSparklineSeries[];
   runs: PulseRunSummary[];
+  mailConfigured: boolean;
 };
 
 export type PulseOverviewCounts = {
@@ -163,6 +187,7 @@ export type PulseOverviewPayload = {
   tracks: PulseTrackSummary[];
   groups: string[];
   counts: PulseOverviewCounts;
+  mailConfigured: boolean;
 };
 
 export type PulseTokenSummary = {

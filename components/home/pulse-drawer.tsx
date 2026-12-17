@@ -15,8 +15,10 @@ import {
   Clock,
   Copy,
   CornersOut,
+  EnvelopeSimple,
   Key,
   MagnifyingGlass,
+  PaperPlaneTilt,
   Plus,
   Pulse,
   PushPin,
@@ -30,7 +32,9 @@ import { api } from "../ui";
 import { AgentMarkdown } from "../agents/agent-markdown";
 import { localeTag } from "@/lib/i18n";
 import type {
+  PulseAlertSeverity,
   PulseAlertView,
+  PulseEmailMode,
   PulseOverviewPayload,
   PulseRefreshResult,
   PulseSourceMode,
@@ -163,6 +167,38 @@ const PULL_INTERVAL_PRESETS: { value: string; sec: number | null; de: string; en
   { value: "86400", sec: 86400, de: "Täglich", en: "Daily" },
 ];
 
+const EMAIL_COOLDOWN_PRESETS: { value: string; sec: number; de: string; en: string }[] = [
+  { value: "0", sec: 0, de: "Kein Cooldown", en: "No cooldown" },
+  { value: "300", sec: 300, de: "5 Minuten", en: "5 minutes" },
+  { value: "1800", sec: 1800, de: "30 Minuten", en: "30 minutes" },
+  { value: "3600", sec: 3600, de: "1 Stunde", en: "1 hour" },
+  { value: "21600", sec: 21600, de: "6 Stunden", en: "6 hours" },
+  { value: "86400", sec: 86400, de: "24 Stunden", en: "24 hours" },
+];
+
+const EMAIL_ADDR_RE = /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+\.[^\s@<>",;:()[\]\\]+$/;
+
+function parseRecipientInput(raw: string): { valid: string[]; invalid: string[] } {
+  const parts = raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const p of parts) {
+    if (EMAIL_ADDR_RE.test(p)) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        valid.push(p);
+      }
+    } else {
+      invalid.push(p);
+    }
+  }
+  return { valid, invalid };
+}
+
 function slugifyTrack(raw: string): string {
   return raw
     .toLowerCase()
@@ -237,6 +273,12 @@ export function PulseDrawer({
   const [editParamsJson, setEditParamsJson] = useState("{}");
   const [newSecretKey, setNewSecretKey] = useState("");
   const [newSecretVal, setNewSecretVal] = useState("");
+  const [editEmailEnabled, setEditEmailEnabled] = useState(false);
+  const [editEmailRecipients, setEditEmailRecipients] = useState("");
+  const [editEmailMode, setEditEmailMode] = useState<PulseEmailMode>("every_change");
+  const [editEmailMinSeverity, setEditEmailMinSeverity] = useState<PulseAlertSeverity>("action");
+  const [editEmailCooldown, setEditEmailCooldown] = useState<string>("0");
+  const [editEmailIncludeReport, setEditEmailIncludeReport] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Collectors list (admin only)
@@ -329,7 +371,32 @@ export function PulseDrawer({
     setEditParamsJson(JSON.stringify(src?.params || {}, null, 2));
     setNewSecretKey("");
     setNewSecretVal("");
-  }, [detail?.track?.id, detail?.track?.name, detail?.track?.shortName, detail?.track?.group, detail?.track?.expectedIntervalSec, detail?.track?.source?.mode, detail?.track?.source?.intervalSec, detail?.track?.source?.url, detail?.track?.source?.collector]);
+    const em = tr.email;
+    setEditEmailEnabled(Boolean(em?.enabled));
+    setEditEmailRecipients((em?.recipients || []).join(", "));
+    setEditEmailMode(em?.mode || "every_change");
+    setEditEmailMinSeverity(em?.minSeverity || "action");
+    const csec = em?.cooldownSec ?? 0;
+    const cPreset = EMAIL_COOLDOWN_PRESETS.find((p) => p.sec === csec);
+    setEditEmailCooldown(cPreset ? cPreset.value : String(csec));
+    setEditEmailIncludeReport(em?.includeReport ?? true);
+  }, [
+    detail?.track?.id,
+    detail?.track?.name,
+    detail?.track?.shortName,
+    detail?.track?.group,
+    detail?.track?.expectedIntervalSec,
+    detail?.track?.source?.mode,
+    detail?.track?.source?.intervalSec,
+    detail?.track?.source?.url,
+    detail?.track?.source?.collector,
+    detail?.track?.email?.enabled,
+    detail?.track?.email?.mode,
+    detail?.track?.email?.minSeverity,
+    detail?.track?.email?.cooldownSec,
+    detail?.track?.email?.includeReport,
+    detail?.track?.email?.recipients?.join(","),
+  ]);
 
   useEffect(() => {
     if (!open || !isAdmin || (view !== "create" && detailTab !== "settings")) return;
@@ -455,6 +522,40 @@ export function PulseDrawer({
         setDetail((prev) => (prev ? { ...prev, track: res.track! } : prev));
         if (message) notify(message);
       }
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!detail?.track) return;
+    const parsed = parseRecipientInput(editEmailRecipients);
+    if (parsed.invalid.length > 0) {
+      notifyError(
+        new Error(
+          t("Ungültige E-Mail-Adresse: {0}", "Invalid e-mail address: {0}").replace("{0}", parsed.invalid[0]),
+        ),
+      );
+      return;
+    }
+    if (parsed.valid.length === 0) {
+      notifyError(new Error(t("Bitte mindestens eine Empfänger-E-Mail angeben.", "Please enter at least one recipient e-mail address.")));
+      return;
+    }
+    setBusyKey("track:email-test");
+    try {
+      const res = await api<{ ok: true; sent: number; recipients: string[]; subject: string }>("/api/pulse/track/email-test", {
+        workspaceId,
+        trackId: detail.track.id,
+        recipients: parsed.valid,
+        includeReport: editEmailIncludeReport,
+      });
+      notify(
+        t("Test-E-Mail an {0} Empfänger gesendet.", "Test e-mail sent to {0} recipient(s).").replace("{0}", String(res.sent)),
+      );
+      await loadDetail(detail.track.id, onlyChanged, selectedRunId);
     } catch (e) {
       notifyError(e);
     } finally {
@@ -997,6 +1098,15 @@ export function PulseDrawer({
                             track.source?.intervalSec ? formatInterval(track.source.intervalSec, t) : t("manuell", "manual")
                           }`}
                     </span>
+                    {track.email?.enabled && track.email.recipients.length > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="pulse-email-meta">
+                          <EnvelopeSimple size={12} aria-hidden />
+                          {t("E-Mail an {0}", "E-mail to {0}").replace("{0}", String(track.email.recipients.length))}
+                        </span>
+                      </>
+                    )}
                     {track.muted && (
                       <>
                         <span>·</span>
@@ -1312,6 +1422,25 @@ export function PulseDrawer({
                             ? { [newSecretKey.trim()]: newSecretVal.trim() }
                             : undefined;
 
+                        const parsedEmails = parseRecipientInput(editEmailRecipients);
+                        if (parsedEmails.invalid.length > 0) {
+                          notifyError(
+                            new Error(
+                              t("Ungültige E-Mail-Adresse: {0}", "Invalid e-mail address: {0}").replace("{0}", parsedEmails.invalid[0]),
+                            ),
+                          );
+                          return;
+                        }
+                        if (editEmailEnabled && parsedEmails.valid.length === 0) {
+                          notifyError(
+                            new Error(
+                              t("Bitte mindestens eine Empfänger-E-Mail angeben.", "Please enter at least one recipient e-mail address."),
+                            ),
+                          );
+                          return;
+                        }
+                        const emailCooldownSec = Math.max(0, Math.round(Number(editEmailCooldown) || 0));
+
                         void handleUpdateTrack(
                           {
                             name: editName.trim() || track.name,
@@ -1339,6 +1468,14 @@ export function PulseDrawer({
                                   }
                                 : {}),
                               ...(setSecrets ? { setSecrets } : {}),
+                            },
+                            email: {
+                              enabled: editEmailEnabled,
+                              recipients: parsedEmails.valid,
+                              mode: editEmailMode,
+                              minSeverity: editEmailMinSeverity,
+                              cooldownSec: emailCooldownSec,
+                              includeReport: editEmailIncludeReport,
                             },
                           },
                           t("Einstellungen gespeichert.", "Track settings saved."),
@@ -1535,6 +1672,129 @@ export function PulseDrawer({
                           )}
                         </select>
                       </label>
+
+                      <div className="pulse-settings-divider" />
+                      <div className="pulse-email-head">
+                        <h3 className="pulse-section-label">
+                          <EnvelopeSimple size={14} aria-hidden />
+                          {t("E-Mail-Push", "E-mail notifications")}
+                        </h3>
+                        {(detail?.mailConfigured ?? overview?.mailConfigured) ? (
+                          <span className="pulse-smtp-badge is-ready">
+                            {t("SMTP aktiv", "SMTP ready")}
+                            {track.emailLastSentAt > 0
+                              ? ` · ${t("Zuletzt", "Last")} ${formatRelative(track.emailLastSentAt, nowMs, t)}`
+                              : ""}
+                          </span>
+                        ) : (
+                          <span className="pulse-smtp-badge is-off">{t("SMTP nicht konfiguriert", "SMTP not configured")}</span>
+                        )}
+                      </div>
+
+                      {!(detail?.mailConfigured ?? overview?.mailConfigured) && (
+                        <p className="pulse-email-hint">
+                          {t(
+                            "Setze SMTP_HOST in der Instanz-Konfiguration, damit Flowplan E-Mails zustellen kann.",
+                            "Configure SMTP_HOST on this Flowplan instance to enable outbound e-mail delivery.",
+                          )}
+                        </p>
+                      )}
+
+                      <div className="pulse-email-box">
+                        <label className="pulse-check-toggle pulse-email-toggle">
+                          <input
+                            type="checkbox"
+                            checked={editEmailEnabled}
+                            onChange={(e) => setEditEmailEnabled(e.target.checked)}
+                          />
+                          <span>{t("E-Mail-Versand für diesen Track aktivieren", "Enable e-mail push for this track")}</span>
+                        </label>
+
+                        <label>
+                          <span>{t("Empfänger-E-Mails (kommagetrennt, beliebige Adressen)", "Recipient e-mails (comma-separated, any external address)")}</span>
+                          <input
+                            value={editEmailRecipients}
+                            placeholder="you@gmail.com, ops@example.com"
+                            onChange={(e) => setEditEmailRecipients(e.target.value)}
+                          />
+                        </label>
+
+                        <label>
+                          <span>{t("Auslöser / Versandmodus", "Trigger mode")}</span>
+                          <select value={editEmailMode} onChange={(e) => setEditEmailMode(e.target.value as PulseEmailMode)}>
+                            <option value="every_change">
+                              {t("Bei jeder Änderung & Aktion (empfohlen)", "On every change & alert (recommended)")}
+                            </option>
+                            <option value="alerts_only">
+                              {t("Nur bei neuen Hinweisen / Aktionen", "Only on new alerts / actions")}
+                            </option>
+                            <option value="all_runs">
+                              {t("Bei jedem Lauf (auch ohne Änderung)", "On every run (even without changes)")}
+                            </option>
+                          </select>
+                        </label>
+
+                        <div className="pulse-inline-fields">
+                          <label className="pulse-field-grow">
+                            <span>{t("Mindest-Stufe für Hinweise", "Minimum alert severity")}</span>
+                            <select
+                              value={editEmailMinSeverity}
+                              onChange={(e) => setEditEmailMinSeverity(e.target.value as PulseAlertSeverity)}
+                            >
+                              <option value="action">{t("Aktion & höher (empfohlen)", "Action & higher (recommended)")}</option>
+                              <option value="warn">{t("Warnung & Fehler", "Warning & error")}</option>
+                              <option value="error">{t("Nur Fehler", "Errors only")}</option>
+                              <option value="info">{t("Alle Hinweise (inkl. Info)", "All alerts (incl. info)")}</option>
+                            </select>
+                          </label>
+                          <label className="pulse-field-grow">
+                            <span>{t("Abkühlzeit (Cooldown)", "Cooldown")}</span>
+                            <select value={editEmailCooldown} onChange={(e) => setEditEmailCooldown(e.target.value)}>
+                              {EMAIL_COOLDOWN_PRESETS.map((p) => (
+                                <option key={p.value} value={p.value}>
+                                  {t(p.de, p.en)}
+                                </option>
+                              ))}
+                              {!EMAIL_COOLDOWN_PRESETS.some((p) => p.value === editEmailCooldown) && (
+                                <option value={editEmailCooldown}>{`${editEmailCooldown}s`}</option>
+                              )}
+                            </select>
+                          </label>
+                        </div>
+
+                        <label className="pulse-check-toggle pulse-email-toggle">
+                          <input
+                            type="checkbox"
+                            checked={editEmailIncludeReport}
+                            onChange={(e) => setEditEmailIncludeReport(e.target.checked)}
+                          />
+                          <span>{t("Vollständigen Markdown-Bericht in E-Mail einbetten", "Include full Markdown report in e-mail")}</span>
+                        </label>
+
+                        <div className="pulse-email-test-row">
+                          <button
+                            type="button"
+                            className="button compact"
+                            disabled={
+                              busyKey !== null ||
+                              !(detail?.mailConfigured ?? overview?.mailConfigured) ||
+                              parseRecipientInput(editEmailRecipients).valid.length === 0
+                            }
+                            onClick={() => void handleSendTestEmail()}
+                          >
+                            <PaperPlaneTilt size={13} aria-hidden />
+                            {busyKey === "track:email-test"
+                              ? t("Wird gesendet…", "Sending…")
+                              : t("Test-E-Mail senden", "Send test e-mail")}
+                          </button>
+                          <span className="pulse-email-test-note">
+                            {t(
+                              "Sendet den neuesten Bericht dieses Tracks sofort an die oben genannten Empfänger.",
+                              "Sends this track's latest report immediately to the recipients above.",
+                            )}
+                          </span>
+                        </div>
+                      </div>
 
                       <div className="pulse-settings-actions">
                         {editSourceMode !== "push" && (

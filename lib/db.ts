@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 146;
+export const SCHEMA_VERSION = 147;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -2731,6 +2731,7 @@ export function migratePulse(d: DatabaseSync) {
       pull_interval_sec INTEGER,
       last_pull_at INTEGER NOT NULL DEFAULT 0,
       last_pull_error TEXT NOT NULL DEFAULT '',
+      email_config_json TEXT NOT NULL DEFAULT '{}',
       last_run_id TEXT,
       last_run_at INTEGER NOT NULL DEFAULT 0,
       last_changed_at INTEGER NOT NULL DEFAULT 0,
@@ -2775,7 +2776,19 @@ export function migratePulse(d: DatabaseSync) {
       last_used_at INTEGER,
       expires_at INTEGER
     );
-    CREATE INDEX IF NOT EXISTS pulse_tokens_ws ON pulse_tokens(workspace_id,created_at);`);
+    CREATE INDEX IF NOT EXISTS pulse_tokens_ws ON pulse_tokens(workspace_id,created_at);
+    CREATE TABLE IF NOT EXISTS pulse_mail_deliveries(
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('report','alert','test')),
+      dedupe_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL DEFAULT '',
+      recipients_json TEXT NOT NULL DEFAULT '[]',
+      subject TEXT NOT NULL DEFAULT '',
+      sent_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS pulse_mail_deliveries_lookup ON pulse_mail_deliveries(track_id,kind,dedupe_key,sent_at);
+    CREATE INDEX IF NOT EXISTS pulse_mail_deliveries_sent ON pulse_mail_deliveries(track_id,sent_at);`);
   // Schema 146 upgrade for existing 145 databases: add Pull source columns safely.
   const cols = new Set((d.prepare("PRAGMA table_info(pulse_tracks)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("source_mode")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'push'");
@@ -2784,6 +2797,8 @@ export function migratePulse(d: DatabaseSync) {
   if (!cols.has("pull_interval_sec")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN pull_interval_sec INTEGER");
   if (!cols.has("last_pull_at")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_at INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("last_pull_error")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_error TEXT NOT NULL DEFAULT ''");
+  // Schema 147 upgrade: add per-track e-mail notification config.
+  if (!cols.has("email_config_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN email_config_json TEXT NOT NULL DEFAULT '{}'");
   d.exec("CREATE INDEX IF NOT EXISTS pulse_tracks_pull ON pulse_tracks(archived,muted,source_mode,pull_interval_sec,last_pull_at)");
 }
 // Schema 91 – scopes of tags, property definitions and saved templates

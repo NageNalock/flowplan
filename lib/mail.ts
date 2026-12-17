@@ -505,21 +505,39 @@ export function smtpTlsHint(message: string) {
   return "";
 }
 
-// Admin test: sent right away (not queued) so the answer shows the result.
-export async function sendTestMail(to: string) {
+// Direct send for admin/Pulse test e-mails: returns immediately so callers see
+// the exact SMTP result or TLS hint without waiting for the queue worker.
+export async function sendMailNow(message: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  fromName?: string;
+}) {
   const config = mailConfig();
-  if (!config) throw new HttpError(400, "Kein SMTP-Server eingerichtet (SMTP_HOST).");
+  if (!config) throw new HttpError(400, ct("Kein SMTP-Server eingerichtet (SMTP_HOST).", "No SMTP server configured (SMTP_HOST)."));
   try {
     await send(config, {
-      to,
-      subject: ct(`Test-E-Mail von ${await instanceName()}`, `Test e-mail from ${await instanceName()}`),
-      text: ct(`Der E-Mail-Versand von ${appUrl()} funktioniert.`, `Sending e-mail from ${appUrl()} works.`),
-      html: await layout(ct("E-Mail-Versand funktioniert", "Sending e-mail works"), [
-        ct(`Diese Test-E-Mail wurde von ${escape(appUrl())} gesendet.`, `This test e-mail was sent from ${escape(appUrl())}.`),
-      ]),
+      to: message.to,
+      subject: message.subject.slice(0, 250),
+      text: message.text,
+      html: message.html,
+      ...(message.fromName ? { from: { name: senderName(message.fromName), address: senderAddress(config) } } : {}),
     });
   } catch (error) {
-    const message = (error as Error).message;
-    throw new HttpError(502, `Senden fehlgeschlagen: ${message}${smtpTlsHint(message)}`, { service: "smtp", host: config.host });
+    const msg = (error as Error).message;
+    throw new HttpError(502, `${ct("Senden fehlgeschlagen", "Sending failed")}: ${msg}${smtpTlsHint(msg)}`, { service: "smtp", host: config.host });
   }
+}
+
+// Admin test: sent right away (not queued) so the answer shows the result.
+export async function sendTestMail(to: string) {
+  await sendMailNow({
+    to,
+    subject: ct(`Test-E-Mail von ${await instanceName()}`, `Test e-mail from ${await instanceName()}`),
+    text: ct(`Der E-Mail-Versand von ${appUrl()} funktioniert.`, `Sending e-mail from ${appUrl()} works.`),
+    html: await layout(ct("E-Mail-Versand funktioniert", "Sending e-mail works"), [
+      ct(`Diese Test-E-Mail wurde von ${escape(appUrl())} gesendet.`, `This test e-mail was sent from ${escape(appUrl())}.`),
+    ]),
+  });
 }

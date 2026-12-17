@@ -9,6 +9,14 @@ import { ct } from "./content-locale";
 import { homeLayout, saveHomeLayout, type HomeState } from "./home-layout";
 import { makeWidget } from "./home-layout-schema";
 import { openSecret, sealSecret } from "./secret-box";
+import { mailConfig } from "./mail";
+import {
+  dispatchPulseEmailsForIngest,
+  mergePulseEmailConfig,
+  normalizePulseEmailConfig,
+  pulseEmailPatchSchema,
+  sendDirectPulseTestEmail,
+} from "./pulse-mail";
 import type { Identity } from "./types";
 import {
   comparePulseTracks,
@@ -175,6 +183,7 @@ export type TrackRow = {
   pull_interval_sec: number | null;
   last_pull_at: number;
   last_pull_error: string;
+  email_config_json: string;
   last_run_id: string | null;
   last_run_at: number;
   last_changed_at: number;
@@ -293,6 +302,7 @@ function buildTrackView(
   row: TrackRow,
   stateRows: AlertStateRow[],
   nowMs: number,
+  emailLastSentAt = 0,
 ): { summary: PulseTrackSummary; allAlerts: PulseAlertView[] } {
   const baseStatus = normalizeStatus(row.status);
   const primaryMetric = parseJson<PulseMetric | null>(row.primary_metric_json, null);
@@ -515,6 +525,8 @@ function buildTrackView(
     lastRunAt: Number(row.last_run_at || 0),
     lastChangedAt: Number(row.last_changed_at || 0),
     source,
+    email: normalizePulseEmailConfig(row.email_config_json),
+    emailLastSentAt,
   };
 
   return { summary, allAlerts };
@@ -864,6 +876,22 @@ export async function ingestPulseReport(
     return { track: summary, runId, created, hasChanges };
   });
 
+  // Trigger per-track e-mail notifications asynchronously after transaction commit
+  // so ingest never fails because of SMTP or e-mail rendering issues.
+  try {
+    const mailRes = await dispatchPulseEmailsForIngest({
+      track: result.track,
+      runId: result.runId,
+      hasChanges: result.hasChanges,
+      reportMarkdown,
+    });
+    if (mailRes.queued > 0) {
+      result.track.emailLastSentAt = Date.now();
+    }
+  } catch (err) {
+    console.error("Pulse e-mail dispatch failed", err);
+  }
+
   return result;
 }
 
@@ -899,7 +927,20 @@ export async function getPulseOverview(
     else statesByTrack.set(s.track_id, [s]);
   }
 
-  const tracks = rows.map((r) => buildTrackView(r, statesByTrack.get(r.id) || [], nowMs).summary);
+  const mailSentRows = rows.length
+    ? await all<{ track_id: string; last_sent_at: number }>(
+        `SELECT d.track_id, MAX(d.sent_at) AS last_sent_at
+         FROM pulse_mail_deliveries d
+         JOIN pulse_tracks t ON t.id=d.track_id
+         WHERE t.workspace_id=?
+         GROUP BY d.track_id`,
+        wid,
+      )
+    : [];
+  const lastMailByTrack = new Map<string, number>();
+  for (const m of mailSentRows) lastMailByTrack.set(m.track_id, Number(m.last_sent_at || 0));
+
+  const tracks = rows.map((r) => buildTrackView(r, statesByTrack.get(r.id) || [], nowMs, lastMailByTrack.get(r.id) || 0).summary);
   tracks.sort(comparePulseTracks);
 
   const groupSet = new Set<string>();
@@ -931,6 +972,7 @@ export async function getPulseOverview(
     tracks,
     groups: [...groupSet].sort((a, b) => a.localeCompare(b)),
     counts,
+    mailConfigured: Boolean(mailConfig()),
   };
 }
 
@@ -947,7 +989,11 @@ export async function getPulseTrackDetail(
   if (!row) throw new HttpError(404, ct("Eintrag nicht gefunden.", "Pulse track not found."));
 
   const stateRows = await all<AlertStateRow>("SELECT * FROM pulse_alert_states WHERE track_id=?", tid);
-  const { summary, allAlerts } = buildTrackView(row, stateRows, nowMs);
+  const lastMailRow = await one<{ last_sent_at: number | null }>(
+    "SELECT MAX(sent_at) AS last_sent_at FROM pulse_mail_deliveries WHERE track_id=?",
+    tid,
+  );
+  const { summary, allAlerts } = buildTrackView(row, stateRows, nowMs, Number(lastMailRow?.last_sent_at || 0));
 
   const runRows = await all<RunRow>(
     rawInput.onlyChanged
@@ -1022,6 +1068,7 @@ export async function getPulseTrackDetail(
     reportMarkdown: selectedRun?.report_markdown || "",
     sparklines,
     runs,
+    mailConfigured: Boolean(mailConfig()),
   };
 }
 
@@ -1106,6 +1153,7 @@ export async function createPulseTrack(
       group: z.string().trim().max(60).optional(),
       expectedIntervalSec: z.number().int().min(60).max(30 * 86_400).nullable().optional(),
       source: sourcePatchSchema,
+      email: pulseEmailPatchSchema.optional(),
     })
     .parse(rawInput);
 
@@ -1154,6 +1202,7 @@ export async function createPulseTrack(
         ? Math.max(pullInterval * 3, pullInterval + 900)
         : null;
   const nowStr = nowText();
+  const emailCfg = input.email ? mergePulseEmailConfig(normalizePulseEmailConfig({}), input.email) : normalizePulseEmailConfig({});
 
   await run(
     `INSERT INTO pulse_tracks(
@@ -1161,8 +1210,9 @@ export async function createPulseTrack(
        primary_metric_json,metrics_json,links_json,next_action_json,active_alerts_json,
        expected_interval_sec,pinned,muted,archived,sort_order,
        source_mode,source_config_json,source_secrets_sealed,pull_interval_sec,last_pull_at,last_pull_error,
+       email_config_json,
        last_run_id,last_run_at,last_changed_at,created_at,updated_at
-     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,0,'',NULL,0,0,?,?)`,
+     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,0,'',?,NULL,0,0,?,?)`,
     trackId,
     input.workspaceId,
     input.slug,
@@ -1181,6 +1231,7 @@ export async function createPulseTrack(
     JSON.stringify(cfg),
     sealed,
     pullInterval,
+    JSON.stringify(emailCfg),
     nowStr,
     nowStr,
   );
@@ -1206,6 +1257,7 @@ export async function updatePulseTrack(
       sortOrder: z.number().int().min(-1000).max(1000).optional(),
       expectedIntervalSec: z.number().int().min(60).max(30 * 86_400).nullable().optional(),
       source: sourcePatchSchema.optional(),
+      email: pulseEmailPatchSchema.optional(),
       delete: z.boolean().optional(),
     })
     .parse(rawInput);
@@ -1267,11 +1319,15 @@ export async function updatePulseTrack(
     }
   }
 
+  const nextEmailCfg = input.email
+    ? mergePulseEmailConfig(normalizePulseEmailConfig(row.email_config_json), input.email)
+    : normalizePulseEmailConfig(row.email_config_json);
+
   await run(
     `UPDATE pulse_tracks
      SET name=?, short_name=?, group_name=?, pinned=?, muted=?, archived=?, sort_order=?, expected_interval_sec=?,
          source_mode=?, source_config_json=?, source_secrets_sealed=?, pull_interval_sec=?, last_pull_error=?,
-         updated_at=?
+         email_config_json=?, updated_at=?
      WHERE id=?`,
     input.name ?? row.name,
     input.shortName !== undefined ? input.shortName : row.short_name,
@@ -1286,14 +1342,58 @@ export async function updatePulseTrack(
     nextSealed,
     nextPullInterval,
     nextPullError,
+    JSON.stringify(nextEmailCfg),
     nowText(),
     row.id,
   );
 
   const updated = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", row.id))!;
   const stateRows = await all<AlertStateRow>("SELECT * FROM pulse_alert_states WHERE track_id=?", row.id);
-  const { summary } = buildTrackView(updated, stateRows, Date.now());
+  const lastMailRow = await one<{ last_sent_at: number | null }>(
+    "SELECT MAX(sent_at) AS last_sent_at FROM pulse_mail_deliveries WHERE track_id=?",
+    row.id,
+  );
+  const { summary } = buildTrackView(updated, stateRows, Date.now(), Number(lastMailRow?.last_sent_at || 0));
   return { track: summary };
+}
+
+export async function sendPulseTrackTestEmail(
+  user: Identity,
+  rawInput: unknown,
+): Promise<{ ok: true; sent: number; recipients: string[]; subject: string }> {
+  if (user.demo) throw new HttpError(403, ct("In der Demo nicht verfügbar.", "Not available in demo."));
+  const input = z
+    .object({
+      workspaceId: uuid,
+      trackId: uuid,
+      recipients: z.array(z.string().trim().max(254)).max(10).optional(),
+      includeReport: z.boolean().optional(),
+    })
+    .parse(rawInput);
+
+  await requireMember(user, input.workspaceId, "editor");
+  const row = await one<TrackRow>(
+    "SELECT * FROM pulse_tracks WHERE id=? AND workspace_id=?",
+    input.trackId,
+    input.workspaceId,
+  );
+  if (!row) throw new HttpError(404, ct("Eintrag nicht gefunden.", "Pulse track not found."));
+
+  const stateRows = await all<AlertStateRow>("SELECT * FROM pulse_alert_states WHERE track_id=?", row.id);
+  const { summary } = buildTrackView(row, stateRows, Date.now());
+  const latestRun = row.last_run_id
+    ? await one<{ report_markdown: string }>("SELECT report_markdown FROM pulse_runs WHERE id=? AND track_id=?", row.last_run_id, row.id)
+    : await one<{ report_markdown: string }>("SELECT report_markdown FROM pulse_runs WHERE track_id=? ORDER BY created_at DESC LIMIT 1", row.id);
+
+  const recipients = input.recipients && input.recipients.length > 0 ? input.recipients : summary.email.recipients;
+  const includeReport = input.includeReport !== undefined ? input.includeReport : summary.email.includeReport;
+
+  return await sendDirectPulseTestEmail({
+    track: summary,
+    recipients,
+    reportMarkdown: latestRun?.report_markdown || "",
+    includeReport,
+  });
 }
 
 /**

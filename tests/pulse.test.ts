@@ -350,3 +350,238 @@ process.stdout.write(JSON.stringify(out));
     server.close();
   }
 });
+
+test("Pulse Email Push: per-track external recipients, Markdown-to-HTML table/callout rendering, XSS escaping, mode filtering, alert dedupe, ack suppression, and test send", async () => {
+  const { setMailSender, flushMailQueue } = await import("../lib/mail");
+  const { renderPulseMarkdownHtml } = await import("../lib/pulse-mail");
+  const { sendPulseTrackTestEmail } = await import("../lib/pulse");
+
+  // 1. Markdown-to-HTML renderer preserves GFM tables, callouts, details, and escapes XSS
+  const rendered = renderPulseMarkdownHtml(
+    [
+      "> [!IMPORTANT]",
+      "> **2026-12-17 收盘指令**",
+      "",
+      "| 动作 | 标的 | 挂单 |",
+      "| --- | --- | ---: |",
+      "| 🟢 **买入** | **国电南瑞** `600406` | `24.60-25.15` |",
+      "",
+      "<details>",
+      "<summary>🚫 红队拉黑名单</summary>",
+      "",
+      "- <script>alert(1)</script> [bad](javascript:alert(1)) [ok](https://example.test)",
+      "</details>",
+    ].join("\n"),
+  );
+  assert.equal(rendered.truncated, false);
+  assert.ok(rendered.html.includes("<table"));
+  assert.ok(rendered.html.includes("国电南瑞"));
+  assert.ok(rendered.html.includes("红队拉黑名单"));
+  assert.ok(!rendered.html.includes("<script>"));
+  assert.ok(rendered.html.includes("&lt;script&gt;"));
+  assert.ok(!rendered.html.includes('href="javascript:'));
+  assert.ok(rendered.html.includes('href="https://example.test"'));
+
+  // 2. End-to-end Pulse ingest -> mail_queue -> mocked SMTP delivery
+  const prevSmtpHost = process.env.SMTP_HOST;
+  const prevSmtpFrom = process.env.SMTP_FROM;
+  process.env.SMTP_HOST = "smtp.test.local";
+  process.env.SMTP_FROM = "Flowplan <pulse@example.test>";
+
+  const sent: Array<{ to: string; subject: string; text: string; html: string; from?: unknown }> = [];
+  setMailSender(async (msg) => {
+    sent.push(msg);
+  });
+
+  try {
+    const owner = await makeUser("pulse-mail-owner");
+    const wid = await createWorkspace(owner.id, "Mail Pulse Workspace");
+    const { token } = await createPulseToken(owner, { workspaceId: wid, name: "stock-ic", days: 90 });
+    const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+
+    // First ingest creates the track (email disabled by default -> 0 emails)
+    const r0 = await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        name: "A股轮动投委会",
+        shortName: "A股投委会",
+        status: "attention",
+        headline: "[20:30] 买1 · 卖1",
+        primaryMetric: { key: "summary", label: "投委会", value: "买1 · 卖1", delta: "仓位≤50%", tone: "ok" },
+        reportMarkdown: "## 🛒 怎么操作\n\n| 动作 | 标的 |\n| --- | --- |\n| 🟢 买入 | 国电南瑞 `600406` |",
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 0);
+
+    // Invalid recipient email is rejected
+    await assert.rejects(() =>
+      updatePulseTrack(owner, {
+        workspaceId: wid,
+        trackId: r0.track.id,
+        email: { enabled: true, recipients: ["not-an-email"] },
+      }),
+    );
+
+    // Enable every_change mode to an external personal mailbox
+    const upd1 = await updatePulseTrack(owner, {
+      workspaceId: wid,
+      trackId: r0.track.id,
+      email: {
+        enabled: true,
+        recipients: ["Trader@Gmail.com", "trader@gmail.com"],
+        mode: "every_change",
+        minSeverity: "action",
+        cooldownSec: 0,
+        includeReport: true,
+      },
+    });
+    assert.equal(upd1.track?.email.enabled, true);
+    assert.deepEqual(upd1.track?.email.recipients, ["trader@gmail.com"]);
+
+    // Strategy update with buy/sell alerts queues & sends ONE unified rich HTML email
+    await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        status: "attention",
+        headline: "[20:30 投委会] 🟢买 国电南瑞(24.60-25.15/15%)",
+        primaryMetric: { key: "summary", label: "投委会", value: "买1 · 卖1", delta: "仓位≤50%", tone: "ok" },
+        alerts: [
+          {
+            key: "ic:buy:2026-12-17:600406",
+            severity: "action",
+            title: "🟢 20:30 建议买入：国电南瑞 (600406)",
+            detail: "挂单 24.60-25.15｜仓位 15%｜止损 23.50",
+            fingerprint: "2026-12-17:buy:600406",
+          },
+        ],
+        reportMarkdown: "## 🛒 怎么操作\n\n| 动作 | 标的 |\n| --- | --- |\n| 🟢 买入 | 国电南瑞 `600406` |",
+        changed: true,
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "trader@gmail.com");
+    assert.ok(sent[0].subject.includes("A股投委会"));
+    assert.ok(sent[0].html.includes("国电南瑞"));
+    assert.ok(sent[0].html.includes("<table"));
+
+    // Identical replay is deduped (0 new emails)
+    await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        status: "attention",
+        headline: "[20:30 投委会] 🟢买 国电南瑞(24.60-25.15/15%)",
+        primaryMetric: { key: "summary", label: "投委会", value: "买1 · 卖1", delta: "仓位≤50%", tone: "ok" },
+        alerts: [
+          {
+            key: "ic:buy:2026-12-17:600406",
+            severity: "action",
+            title: "🟢 20:30 建议买入：国电南瑞 (600406)",
+            detail: "挂单 24.60-25.15｜仓位 15%｜止损 23.50",
+            fingerprint: "2026-12-17:buy:600406",
+          },
+        ],
+        reportMarkdown: "## 🛒 怎么操作\n\n| 动作 | 标的 |\n| --- | --- |\n| 🟢 买入 | 国电南瑞 `600406` |",
+        changed: true,
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 1);
+
+    // Switch to alerts_only: quiet update with no alerts sends nothing
+    await updatePulseTrack(owner, {
+      workspaceId: wid,
+      trackId: r0.track.id,
+      email: { mode: "alerts_only", minSeverity: "action" },
+    });
+    await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        status: "ok",
+        headline: "[13:15 盘中] 继续持有，暂无新动作",
+        alerts: [{ key: "ic:info", severity: "info", title: "Market flat", fingerprint: "f-info" }],
+        reportMarkdown: "Hold steady.",
+        changed: true,
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 1);
+
+    // New action alert in alerts_only mode fires immediately
+    await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        status: "warn",
+        headline: "[13:15 盘中] 止损卖出 512070",
+        alerts: [
+          {
+            key: "ic:sell:2026-12-18:512070",
+            severity: "action",
+            title: "🔴 13:15 触发止损卖出：证券保险ETF (512070)",
+            detail: "跌破 0.720 止损线",
+            fingerprint: "2026-12-18:stop:512070",
+          },
+        ],
+        reportMarkdown: "Sell 512070.",
+        changed: true,
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 2);
+    assert.ok(sent[1].subject.includes("512070"));
+
+    // Muted track suppresses outbound emails even on new alerts
+    await updatePulseTrack(owner, { workspaceId: wid, trackId: r0.track.id, muted: true });
+    await ingestPulseReport(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        status: "warn",
+        headline: "[13:15 盘中] 止损卖出 159928",
+        alerts: [
+          {
+            key: "ic:sell:2026-12-18:159928",
+            severity: "action",
+            title: "🔴 13:15 触发止损卖出：消费ETF (159928)",
+            detail: "跌破 0.710 止损线",
+            fingerprint: "2026-12-18:stop:159928",
+          },
+        ],
+        reportMarkdown: "Sell 159928.",
+        changed: true,
+      },
+    );
+    await flushMailQueue();
+    assert.equal(sent.length, 2);
+    await updatePulseTrack(owner, { workspaceId: wid, trackId: r0.track.id, muted: false });
+
+    // Direct test e-mail endpoint sends immediately and updates emailLastSentAt
+    const testRes = await sendPulseTrackTestEmail(owner, {
+      workspaceId: wid,
+      trackId: r0.track.id,
+      recipients: ["preview@example.test"],
+      includeReport: true,
+    });
+    assert.equal(testRes.ok, true);
+    assert.equal(testRes.sent, 1);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[2].to, "preview@example.test");
+    assert.ok(sent[2].subject.startsWith("[Test]"));
+
+    const detail = await getPulseTrackDetail(owner, { workspaceId: wid, trackId: r0.track.id });
+    assert.equal(detail.mailConfigured, true);
+    assert.ok(detail.track.emailLastSentAt > 0);
+  } finally {
+    setMailSender(undefined);
+    if (prevSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = prevSmtpHost;
+    if (prevSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = prevSmtpFrom;
+  }
+});
