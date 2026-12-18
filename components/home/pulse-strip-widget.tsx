@@ -343,7 +343,14 @@ export function PulseStripWidget({
                   type="button"
                   role="listitem"
                   className={`pulse-pill ${pillTone}`}
-                  onClick={() => openDrawer("detail", tr.id)}
+                  onClick={() => {
+                    if (tr.portfolioEnabled && typeof window !== "undefined") {
+                      clearHover();
+                      window.location.hash = `#ic?track=${encodeURIComponent(tr.slug)}`;
+                      return;
+                    }
+                    openDrawer("detail", tr.id);
+                  }}
                   onMouseEnter={(e) => startHover(tr, e.currentTarget)}
                   onMouseLeave={clearHover}
                 >

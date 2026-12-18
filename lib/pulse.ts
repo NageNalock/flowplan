@@ -37,6 +37,7 @@ import {
   type PulseOverviewCounts,
   type PulseOverviewPayload,
   type PulseRunSummary,
+  type PulseSectorHeatItem,
   type PulseSourceMode,
   type PulseSourceView,
   type PulseSparklineSeries,
@@ -121,6 +122,13 @@ const actionOrderSchema = z.object({
   urgent: z.boolean().optional(),
 });
 
+const sectorHeatItemSchema = z.object({
+  sector: z.string().trim().min(1).max(40),
+  signal: z.string().trim().min(1).max(20),
+  driver: z.string().trim().max(240).optional(),
+  representativeEtf: z.string().trim().max(20).optional(),
+});
+
 const ingestSchema = z.object({
   workspaceId: uuid.optional(),
   slug: z
@@ -140,6 +148,7 @@ const ingestSchema = z.object({
   nextAction: nextActionSchema.nullable().optional(),
   alerts: z.array(alertInputSchema).max(50).optional(),
   actionOrders: z.array(actionOrderSchema).max(30).optional(),
+  sectorHeat: z.array(sectorHeatItemSchema).max(24).optional(),
   portfolioEnabled: z.boolean().optional(),
   reportMarkdown: z.string().max(MAX_MARKDOWN_CHARS).optional(),
   changed: z.boolean().optional(),
@@ -216,6 +225,7 @@ export type TrackRow = {
   email_config_json: string;
   portfolio_enabled?: number;
   action_orders_json?: string;
+  sector_heat_json?: string;
   last_run_id: string | null;
   last_run_at: number;
   last_changed_at: number;
@@ -233,6 +243,7 @@ type RunRow = {
   metrics_json: string;
   alerts_json: string;
   action_orders_json?: string;
+  sector_heat_json?: string;
   report_markdown: string;
   has_changes: number;
   created_at: number;
@@ -562,6 +573,7 @@ function buildTrackView(
     emailLastSentAt,
     portfolioEnabled: Number(row.portfolio_enabled || 0) !== 0,
     actionOrders: parseJson<PulseActionOrder[]>(row.action_orders_json, []),
+    sectorHeat: parseJson<PulseSectorHeatItem[]>(row.sector_heat_json, []),
   };
 
   return { summary, allAlerts };
@@ -760,6 +772,11 @@ export async function ingestPulseReport(
       ? (input.actionOrders || [])
       : parseJson<PulseActionOrder[]>(existing?.action_orders_json, []);
     const actionOrdersJson = JSON.stringify(nextActionOrders);
+    const hasIncomingSectorHeat = input.sectorHeat !== undefined && input.sectorHeat.length > 0;
+    const nextSectorHeat: PulseSectorHeatItem[] = hasIncomingSectorHeat
+      ? input.sectorHeat!
+      : parseJson<PulseSectorHeatItem[]>(existing?.sector_heat_json, []);
+    const sectorHeatJson = JSON.stringify(nextSectorHeat);
     const nextPortfolioEnabled =
       input.portfolioEnabled !== undefined
         ? input.portfolioEnabled
@@ -800,9 +817,9 @@ export async function ingestPulseReport(
            id,workspace_id,slug,name,short_name,group_name,status,headline,
            primary_metric_json,metrics_json,links_json,next_action_json,active_alerts_json,
            expected_interval_sec,pinned,muted,archived,sort_order,
-           portfolio_enabled,action_orders_json,
+           portfolio_enabled,action_orders_json,sector_heat_json,
            last_run_id,last_run_at,last_changed_at,created_at,updated_at
-         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?,?,?)`,
+         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?,?,?,?)`,
         trackId,
         workspaceId,
         input.slug,
@@ -819,6 +836,7 @@ export async function ingestPulseReport(
         input.expectedIntervalSec ?? null,
         nextPortfolioEnabled,
         actionOrdersJson,
+        sectorHeatJson,
         runId,
         nowMs,
         lastChangedAt,
@@ -840,7 +858,7 @@ export async function ingestPulseReport(
          SET name=?, short_name=?, group_name=?, status=?, headline=?,
              primary_metric_json=?, metrics_json=?, links_json=?, next_action_json=?, active_alerts_json=?,
              expected_interval_sec=?, last_pull_error='',
-             portfolio_enabled=?, action_orders_json=?,
+             portfolio_enabled=?, action_orders_json=?, sector_heat_json=?,
              last_run_id=?, last_run_at=?, last_changed_at=?, updated_at=?
          WHERE id=?`,
         nextName,
@@ -856,6 +874,7 @@ export async function ingestPulseReport(
         nextInterval,
         nextPortfolioEnabled,
         actionOrdersJson,
+        sectorHeatJson,
         runId,
         nowMs,
         lastChangedAt,
@@ -866,8 +885,8 @@ export async function ingestPulseReport(
 
     await run(
       `INSERT INTO pulse_runs(
-         id,track_id,workspace_id,status,headline,primary_metric_json,metrics_json,alerts_json,action_orders_json,report_markdown,has_changes,created_at
-       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+         id,track_id,workspace_id,status,headline,primary_metric_json,metrics_json,alerts_json,action_orders_json,sector_heat_json,report_markdown,has_changes,created_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       runId,
       trackId,
       workspaceId,
@@ -877,6 +896,7 @@ export async function ingestPulseReport(
       metricsJson,
       alertsJson,
       actionOrdersJson,
+      sectorHeatJson,
       reportMarkdown,
       hasChanges ? 1 : 0,
       nowMs,
@@ -1126,6 +1146,12 @@ export async function getPulseTrackDetail(
     actionOrders: selectedRun
       ? parseJson<PulseActionOrder[]>(selectedRun.action_orders_json, summary.actionOrders)
       : summary.actionOrders,
+    sectorHeat: selectedRun
+      ? (() => {
+          const parsed = parseJson<PulseSectorHeatItem[]>(selectedRun.sector_heat_json, []);
+          return parsed.length > 0 ? parsed : summary.sectorHeat;
+        })()
+      : summary.sectorHeat,
     sparklines,
     runs,
     mailConfigured: Boolean(mailConfig()),

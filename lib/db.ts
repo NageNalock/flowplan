@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 148;
+export const SCHEMA_VERSION = 149;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -2734,6 +2734,7 @@ export function migratePulse(d: DatabaseSync) {
       email_config_json TEXT NOT NULL DEFAULT '{}',
       portfolio_enabled INTEGER NOT NULL DEFAULT 0,
       action_orders_json TEXT NOT NULL DEFAULT '[]',
+      sector_heat_json TEXT NOT NULL DEFAULT '[]',
       last_run_id TEXT,
       last_run_at INTEGER NOT NULL DEFAULT 0,
       last_changed_at INTEGER NOT NULL DEFAULT 0,
@@ -2752,6 +2753,7 @@ export function migratePulse(d: DatabaseSync) {
       metrics_json TEXT NOT NULL DEFAULT '[]',
       alerts_json TEXT NOT NULL DEFAULT '[]',
       action_orders_json TEXT NOT NULL DEFAULT '[]',
+      sector_heat_json TEXT NOT NULL DEFAULT '[]',
       report_markdown TEXT NOT NULL DEFAULT '',
       has_changes INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
@@ -2906,11 +2908,13 @@ export function migratePulse(d: DatabaseSync) {
   if (!cols.has("last_pull_error")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_error TEXT NOT NULL DEFAULT ''");
   // Schema 147 upgrade: add per-track e-mail notification config.
   if (!cols.has("email_config_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN email_config_json TEXT NOT NULL DEFAULT '{}'");
-  // Schema 148 upgrade: add per-track portfolio ledger & structured action orders.
+  // Schema 148/149 upgrade: add per-track portfolio ledger, structured action orders & sector rotation heat.
   if (!cols.has("portfolio_enabled")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN portfolio_enabled INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("action_orders_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN action_orders_json TEXT NOT NULL DEFAULT '[]'");
+  if (!cols.has("sector_heat_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN sector_heat_json TEXT NOT NULL DEFAULT '[]'");
   const runCols = new Set((d.prepare("PRAGMA table_info(pulse_runs)").all() as { name: string }[]).map((c) => c.name));
   if (!runCols.has("action_orders_json")) d.exec("ALTER TABLE pulse_runs ADD COLUMN action_orders_json TEXT NOT NULL DEFAULT '[]'");
+  if (!runCols.has("sector_heat_json")) d.exec("ALTER TABLE pulse_runs ADD COLUMN sector_heat_json TEXT NOT NULL DEFAULT '[]'");
   d.exec("CREATE INDEX IF NOT EXISTS pulse_tracks_pull ON pulse_tracks(archived,muted,source_mode,pull_interval_sec,last_pull_at)");
 }
 // Schema 91 – scopes of tags, property definitions and saved templates

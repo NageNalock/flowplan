@@ -767,3 +767,130 @@ test("Pulse real portfolio ledger: init, T+1 enforcement, fee calculation, calib
   assert.equal(accUpdated.account.rotationMinHoldDays, 5);
   assert.equal(accUpdated.account.maxSectorPct, 30);
 });
+
+
+test("IC Desk v1.0.24: sectorHeat ingest & preservation, #ic hash routing, and local control API proxy", async () => {
+  const { icHashUrl, parseIcHash } = await import("../lib/ic-shared");
+  const {
+    getPulseNewsStats,
+    inspectPulseStock,
+    refreshPulsePortfolioQuotesLive,
+    searchPulseNews,
+  } = await import("../lib/pulse-portfolio");
+  const { createServer } = await import("node:http");
+
+  // 1. #ic hash parser & serializer
+  assert.deepEqual(parseIcHash("#ic"), {});
+  assert.deepEqual(parseIcHash("#ic?track=a-share-ic&tab=news&symbol=600406"), {
+    track: "a-share-ic",
+    tab: "news",
+    symbol: "600406",
+  });
+  assert.deepEqual(parseIcHash("#ic?tab=portfolio"), { track: undefined, tab: "desk", symbol: undefined });
+  assert.equal(parseIcHash("#agents"), null);
+  assert.equal(icHashUrl({ track: "a-share-ic", tab: "briefings" }), "ic?track=a-share-ic&tab=briefings");
+  assert.equal(icHashUrl({ track: "a-share-ic", tab: "desk" }), "ic?track=a-share-ic");
+
+  // 2. sectorHeat ingest + preservation when subsequent watch/intraday ingest omits sectorHeat
+  const owner = await makeUser("ic-desk-owner");
+  const wid = await createWorkspace(owner.id, "IC Desk Workspace");
+  const { token } = await createPulseToken(owner, { workspaceId: wid, name: "ic-desk", days: 90 });
+  const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+
+  const r1 = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      name: "A股轮动投委会",
+      status: "attention",
+      headline: "20:30 主推电力电网",
+      portfolioEnabled: true,
+      sectorHeat: [
+        { sector: "电力电网", signal: "主攻", driver: "特高压中标提速", representativeEtf: "159611" },
+        { sector: "红利周期", signal: "关注", driver: "铜价高位震荡", representativeEtf: "512400" },
+      ],
+    },
+  );
+  assert.equal(r1.track.sectorHeat.length, 2);
+  assert.equal(r1.track.sectorHeat[0].signal, "主攻");
+
+  // Intraday watch ingest omits sectorHeat -> previous sectorHeat must be preserved!
+  const r2 = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      status: "warn",
+      headline: "10:15 盘中盯盘触发",
+    },
+  );
+  assert.equal(r2.track.sectorHeat.length, 2);
+  assert.equal(r2.track.sectorHeat[0].sector, "电力电网");
+
+  const det = await getPulseTrackDetail(owner, { workspaceId: wid, trackId: r1.track.id });
+  assert.equal(det.sectorHeat.length, 2);
+
+  // 3. Control API proxy graceful degradation when unconfigured
+  const prevUrl = process.env.PHANTOM_STOCK_CONTROL_URL;
+  const prevTok = process.env.PHANTOM_STOCK_CONTROL_TOKEN;
+  delete process.env.PHANTOM_STOCK_CONTROL_URL;
+  delete process.env.PHANTOM_STOCK_CONTROL_TOKEN;
+  try {
+    const unconf = await inspectPulseStock(owner, { workspaceId: wid, symbol: "600406", days: 90 });
+    assert.equal(unconf.available, false);
+    const unconfNews = await searchPulseNews(owner, { workspaceId: wid, q: "特高压" });
+    assert.equal(unconfNews.available, false);
+  } finally {
+    if (prevUrl !== undefined) process.env.PHANTOM_STOCK_CONTROL_URL = prevUrl;
+    if (prevTok !== undefined) process.env.PHANTOM_STOCK_CONTROL_TOKEN = prevTok;
+  }
+
+  // 4. Control API proxy live round-trip against mock loopback daemon with Bearer auth
+  const mockServer = createServer((req, res) => {
+    if (req.headers.authorization !== "Bearer test-control-secret") {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.url?.startsWith("/api/internal/inspect")) {
+      res.end(JSON.stringify({ symbol: "600406", name: "国电南瑞", suggestedStopLoss: 23.8 }));
+    } else if (req.url?.startsWith("/api/internal/news/search")) {
+      res.end(JSON.stringify({ query: "特高压", days: 90, sort: "relevance", vectorUsed: true, totalHits: 1, items: [] }));
+    } else if (req.url?.startsWith("/api/internal/news/stats")) {
+      res.end(JSON.stringify({ totalItems: 420, canonicalClusters: 310, vectorCount: 280, embeddingEnabled: true }));
+    } else if (req.url === "/api/internal/refresh-quotes" && req.method === "POST") {
+      res.end(JSON.stringify({ updated: 2, positions: 2 }));
+    } else {
+      res.end(JSON.stringify({ ok: true }));
+    }
+  });
+  await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()));
+  const addr = mockServer.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  process.env.PHANTOM_STOCK_CONTROL_URL = `http://127.0.0.1:${port}`;
+  process.env.PHANTOM_STOCK_CONTROL_TOKEN = "test-control-secret";
+  try {
+    const insp = await inspectPulseStock(owner, { workspaceId: wid, symbol: "sh600406", days: 90 });
+    assert.equal(insp.available, true);
+    assert.equal(insp.symbol, "600406");
+    assert.equal(insp.suggestedStopLoss, 23.8);
+
+    const news = await searchPulseNews(owner, { workspaceId: wid, q: "特高压", days: 90 });
+    assert.equal(news.available, true);
+    assert.equal(news.vectorUsed, true);
+
+    const stats = await getPulseNewsStats(owner, { workspaceId: wid });
+    assert.equal(stats.available, true);
+    assert.equal(stats.vectorCount, 280);
+
+    const ref = await refreshPulsePortfolioQuotesLive(owner, { workspaceId: wid });
+    assert.equal(ref.available, true);
+    assert.equal(ref.updated, 2);
+  } finally {
+    mockServer.close();
+    if (prevUrl === undefined) delete process.env.PHANTOM_STOCK_CONTROL_URL;
+    else process.env.PHANTOM_STOCK_CONTROL_URL = prevUrl;
+    if (prevTok === undefined) delete process.env.PHANTOM_STOCK_CONTROL_TOKEN;
+    else process.env.PHANTOM_STOCK_CONTROL_TOKEN = prevTok;
+  }
+});

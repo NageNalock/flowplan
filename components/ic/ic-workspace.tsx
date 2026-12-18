@@ -1,0 +1,2443 @@
+"use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowClockwise,
+  ArrowSquareOut,
+  Bell,
+  BellSlash,
+  ChartLineUp,
+  Check,
+  CheckCircle,
+  DownloadSimple,
+  EnvelopeSimple,
+  Eye,
+  EyeSlash,
+  Flame,
+  GearSix,
+  LockSimple,
+  LockSimpleOpen,
+  MagnifyingGlass,
+  Newspaper,
+  PencilSimple,
+  Plus,
+  Pulse,
+  ShieldWarning,
+  SlidersHorizontal,
+  Trash,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
+import { useT } from "../i18n";
+import { api } from "../ui";
+import { AgentMarkdown } from "../agents/agent-markdown";
+import {
+  PulseTradeModal,
+  presetFromActionOrder,
+  presetFromWatch,
+  type TradeModalPreset,
+} from "../home/pulse-trade-modal";
+import {
+  isAShareEtfSymbol,
+  PULSE_ALERT_SEVERITIES,
+  PULSE_EMAIL_MODES,
+  type PulseActionOrder,
+  type PulseAlertSeverity,
+  type PulseEmailMode,
+  type PulseNewsHit,
+  type PulseNewsSearchResponse,
+  type PulseNewsStatsResponse,
+  type PulseOverviewPayload,
+  type PulsePortfolioPosition,
+  type PulsePortfolioSnapshot,
+  type PulsePortfolioWatch,
+  type PulsePortfolioWatchKind,
+  type PulseSectorHeatItem,
+  type PulseStockInspectionResponse,
+  type PulseTrackDetailPayload,
+  type PulseTrackSummary,
+} from "@/lib/pulse-shared";
+import type { IcPlace, IcTab } from "@/lib/ic-shared";
+
+const CANONICAL_SECTORS = [
+  { sector: "电力电网", repEtf: "159611" },
+  { sector: "科技芯片", repEtf: "588200" },
+  { sector: "红利周期", repEtf: "512400" },
+  { sector: "高端制造", repEtf: "515030" },
+  { sector: "航运能源", repEtf: "561360" },
+  { sector: "大金融", repEtf: "512070" },
+  { sector: "内需消费", repEtf: "159928" },
+  { sector: "医药医疗", repEtf: "512010" },
+] as const;
+
+const SOURCE_LABELS: Record<string, string> = {
+  cls_telegraph: "财联社",
+  eastmoney_fast: "东财快讯",
+  sina_live: "新浪7×24",
+  cninfo_ann: "巨潮公告",
+  eastmoney_ann: "个股公告",
+};
+
+function fmtMoney(v: number): string {
+  if (!Number.isFinite(v)) return "¥0";
+  const sign = v < 0 ? "-" : "";
+  const abs = Math.abs(v);
+  return `${sign}¥${abs.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtSignedMoney(v: number): string {
+  if (!Number.isFinite(v)) return "¥0";
+  const sign = v > 0 ? "+" : v < 0 ? "-" : "";
+  return `${sign}¥${Math.abs(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtPct(v: number): string {
+  if (!Number.isFinite(v)) return "0.00%";
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+}
+
+function fmtPx(v: number | null | undefined, symbol: string, vehicle = ""): string {
+  if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return "—";
+  return v.toFixed(isAShareEtfSymbol(symbol, vehicle) ? 3 : 2);
+}
+
+function fmtRelTime(tsMs: number, nowMs: number): string {
+  if (!tsMs) return "—";
+  const diffSec = Math.max(0, Math.floor((nowMs - tsMs) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  const m = Math.floor(diffSec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function fmtDateTime(tsMs: number): string {
+  if (!tsMs) return "—";
+  try {
+    return new Intl.DateTimeFormat("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(tsMs));
+  } catch {
+    return new Date(tsMs).toISOString().slice(5, 16).replace("T", " ");
+  }
+}
+
+function signalToneClass(signal: string): string {
+  if (signal.includes("主攻")) return "is-attack";
+  if (signal.includes("关注")) return "is-watch";
+  if (signal.includes("规避")) return "is-avoid";
+  return "is-neutral";
+}
+
+function orderActionTone(o: PulseActionOrder): string {
+  if (o.side === "rotate" || o.action.includes("换仓")) return "is-rotate";
+  if (o.side === "sell" || o.action.includes("止损") || o.action.includes("卖") || o.action.includes("减")) return "is-sell";
+  if (o.side === "buy" || o.action.includes("买")) return "is-buy";
+  return "is-hold";
+}
+
+function csvEscape(v: string | number | null | undefined): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+type InitHoldingRow = {
+  symbol: string;
+  name: string;
+  sector: string;
+  quantity: string;
+  avgCost: string;
+  stopLoss: string;
+  takeProfit: string;
+};
+
+export function IcWorkspace({
+  workspaceId,
+  canEdit,
+  initialPlace,
+  onNavigateHash,
+  notify,
+  notifyError,
+}: {
+  workspaceId: string;
+  canEdit: boolean;
+  initialPlace?: IcPlace | null;
+  onNavigateHash?: (place: IcPlace) => void;
+  notify: (msg: string) => void;
+  notifyError: (e: unknown) => void;
+}) {
+  const t = useT();
+  const [overview, setOverview] = useState<PulseOverviewPayload | null>(null);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PulseTrackDetailPayload | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<PulsePortfolioSnapshot | null>(null);
+  const [tab, setTab] = useState<IcTab>(initialPlace?.tab || "desk");
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Trade modal
+  const [tradeModalOpen, setTradeModalOpen] = useState(false);
+  const [tradePreset, setTradePreset] = useState<TradeModalPreset | null>(null);
+
+  // Instant symbol inspection
+  const [inspectInput, setInspectInput] = useState(initialPlace?.symbol || "");
+  const [inspectDays, setInspectDays] = useState<number>(90);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspection, setInspection] = useState<PulseStockInspectionResponse | null>(null);
+
+  // Inline position editing
+  const [editingSym, setEditingSym] = useState<string | null>(null);
+  const [editStop, setEditStop] = useState("");
+  const [editTake, setEditTake] = useState("");
+  const [editTrailing, setEditTrailing] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editCalQty, setEditCalQty] = useState("");
+  const [editCalCost, setEditCalCost] = useState("");
+
+  // Add watch form
+  const [showAddWatch, setShowAddWatch] = useState(false);
+  const [wSymbol, setWSymbol] = useState("");
+  const [wName, setWName] = useState("");
+  const [wSector, setWSector] = useState("");
+  const [wKind, setWKind] = useState<PulsePortfolioWatchKind>("buy_dip");
+  const [wBuyLow, setWBuyLow] = useState("");
+  const [wBuyHigh, setWBuyHigh] = useState("");
+  const [wStopLoss, setWStopLoss] = useState("");
+  const [wTakeProfit, setWTakeProfit] = useState("");
+  const [wMaxGap, setWMaxGap] = useState("2");
+  const [wReason, setWReason] = useState("");
+
+  // Permanent News Memory search
+  const [newsQuery, setNewsQuery] = useState("");
+  const [newsSector, setNewsSector] = useState("");
+  const [newsSymbol, setNewsSymbol] = useState("");
+  const [newsDays, setNewsDays] = useState<number>(90);
+  const [newsOnlyRisk, setNewsOnlyRisk] = useState(false);
+  const [newsSort, setNewsSort] = useState<"relevance" | "recent">("relevance");
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsRes, setNewsRes] = useState<PulseNewsSearchResponse | null>(null);
+  const [newsStats, setNewsStats] = useState<PulseNewsStatsResponse | null>(null);
+
+  // Settings tab: Account risk/fees
+  const [cfgReserve, setCfgReserve] = useState("0");
+  const [cfgMaxPos, setCfgMaxPos] = useState("70");
+  const [cfgMaxSingle, setCfgMaxSingle] = useState("25");
+  const [cfgMaxSector, setCfgMaxSector] = useState("35");
+  const [cfgCommBps, setCfgCommBps] = useState("2.5");
+  const [cfgMinComm, setCfgMinComm] = useState("5");
+  const [cfgEtfWaive, setCfgEtfWaive] = useState(true);
+  const [cfgMinHoldDays, setCfgMinHoldDays] = useState("3");
+  const [cfgTrailingAct, setCfgTrailingAct] = useState("8");
+  const [cfgTrailingDd, setCfgTrailingDd] = useState("5");
+
+  // Settings tab: Email
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailRecipients, setEmailRecipients] = useState("");
+  const [emailMode, setEmailMode] = useState<PulseEmailMode>("every_change");
+  const [emailMinSeverity, setEmailMinSeverity] = useState<PulseAlertSeverity>("action");
+  const [emailIncludeReport, setEmailIncludeReport] = useState(true);
+
+  // Settings tab: Batch init
+  const [initCash, setInitCash] = useState("");
+  const [initRows, setInitRows] = useState<InitHoldingRow[]>([
+    { symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" },
+  ]);
+
+  const portfolioTracks = useMemo(() => {
+    const list = overview?.tracks || [];
+    const enabled = list.filter((tr) => tr.portfolioEnabled);
+    return enabled.length > 0 ? enabled : list;
+  }, [overview]);
+
+  const activeTrack: PulseTrackSummary | null = useMemo(() => {
+    if (!overview) return null;
+    if (selectedTrackId) {
+      const found = overview.tracks.find((tr) => tr.id === selectedTrackId);
+      if (found) return found;
+    }
+    if (initialPlace?.track) {
+      const bySlug = overview.tracks.find((tr) => tr.slug === initialPlace.track);
+      if (bySlug) return bySlug;
+    }
+    return overview.tracks.find((tr) => tr.portfolioEnabled) || overview.tracks[0] || null;
+  }, [overview, selectedTrackId, initialPlace?.track]);
+
+  const loadTrackData = useCallback(
+    async (trackId: string, runId?: string | null) => {
+      const qs = new URLSearchParams({ workspaceId, trackId });
+      if (runId) qs.set("runId", runId);
+      const [det, port] = await Promise.all([
+        api<PulseTrackDetailPayload>(`/api/pulse/track?${qs.toString()}`),
+        api<PulsePortfolioSnapshot>(
+          `/api/pulse/portfolio?workspaceId=${encodeURIComponent(workspaceId)}&trackId=${encodeURIComponent(trackId)}`,
+        ).catch(() => null),
+      ]);
+      setDetail(det);
+      setSelectedRunId(det.selectedRunId);
+      setSnapshot(port);
+      setNowMs(Date.now());
+    },
+    [workspaceId],
+  );
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const ov = await api<PulseOverviewPayload>(`/api/pulse/overview?workspaceId=${encodeURIComponent(workspaceId)}`);
+      setOverview(ov);
+      const target =
+        (selectedTrackId && ov.tracks.find((tr) => tr.id === selectedTrackId)) ||
+        (initialPlace?.track && ov.tracks.find((tr) => tr.slug === initialPlace.track)) ||
+        ov.tracks.find((tr) => tr.portfolioEnabled) ||
+        ov.tracks[0] ||
+        null;
+      if (target) {
+        setSelectedTrackId(target.id);
+        await loadTrackData(target.id, selectedRunId);
+      } else {
+        setDetail(null);
+        setSnapshot(null);
+      }
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId, selectedTrackId, initialPlace?.track, loadTrackData, selectedRunId, notifyError]);
+
+  useEffect(() => {
+    void loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (initialPlace?.tab) setTab(initialPlace.tab);
+  }, [initialPlace?.tab]);
+
+  // Sync settings form fields when snapshot or track detail updates
+  useEffect(() => {
+    if (snapshot?.account) {
+      const a = snapshot.account;
+      setCfgReserve(String(a.cashReserve ?? 0));
+      setCfgMaxPos(String(a.maxPositionPct ?? 70));
+      setCfgMaxSingle(String(a.maxSinglePct ?? 25));
+      setCfgMaxSector(String(a.maxSectorPct ?? 35));
+      setCfgCommBps(String(Math.round((a.commissionRate ?? 0.00025) * 10000 * 100) / 100));
+      setCfgMinComm(String(a.minCommission ?? 5));
+      setCfgEtfWaive(Boolean(a.etfWaiveMinFee));
+      setCfgMinHoldDays(String(a.rotationMinHoldDays ?? 3));
+      setCfgTrailingAct(String(a.trailingActivatePct ?? 8));
+      setCfgTrailingDd(String(a.trailingDrawdownPct ?? 5));
+      setInitCash(String(a.cashBalance ?? 0));
+    }
+  }, [snapshot?.account]);
+
+  useEffect(() => {
+    if (detail?.track?.email) {
+      const e = detail.track.email;
+      setEmailEnabled(Boolean(e.enabled));
+      setEmailRecipients((e.recipients || []).join(", "));
+      setEmailMode(e.mode || "every_change");
+      setEmailMinSeverity(e.minSeverity || "action");
+      setEmailIncludeReport(Boolean(e.includeReport));
+    }
+  }, [detail?.track?.id, detail?.track?.email]);
+
+  const switchTab = (next: IcTab) => {
+    setTab(next);
+    onNavigateHash?.({ track: activeTrack?.slug, tab: next });
+  };
+
+  const handleSelectTrack = async (trackId: string) => {
+    setSelectedTrackId(trackId);
+    setSelectedRunId(null);
+    const tr = overview?.tracks.find((x) => x.id === trackId);
+    onNavigateHash?.({ track: tr?.slug, tab });
+    setBusyKey("track:switch");
+    try {
+      await loadTrackData(trackId, null);
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // Instant symbol inspection
+  const runInspect = useCallback(
+    async (rawSym: string, days = inspectDays) => {
+      const clean = rawSym.trim().replace(/^(SH|SZ|BJ)/i, "");
+      if (!/^\d{6}$/.test(clean)) {
+        notify(t("Bitte gültigen 6-stelligen Code eingeben.", "Please enter a valid 6-digit A-share code."));
+        return;
+      }
+      setInspectInput(clean);
+      setInspectDays(days);
+      setInspectLoading(true);
+      try {
+        const res = await api<PulseStockInspectionResponse>(
+          `/api/pulse/portfolio/inspect?workspaceId=${encodeURIComponent(workspaceId)}&symbol=${encodeURIComponent(clean)}&days=${days}`,
+        );
+        setInspection(res);
+      } catch (err) {
+        notifyError(err);
+      } finally {
+        setInspectLoading(false);
+      }
+    },
+    [workspaceId, inspectDays, notify, notifyError, t],
+  );
+
+  // Auto-inspect if hash passed ?symbol=600406
+  useEffect(() => {
+    if (initialPlace?.symbol && /^\d{6}$/.test(initialPlace.symbol)) {
+      void runInspect(initialPlace.symbol, 90);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPlace?.symbol]);
+
+  // Refresh live quotes via local phantom-stock control API
+  const handleRefreshLiveQuotes = async () => {
+    setBusyKey("quotes:refresh");
+    try {
+      const res = await api<{ available: boolean; updated?: number; positions?: number; reason?: string }>(
+        "/api/pulse/portfolio/refresh-quotes",
+        { workspaceId },
+      );
+      if (!res.available) {
+        notify(res.reason || t("Live-Kursdienst nicht verbunden.", "Live quote service not connected."));
+      } else {
+        if (activeTrack) await loadTrackData(activeTrack.id, selectedRunId);
+        notify(
+          t("{0} Positionen live aktualisiert.", "Refreshed live quotes for {0} position(s).").replace(
+            "{0}",
+            String(res.updated ?? 0),
+          ),
+        );
+      }
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // Permanent News search
+  const runNewsSearch = useCallback(
+    async (overrides?: {
+      q?: string;
+      sector?: string;
+      symbol?: string;
+      days?: number;
+      risk?: boolean;
+      sort?: "relevance" | "recent";
+    }) => {
+      const q = overrides?.q !== undefined ? overrides.q : newsQuery;
+      const sector = overrides?.sector !== undefined ? overrides.sector : newsSector;
+      const symbol = overrides?.symbol !== undefined ? overrides.symbol : newsSymbol;
+      const days = overrides?.days !== undefined ? overrides.days : newsDays;
+      const risk = overrides?.risk !== undefined ? overrides.risk : newsOnlyRisk;
+      const sort = overrides?.sort !== undefined ? overrides.sort : newsSort;
+
+      setNewsLoading(true);
+      try {
+        const params = new URLSearchParams({ workspaceId, days: String(days), sort, limit: "25" });
+        if (q.trim()) params.set("q", q.trim());
+        if (sector.trim()) params.set("sector", sector.trim());
+        if (symbol.trim()) params.set("symbol", symbol.trim());
+        if (risk) params.set("risk", "1");
+        const res = await api<PulseNewsSearchResponse>(`/api/pulse/portfolio/news?${params.toString()}`);
+        setNewsRes(res);
+      } catch (err) {
+        notifyError(err);
+      } finally {
+        setNewsLoading(false);
+      }
+    },
+    [workspaceId, newsQuery, newsSector, newsSymbol, newsDays, newsOnlyRisk, newsSort, notifyError],
+  );
+
+  // Auto-load News DB stats & initial headlines when entering the News tab
+  useEffect(() => {
+    if (tab !== "news") return;
+    let alive = true;
+    void (async () => {
+      try {
+        const st = await api<PulseNewsStatsResponse>(
+          `/api/pulse/portfolio/news-stats?workspaceId=${encodeURIComponent(workspaceId)}`,
+        );
+        if (alive) setNewsStats(st);
+      } catch {}
+    })();
+    if (!newsRes) {
+      void runNewsSearch();
+    }
+    return () => {
+      alive = false;
+    };
+  }, [tab, workspaceId, newsRes, runNewsSearch]);
+
+  // 8-Sector Rotation Radar merging AI sectorHeat + real portfolio sectorWeights
+  const sectorRadar = useMemo(() => {
+    const heatMap = new Map<string, PulseSectorHeatItem>();
+    for (const h of detail?.sectorHeat || activeTrack?.sectorHeat || []) {
+      heatMap.set(h.sector, h);
+    }
+    const weightMap = new Map<string, { weightPct: number; marketValue: number }>();
+    for (const sw of snapshot?.summary.sectorWeights || []) {
+      weightMap.set(sw.sector, { weightPct: sw.weightPct, marketValue: sw.marketValue });
+    }
+    const maxSec = snapshot?.account.maxSectorPct ?? 35;
+    return CANONICAL_SECTORS.map((base) => {
+      const heat = heatMap.get(base.sector);
+      const wt = weightMap.get(base.sector);
+      const weightPct = wt?.weightPct ?? 0;
+      return {
+        sector: base.sector,
+        repEtf: heat?.representativeEtf || base.repEtf,
+        signal: heat?.signal || "中性",
+        driver: heat?.driver || "",
+        weightPct,
+        marketValue: wt?.marketValue ?? 0,
+        overweight: weightPct > maxSec,
+        maxSec,
+      };
+    });
+  }, [detail?.sectorHeat, activeTrack?.sectorHeat, snapshot]);
+
+  const executedTodaySet = useMemo(() => new Set(snapshot?.executedSignalKeysToday || []), [snapshot?.executedSignalKeysToday]);
+
+  // Position helpers
+  const startEditPos = (p: PulsePortfolioPosition) => {
+    setEditingSym(p.symbol);
+    setEditStop(p.stopLoss ? String(p.stopLoss) : "");
+    setEditTake(p.takeProfit ? String(p.takeProfit) : "");
+    setEditTrailing(p.trailingStopPct ? String(p.trailingStopPct) : "");
+    setEditNotes(p.notes || "");
+    setEditCalQty("");
+    setEditCalCost("");
+  };
+
+  const handleSavePos = async (symbol: string) => {
+    if (!activeTrack) return;
+    setBusyKey(`pos:save:${symbol}`);
+    try {
+      const body: Record<string, unknown> = {
+        workspaceId,
+        trackId: activeTrack.id,
+        symbol,
+        stopLoss: editStop.trim() ? Number(editStop) : null,
+        takeProfit: editTake.trim() ? Number(editTake) : null,
+        trailingStopPct: editTrailing.trim() ? Number(editTrailing) : null,
+        notes: editNotes.trim(),
+      };
+      if (editCalQty.trim() !== "") body.calibrateQty = Number(editCalQty);
+      if (editCalCost.trim() !== "") body.calibrateAvgCost = Number(editCalCost);
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/positions/update", body);
+      setSnapshot(next);
+      setEditingSym(null);
+      notify(t("Position & Regeln aktualisiert.", "Position & watch rules saved."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleTogglePosFlag = async (p: PulsePortfolioPosition, field: "watchEnabled" | "locked") => {
+    if (!activeTrack) return;
+    setBusyKey(`pos:${p.symbol}:${field}`);
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/positions/update", {
+        workspaceId,
+        trackId: activeTrack.id,
+        symbol: p.symbol,
+        [field]: !p[field],
+      });
+      setSnapshot(next);
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAddWatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrack || !wSymbol.trim()) return;
+    setBusyKey("watch:add");
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/watches/upsert", {
+        workspaceId,
+        trackId: activeTrack.id,
+        watches: [
+          {
+            symbol: wSymbol.trim(),
+            name: wName.trim() || undefined,
+            sector: wSector.trim() || undefined,
+            kind: wKind,
+            source: "manual",
+            buyLow: wBuyLow.trim() ? Number(wBuyLow) : null,
+            buyHigh: wBuyHigh.trim() ? Number(wBuyHigh) : null,
+            maxGapUpPct: wMaxGap.trim() ? Number(wMaxGap) : 2,
+            stopLoss: wStopLoss.trim() ? Number(wStopLoss) : null,
+            takeProfit: wTakeProfit.trim() ? Number(wTakeProfit) : null,
+            reason: wReason.trim(),
+          },
+        ],
+      });
+      setSnapshot(next);
+      setShowAddWatch(false);
+      setWSymbol("");
+      setWName("");
+      setWSector("");
+      setWBuyLow("");
+      setWBuyHigh("");
+      setWStopLoss("");
+      setWTakeProfit("");
+      setWReason("");
+      notify(t("Beobachtungsregel hinzugefügt.", "Watchlist rule added."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAddInspectionToWatch = async () => {
+    if (!activeTrack || !inspection?.available || !inspection.symbol) return;
+    setBusyKey("inspect:watch");
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/watches/upsert", {
+        workspaceId,
+        trackId: activeTrack.id,
+        watches: [
+          {
+            symbol: inspection.symbol,
+            name: inspection.name || inspection.symbol,
+            sector: inspection.sector || "",
+            kind: "buy_dip",
+            source: "manual",
+            buyLow: inspection.suggestedBuyLow || null,
+            buyHigh: inspection.suggestedBuyHigh || null,
+            maxGapUpPct: 2,
+            stopLoss: inspection.suggestedStopLoss || null,
+            reason: `即查加入（250D分位 ${(inspection.report?.pricePos250Pct ?? 0).toFixed(0)}%）`,
+          },
+        ],
+      });
+      setSnapshot(next);
+      notify(t("Zur Watchlist hinzugefügt.", "Added to watchlist."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleWatchAction = async (w: PulsePortfolioWatch, action: "ignore_today" | "resume" | "pause" | "delete") => {
+    if (!activeTrack) return;
+    setBusyKey(`watch:${w.id}:${action}`);
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/watches/action", {
+        workspaceId,
+        trackId: activeTrack.id,
+        watchId: w.id,
+        action,
+      });
+      setSnapshot(next);
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAckAlert = async (alertKey: string) => {
+    if (!activeTrack) return;
+    setBusyKey(`alert:${alertKey}`);
+    try {
+      await api("/api/pulse/alert", {
+        workspaceId,
+        trackId: activeTrack.id,
+        alertKey,
+        action: "ack",
+      });
+      await loadTrackData(activeTrack.id, selectedRunId);
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUndoTrade = async (tradeId: string) => {
+    if (!activeTrack) return;
+    setBusyKey(`trade:del:${tradeId}`);
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/trades/delete", {
+        workspaceId,
+        trackId: activeTrack.id,
+        tradeId,
+      });
+      setSnapshot(next);
+      notify(t("Trade undone & portfolio recomputed.", "Trade undone & portfolio recomputed."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleExportTradesCSV = () => {
+    const trades = snapshot?.recentTrades || [];
+    if (trades.length === 0) return;
+    const header = ["日期", "方向", "代码", "名称", "板块", "数量", "成交价", "手续费", "金额", "备注"];
+    const lines = [
+      header.map(csvEscape).join(","),
+      ...trades.map((tr) =>
+        [
+          tr.tradeDate,
+          tr.side,
+          tr.symbol,
+          tr.name,
+          tr.sector,
+          tr.quantity,
+          tr.price,
+          tr.fee,
+          tr.amount,
+          tr.notes,
+        ]
+          .map(csvEscape)
+          .join(","),
+      ),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ic-trades-${activeTrack?.slug || "portfolio"}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveAccountCfg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrack) return;
+    setBusyKey("acc:cfg");
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/account", {
+        workspaceId,
+        trackId: activeTrack.id,
+        cashReserve: Number(cfgReserve) || 0,
+        maxPositionPct: Number(cfgMaxPos) || 70,
+        maxSinglePct: Number(cfgMaxSingle) || 25,
+        maxSectorPct: Number(cfgMaxSector) || 35,
+        commissionRate: (Number(cfgCommBps) || 2.5) / 10000,
+        minCommission: Number(cfgMinComm) || 5,
+        etfWaiveMinFee: cfgEtfWaive,
+        rotationMinHoldDays: Number(cfgMinHoldDays) || 3,
+        trailingActivatePct: Number(cfgTrailingAct) || 8,
+        trailingDrawdownPct: Number(cfgTrailingDd) || 5,
+      });
+      setSnapshot(next);
+      notify(t("Account & risk settings saved.", "Account & risk settings saved."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrack) return;
+    const recipients = emailRecipients
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    setBusyKey("email:save");
+    try {
+      await api("/api/pulse/track/update", {
+        workspaceId,
+        trackId: activeTrack.id,
+        email: {
+          enabled: emailEnabled,
+          recipients,
+          mode: emailMode,
+          minSeverity: emailMinSeverity,
+          cooldownSec: detail?.track.email.cooldownSec ?? 0,
+          includeReport: emailIncludeReport,
+        },
+        portfolioEnabled: true,
+      });
+      await loadTrackData(activeTrack.id, selectedRunId);
+      notify(t("E-Mail-Einstellungen gespeichert.", "E-mail alert settings saved."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!activeTrack) return;
+    const recipients = emailRecipients
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (recipients.length === 0) {
+      notify(t("Bitte mindestens eine Empfänger-E-Mail angeben.", "Please enter at least one recipient e-mail address."));
+      return;
+    }
+    setBusyKey("email:test");
+    try {
+      const res = await api<{ sent: number }>("/api/pulse/track/email-test", {
+        workspaceId,
+        trackId: activeTrack.id,
+        recipients,
+        includeReport: emailIncludeReport,
+      });
+      notify(
+        t("Test-E-Mail an {0} Empfänger gesendet.", "Test e-mail sent to {0} recipient(s).").replace("{0}", String(res.sent)),
+      );
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleInitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTrack) return;
+    const cashVal = Number(initCash);
+    if (!Number.isFinite(cashVal) || cashVal < 0) {
+      notify(t("Bitte gültigen Barbestand eingeben.", "Please enter a valid cash balance."));
+      return;
+    }
+    const holdings = initRows
+      .filter((r) => r.symbol.trim() && Number(r.quantity) > 0 && Number(r.avgCost) > 0)
+      .map((r) => ({
+        symbol: r.symbol.trim(),
+        name: r.name.trim() || undefined,
+        sector: r.sector.trim() || undefined,
+        quantity: Number(r.quantity),
+        avgCost: Number(r.avgCost),
+        stopLoss: r.stopLoss.trim() ? Number(r.stopLoss) : null,
+        takeProfit: r.takeProfit.trim() ? Number(r.takeProfit) : null,
+      }));
+    setBusyKey("init:save");
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/init", {
+        workspaceId,
+        trackId: activeTrack.id,
+        cashBalance: cashVal,
+        holdings,
+      });
+      setSnapshot(next);
+      notify(t("Reales Portfolio importiert.", "Real portfolio initialized."));
+      switchTab("desk");
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleEnablePortfolioOnTrack = async (trackId: string) => {
+    setBusyKey("track:enable");
+    try {
+      await api("/api/pulse/track/update", { workspaceId, trackId, portfolioEnabled: true });
+      await loadAll();
+      notify(t("Portfolio-Verfolgung aktiviert.", "Real portfolio tracking enabled."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  if (loading && !overview) {
+    return (
+      <div className="ic-shell">
+        <div className="ic-empty-state">
+          <ChartLineUp size={32} />
+          <p>{t("Lade Investment-Desk…", "Loading Investment Desk…")}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeTrack) {
+    return (
+      <div className="ic-shell">
+        <div className="ic-empty-state">
+          <ChartLineUp size={36} />
+          <h2>{t("Investment-Desk", "Investment Desk")}</h2>
+          <p>
+            {t(
+              "Noch kein Strategie-Track vorhanden. Sobald phantom-stock oder ein Pulse-Track Daten sendet, erscheint hier das vollständige Handels- und Research-Desk.",
+              "No strategy track found yet. Once phantom-stock pushes its first run to Flowplan Pulse, your full trading desk and news memory will appear here.",
+            )}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const summary = snapshot?.summary;
+  const positions = snapshot?.positions || [];
+  const watches = snapshot?.watches || [];
+  const actionOrders = detail?.actionOrders || snapshot?.actionOrders || [];
+  const activeAlerts = detail?.allAlerts?.filter((a) => a.state === "active") || [];
+
+  return (
+    <div className="ic-shell">
+      {/* Top Command Bar */}
+      <header className="ic-header">
+        <div className="ic-header-left">
+          <div className="ic-brand-title">
+            <ChartLineUp size={20} weight="duotone" />
+            {portfolioTracks.length > 1 ? (
+              <select
+                className="ic-track-select"
+                value={activeTrack.id}
+                onChange={(e) => void handleSelectTrack(e.target.value)}
+                aria-label={t("Strategie-Track wählen", "Select strategy track")}
+              >
+                {portfolioTracks.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <h1>{activeTrack.name}</h1>
+            )}
+            <span className={`ic-status-pill is-${activeTrack.effectiveStatus}`}>
+              {activeTrack.primaryMetric?.value || activeTrack.effectiveStatus.toUpperCase()}
+            </span>
+          </div>
+          <div className="ic-subline">
+            <span>{activeTrack.headline || t("Bereit für Strategie-Updates", "Ready for strategy updates")}</span>
+            <span className="ic-sep">·</span>
+            <span>
+              {t("Zuletzt aktualisiert", "Last run")}: {fmtRelTime(activeTrack.lastRunAt, nowMs)}
+            </span>
+          </div>
+        </div>
+
+        {/* 6-digit Instant Stock Inspector Input */}
+        <form
+          className="ic-inspect-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runInspect(inspectInput, inspectDays);
+          }}
+        >
+          <MagnifyingGlass size={15} className="ic-inspect-icon" />
+          <input
+            type="text"
+            value={inspectInput}
+            onChange={(e) => setInspectInput(e.target.value)}
+            placeholder={t("6-stelligen Code prüfen (z.B. 600406)", "Inspect 6-digit code (e.g. 600406)")}
+            maxLength={10}
+          />
+          <button type="submit" className="ic-btn-ghost" disabled={inspectLoading}>
+            {inspectLoading ? t("Prüfe…", "Checking…") : t("Prüfen", "Inspect")}
+          </button>
+        </form>
+
+        <div className="ic-header-actions">
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                className="ic-btn-ghost"
+                disabled={busyKey === "quotes:refresh"}
+                onClick={() => void handleRefreshLiveQuotes()}
+                title={t("Live-Kurse sofort abrufen", "Refresh live quotes immediately")}
+              >
+                <ArrowClockwise size={15} className={busyKey === "quotes:refresh" ? "spin" : ""} />
+                <span>{t("Live-Kurse", "Refresh quotes")}</span>
+              </button>
+              <button
+                type="button"
+                className="ic-btn-primary"
+                onClick={() => {
+                  setTradePreset({ side: "buy" });
+                  setTradeModalOpen(true);
+                }}
+              >
+                <Plus size={15} weight="bold" />
+                <span>{t("Trade erfassen", "Log trade")}</span>
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Enable portfolio banner if current track isn't enabled yet */}
+      {!activeTrack.portfolioEnabled && canEdit && (
+        <div className="ic-banner-warn">
+          <span>
+            {t(
+              "Reales Portfolio-Tracking ist für diesen Track noch deaktiviert.",
+              "Real portfolio ledger is not enabled on this track yet.",
+            )}
+          </span>
+          <button
+            type="button"
+            className="ic-btn-primary"
+            disabled={busyKey === "track:enable"}
+            onClick={() => void handleEnablePortfolioOnTrack(activeTrack.id)}
+          >
+            {t("Portfolio aktivieren", "Enable real portfolio")}
+          </button>
+        </div>
+      )}
+
+      {/* Expandable 6-digit Stock Deep Inspector Drawer Card */}
+      {inspection && (
+        <section className="ic-inspector-card">
+          <div className="ic-inspector-head">
+            <div className="ic-inspector-title">
+              <strong>
+                {inspection.available
+                  ? `${inspection.name || inspection.symbol} (${inspection.symbol})`
+                  : t("Live-Inspektion nicht verfügbar", "Live inspection unavailable")}
+              </strong>
+              {inspection.available && inspection.sector && <span className="ic-chip">{inspection.sector}</span>}
+              {inspection.available && inspection.report?.gateStatus && (
+                <span
+                  className={`ic-chip ${inspection.report.gateStatus === "PASS" ? "is-ok" : "is-danger"}`}
+                >
+                  {inspection.report.gateStatus === "PASS" ? t("Windkontrolle OK", "Risk Gate PASS") : inspection.report.gateStatus}
+                </span>
+              )}
+              {inspection.available && inspection.report?.highVolumeStall && (
+                <span className="ic-chip is-danger">{t("Hohes Volumen / Stagnation", "High-Vol Stall")}</span>
+              )}
+            </div>
+            <div className="ic-inspector-actions">
+              {inspection.available && canEdit && inspection.symbol && (
+                <>
+                  <button
+                    type="button"
+                    className="ic-btn-ghost"
+                    disabled={busyKey === "inspect:watch"}
+                    onClick={() => void handleAddInspectionToWatch()}
+                  >
+                    <Eye size={14} />
+                    <span>{t("Auf Watchlist", "Add watch")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ic-btn-primary"
+                    onClick={() => {
+                      setTradePreset({
+                        side: "buy",
+                        symbol: inspection.symbol,
+                        name: inspection.name,
+                        vehicle: inspection.instrumentType === "etf" ? "行业ETF" : "主板个股",
+                        sector: inspection.sector,
+                        price: inspection.report?.valuation?.lastPrice || inspection.report?.close,
+                        stopLoss: inspection.suggestedStopLoss ?? null,
+                      });
+                      setTradeModalOpen(true);
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>{t("Log buy", "Log buy")}</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="ic-icon-btn"
+                onClick={() => setInspection(null)}
+                aria-label={t("Schließen", "Close")}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {!inspection.available ? (
+            <p className="ic-muted">{inspection.reason}</p>
+          ) : (
+            <div className="ic-inspector-body">
+              <div className="ic-inspector-metrics">
+                <div className="ic-mini-kv">
+                  <span>{t("Aktueller Kurs", "Live Price")}</span>
+                  <strong
+                    className={
+                      (inspection.report?.valuation?.pctChange ?? inspection.report?.ret1Pct ?? 0) >= 0
+                        ? "is-up"
+                        : "is-down"
+                    }
+                  >
+                    {fmtPx(
+                      inspection.report?.valuation?.lastPrice || inspection.report?.close,
+                      inspection.symbol || "",
+                      inspection.instrumentType,
+                    )}{" "}
+                    ({fmtPct(inspection.report?.valuation?.pctChange ?? inspection.report?.ret1Pct ?? 0)})
+                  </strong>
+                </div>
+                <div className="ic-mini-kv">
+                  <span>{t("250T / 750T Rang", "250D / 750D Range")}</span>
+                  <strong>
+                    {(inspection.report?.pricePos250Pct ?? 0).toFixed(0)}% /{" "}
+                    {(inspection.report?.pricePos750Pct ?? 0).toFixed(0)}%
+                  </strong>
+                </div>
+                <div className="ic-mini-kv">
+                  <span>{t("Trend MA20 / MA60", "Trend MA20 / MA60")}</span>
+                  <strong>
+                    {inspection.report?.aboveMa20 ? "≥MA20" : "<MA20"} · {inspection.report?.aboveMa60 ? "≥MA60" : "<MA60"}
+                  </strong>
+                </div>
+                <div className="ic-mini-kv">
+                  <span>{t("20T Kapitalfluss", "20D Fund Flow")}</span>
+                  <strong className={(inspection.report?.fundFlow?.net20Yi ?? 0) >= 0 ? "is-up" : "is-down"}>
+                    {inspection.report?.fundFlow?.available
+                      ? `${inspection.report.fundFlow.net20Yi >= 0 ? "+" : ""}${inspection.report.fundFlow.net20Yi.toFixed(2)}亿 (${inspection.report.fundFlow.positiveDays20}/20)`
+                      : "—"}
+                  </strong>
+                </div>
+                <div className="ic-mini-kv">
+                  <span>{t("Empfohlene Kaufzone", "Suggested Buy Zone")}</span>
+                  <strong>
+                    {fmtPx(inspection.suggestedBuyLow, inspection.symbol || "", inspection.instrumentType)} –{" "}
+                    {fmtPx(inspection.suggestedBuyHigh, inspection.symbol || "", inspection.instrumentType)}
+                  </strong>
+                </div>
+                <div className="ic-mini-kv">
+                  <span>{t("Empfohlener Stop-Loss", "Suggested Stop-Loss")}</span>
+                  <strong className="is-down">
+                    {fmtPx(inspection.suggestedStopLoss, inspection.symbol || "", inspection.instrumentType)}
+                  </strong>
+                </div>
+              </div>
+
+              {inspection.report?.gateReasons && inspection.report.gateReasons.length > 0 && (
+                <div className="ic-gate-reasons">
+                  <WarningCircle size={14} />
+                  <span>{inspection.report.gateReasons.join(" · ")}</span>
+                </div>
+              )}
+
+              {/* Multi-window Historical News Timeline */}
+              <div className="ic-inspector-news">
+                <div className="ic-inspector-news-head">
+                  <strong>
+                    <Newspaper size={14} />{" "}
+                    {t("Historische Nachrichten & Meldungen", "Historical News & Disclosures")}
+                    {inspection.newsTimeline && (
+                      <span className="ic-muted">
+                        {" "}
+                        ({inspection.newsTimeline.totalCount}
+                        {inspection.newsTimeline.riskCount > 0 ? ` · ⚠️${inspection.newsTimeline.riskCount}` : ""})
+                      </span>
+                    )}
+                  </strong>
+                  <div className="ic-window-pills">
+                    {[
+                      { d: 30, label: t("30T", "30d") },
+                      { d: 90, label: t("90T", "90d") },
+                      { d: 365, label: t("1J", "1y") },
+                      { d: 0, label: t("Alle", "All") },
+                    ].map((opt) => (
+                      <button
+                        key={opt.d}
+                        type="button"
+                        className={inspectDays === opt.d ? "is-active" : ""}
+                        onClick={() => void runInspect(inspection.symbol || inspectInput, opt.d)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {inspection.newsTimeline && inspection.newsTimeline.items.length > 0 ? (
+                  <ul className="ic-mini-news-list">
+                    {inspection.newsTimeline.items.slice(0, 10).map((item) => (
+                      <li key={item.id} className={item.isRisk ? "is-risk" : ""}>
+                        <span className="ic-news-date">{item.publishedDate.slice(0, 10)}</span>
+                        <span className="ic-news-src">{SOURCE_LABELS[item.source] || item.source}</span>
+                        {item.isRisk && <span className="ic-risk-dot">⚠️</span>}
+                        <span className="ic-news-title">
+                          {item.url ? (
+                            <a href={item.url} target="_blank" rel="noreferrer">
+                              {item.title}
+                            </a>
+                          ) : (
+                            item.title
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="ic-muted">
+                    {t("Keine Meldungen in diesem Zeitraum.", "No disclosures or news items in this window.")}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* KPI Strip + 8-Sector Rotation Radar */}
+      <section className="ic-top-band">
+        <div className="ic-kpi-grid">
+          <div className="ic-kpi-card">
+            <span className="ic-kpi-label">{t("Gesamtvermögen", "Total Equity")}</span>
+            <strong className="ic-kpi-val">{summary ? fmtMoney(summary.totalEquity) : "—"}</strong>
+            <span className="ic-kpi-sub">
+              {summary ? `${summary.openPositionsCount} ${t("Positionen", "positions")}` : ""}
+            </span>
+          </div>
+          <div className="ic-kpi-card">
+            <span className="ic-kpi-label">{t("Investitionsquote", "Exposure")}</span>
+            <strong className="ic-kpi-val">{summary ? `${summary.positionPct.toFixed(1)}%` : "—"}</strong>
+            <span className="ic-kpi-sub">
+              {summary
+                ? `${fmtMoney(summary.marketValue)} · ${t("Limit", "Max")} ${snapshot?.account.maxPositionPct ?? 70}%`
+                : ""}
+            </span>
+          </div>
+          <div className="ic-kpi-card">
+            <span className="ic-kpi-label">{t("Verfügbares Bargeld", "Available Cash")}</span>
+            <strong className="ic-kpi-val">{summary ? fmtMoney(summary.availableCash) : "—"}</strong>
+            <span className="ic-kpi-sub">
+              {summary && snapshot?.account.cashReserve
+                ? `${t("Gesamt", "Total")} ${fmtMoney(summary.cashBalance)}`
+                : summary
+                  ? `${t("T+1 gesperrt", "T+1 locked")}: ${summary.t1LockedPositionsCount}`
+                  : ""}
+            </span>
+          </div>
+          <div className="ic-kpi-card">
+            <span className="ic-kpi-label">{t("Offener GuV", "Unrealized P&L")}</span>
+            <strong className={`ic-kpi-val ${(summary?.unrealizedPnl ?? 0) >= 0 ? "is-up" : "is-down"}`}>
+              {summary ? fmtSignedMoney(summary.unrealizedPnl) : "—"}
+            </strong>
+            <span className={`ic-kpi-sub ${(summary?.unrealizedPnlPct ?? 0) >= 0 ? "is-up" : "is-down"}`}>
+              {summary ? fmtPct(summary.unrealizedPnlPct) : ""}
+            </span>
+          </div>
+          <div className="ic-kpi-card">
+            <span className="ic-kpi-label">{t("Realisierter GuV", "Realized P&L")}</span>
+            <strong className={`ic-kpi-val ${(summary?.realizedPnl ?? 0) >= 0 ? "is-up" : "is-down"}`}>
+              {summary ? fmtSignedMoney(summary.realizedPnl) : "—"}
+            </strong>
+            <span className="ic-kpi-sub">
+              {summary ? `${summary.activeWatchesCount} ${t("aktive Alarme", "active watches")}` : ""}
+            </span>
+          </div>
+        </div>
+
+        {/* 8-Sector Rotation Radar */}
+        <div className="ic-sector-radar">
+          <div className="ic-radar-label">
+            <Flame size={14} weight="duotone" />
+            <span>{t("8-Sektoren-Rotation & Gewichtung", "8-Sector Rotation Radar × Real Weight")}</span>
+          </div>
+          <div className="ic-sector-grid">
+            {sectorRadar.map((sec) => (
+              <button
+                key={sec.sector}
+                type="button"
+                className={`ic-sector-tile ${signalToneClass(sec.signal)} ${sec.overweight ? "is-overweight" : ""}`}
+                title={
+                  sec.driver
+                    ? `${sec.sector} (${sec.repEtf}) · ${sec.signal} · ${sec.driver}`
+                    : `${sec.sector} (${sec.repEtf}) · ${t("Klicken für Nachrichten", "Click for sector news")}`
+                }
+                onClick={() => {
+                  setNewsSector(sec.sector);
+                  setNewsQuery("");
+                  switchTab("news");
+                  void runNewsSearch({ sector: sec.sector, q: "" });
+                }}
+              >
+                <div className="ic-sector-tile-top">
+                  <span className="ic-sector-name">{sec.sector}</span>
+                  <span className={`ic-sector-badge ${signalToneClass(sec.signal)}`}>{sec.signal}</span>
+                </div>
+                <div className="ic-sector-tile-mid">
+                  <span className="ic-sector-wt">
+                    {sec.weightPct > 0 ? `${sec.weightPct.toFixed(1)}%` : "0%"}
+                    {sec.overweight && " ⚠️"}
+                  </span>
+                  <span
+                    className="ic-sector-etf"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      void runInspect(sec.repEtf, 90);
+                    }}
+                    title={t("ETF live prüfen", "Inspect sector ETF")}
+                  >
+                    {sec.repEtf}
+                  </span>
+                </div>
+                <div className="ic-sector-bar-track">
+                  <div
+                    className="ic-sector-bar-fill"
+                    style={{ width: `${Math.min(100, (sec.weightPct / Math.max(1, sec.maxSec)) * 100)}%` }}
+                  />
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Main Sub-Navigation Tabs */}
+      <nav className="ic-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "desk"}
+          className={tab === "desk" ? "is-active" : ""}
+          onClick={() => switchTab("desk")}
+        >
+          <Pulse size={15} />
+          <span>{t("Trading-Desk", "Trading Desk")}</span>
+          {actionOrders.length > 0 && <span className="ic-tab-count">{actionOrders.length}</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "briefings"}
+          className={tab === "briefings" ? "is-active" : ""}
+          onClick={() => switchTab("briefings")}
+        >
+          <ChartLineUp size={15} />
+          <span>{t("Berichte & Journal", "Briefings & Ledger")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "news"}
+          className={tab === "news" ? "is-active" : ""}
+          onClick={() => switchTab("news")}
+        >
+          <Newspaper size={15} />
+          <span>{t("Nachrichten-Archiv", "News Memory")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "settings"}
+          className={tab === "settings" ? "is-active" : ""}
+          onClick={() => switchTab("settings")}
+        >
+          <GearSix size={15} />
+          <span>{t("Einstellungen & Import", "Settings & Import")}</span>
+        </button>
+      </nav>
+
+      {/* TAB 1: TRADING DESK */}
+      {tab === "desk" && (
+        <div className="ic-desk-grid">
+          <div className="ic-desk-main">
+            {/* Full-Width Real Holdings Table */}
+            <section className="ic-panel">
+              <div className="ic-panel-head">
+                <h2>{t("Reale Positionen", "Real Holdings")}</h2>
+                <div className="ic-panel-head-actions">
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="ic-btn-ghost"
+                      onClick={() => {
+                        setTradePreset({ side: "calibrate_cash" });
+                        setTradeModalOpen(true);
+                      }}
+                    >
+                      {t("Cash cal.", "Cash cal.")}
+                    </button>
+                  )}
+                  {canEdit && positions.length === 0 && (
+                    <button type="button" className="ic-btn-primary" onClick={() => switchTab("settings")}>
+                      {t("Startbestand importieren", "Import initial holdings")}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {positions.length === 0 ? (
+                <div className="ic-panel-empty">
+                  <p>
+                    {t(
+                      "Aktuell keine offenen Positionen erfasst. Nutze 'Trade erfassen' oder importiere deinen Depotbestand unter Einstellungen.",
+                      "No open positions yet. Click 'Log trade' above or batch-import your current broker positions in Settings.",
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <div className="ic-table-wrap">
+                  <table className="ic-table">
+                    <thead>
+                      <tr>
+                        <th>{t("Titel / Sektor", "Instrument")}</th>
+                        <th className="num">{t("Bestand / Verkaufbar", "Qty / T+1")}</th>
+                        <th className="num">{t("Einstand → Kurs", "Cost → Last")}</th>
+                        <th className="num">{t("GuV / Gewicht", "P&L / Weight")}</th>
+                        <th>{t("Stop-Loss-Puffer & Rücksetzer", "Stop Buffer & Drawdown")}</th>
+                        <th className="act">{t("Aktionen", "Actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {positions.map((p) => {
+                        const px = p.lastPrice > 0 ? p.lastPrice : p.avgCost;
+                        const stopBufPct =
+                          p.stopLoss && p.stopLoss > 0 && px > 0 ? ((px - p.stopLoss) / px) * 100 : null;
+                        const stopTone =
+                          stopBufPct === null
+                            ? "is-none"
+                            : stopBufPct <= 0
+                              ? "is-breached"
+                              : stopBufPct < 3
+                                ? "is-tight"
+                                : "is-safe";
+                        const isEditing = editingSym === p.symbol;
+                        return (
+                          <tr key={p.symbol} className={isEditing ? "is-editing-row" : ""}>
+                            <td>
+                              <div className="ic-sym-cell">
+                                <button
+                                  type="button"
+                                  className="ic-sym-link"
+                                  onClick={() => void runInspect(p.symbol, 90)}
+                                  title={t("Live prüfen & Nachrichten", "Inspect live quote & news")}
+                                >
+                                  <strong>{p.name}</strong>
+                                  <span>{p.symbol}</span>
+                                </button>
+                                <div className="ic-sym-tags">
+                                  {p.sector && <span className="ic-tag">{p.sector}</span>}
+                                  {p.holdDays > 0 && <span className="ic-tag">{p.holdDays}d</span>}
+                                  {p.locked && <span className="ic-tag is-warn">🔒</span>}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="num">
+                              <div className="ic-qty-main">{p.totalQty.toLocaleString("zh-CN")}</div>
+                              <div className="ic-qty-sub">
+                                {p.todayBoughtQty > 0 ? (
+                                  <span className="ic-t1-pill">
+                                    {t("Verk.", "Sell")} {p.sellableQty} · T+1锁 {p.todayBoughtQty}
+                                  </span>
+                                ) : (
+                                  <span className="ic-muted">
+                                    {t("Verkaufbar", "Sellable")} {p.sellableQty}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="num">
+                              <div>
+                                <span className="ic-muted">{fmtPx(p.avgCost, p.symbol, p.vehicle)}</span> →{" "}
+                                <strong>{fmtPx(px, p.symbol, p.vehicle)}</strong>
+                              </div>
+                              <div className={`ic-qty-sub ${p.lastChangePct >= 0 ? "is-up" : "is-down"}`}>
+                                {fmtPct(p.lastChangePct)}
+                              </div>
+                            </td>
+                            <td className="num">
+                              <div className={p.unrealizedPnl >= 0 ? "is-up" : "is-down"}>
+                                <strong>{fmtSignedMoney(p.unrealizedPnl)}</strong>
+                              </div>
+                              <div className="ic-qty-sub">
+                                <span className={p.unrealizedPnlPct >= 0 ? "is-up" : "is-down"}>
+                                  {fmtPct(p.unrealizedPnlPct)}
+                                </span>{" "}
+                                · {p.weightPct.toFixed(1)}%
+                              </div>
+                            </td>
+                            <td>
+                              {stopBufPct !== null ? (
+                                <div className={`ic-stop-box ${stopTone}`}>
+                                  <div className="ic-stop-meta">
+                                    <span>
+                                      SL {fmtPx(p.stopLoss, p.symbol, p.vehicle)} ({stopBufPct >= 0 ? `+${stopBufPct.toFixed(1)}%` : `${stopBufPct.toFixed(1)}%`})
+                                    </span>
+                                    {p.takeProfit ? (
+                                      <span className="ic-muted">TP {fmtPx(p.takeProfit, p.symbol, p.vehicle)}</span>
+                                    ) : null}
+                                  </div>
+                                  <div className="ic-stop-track">
+                                    <div
+                                      className="ic-stop-fill"
+                                      style={{ width: `${Math.max(4, Math.min(100, (stopBufPct / 12) * 100))}%` }}
+                                    />
+                                  </div>
+                                  {p.drawdownFromHighPct < -0.5 && (
+                                    <div className="ic-stop-dd">
+                                      {t("Rücksetzer vom Hoch", "From high")}: {p.drawdownFromHighPct.toFixed(1)}%
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="ic-muted">{t("Kein Stop-Loss", "No stop-loss")}</span>
+                              )}
+                              {isEditing && (
+                                <div className="ic-inline-edit">
+                                  <div className="ic-inline-grid">
+                                    <label>
+                                      <span>SL</span>
+                                      <input value={editStop} onChange={(e) => setEditStop(e.target.value)} placeholder="Stop" />
+                                    </label>
+                                    <label>
+                                      <span>TP</span>
+                                      <input value={editTake} onChange={(e) => setEditTake(e.target.value)} placeholder="Target" />
+                                    </label>
+                                    <label>
+                                      <span>Trail%</span>
+                                      <input value={editTrailing} onChange={(e) => setEditTrailing(e.target.value)} placeholder="5" />
+                                    </label>
+                                    <label>
+                                      <span>{t("Menge kal.", "Cal. Qty")}</span>
+                                      <input value={editCalQty} onChange={(e) => setEditCalQty(e.target.value)} placeholder={String(p.totalQty)} />
+                                    </label>
+                                    <label>
+                                      <span>{t("Einstand kal.", "Cal. Cost")}</span>
+                                      <input value={editCalCost} onChange={(e) => setEditCalCost(e.target.value)} placeholder={String(p.avgCost)} />
+                                    </label>
+                                  </div>
+                                  <div className="ic-inline-btns">
+                                    <button
+                                      type="button"
+                                      className="ic-btn-primary"
+                                      disabled={busyKey === `pos:save:${p.symbol}`}
+                                      onClick={() => void handleSavePos(p.symbol)}
+                                    >
+                                      <Check size={13} /> {t("Speichern", "Save")}
+                                    </button>
+                                    <button type="button" className="ic-btn-ghost" onClick={() => setEditingSym(null)}>
+                                      {t("Abbrechen", "Cancel")}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+                            <td className="act">
+                              {canEdit && (
+                                <div className="ic-row-actions">
+                                  <button
+                                    type="button"
+                                    className="ic-mini-btn is-buy"
+                                    onClick={() => {
+                                      setTradePreset({
+                                        side: "buy",
+                                        symbol: p.symbol,
+                                        name: p.name,
+                                        vehicle: p.vehicle,
+                                        sector: p.sector,
+                                        price: px,
+                                        stopLoss: p.stopLoss,
+                                        takeProfit: p.takeProfit,
+                                      });
+                                      setTradeModalOpen(true);
+                                    }}
+                                  >
+                                    +买
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ic-mini-btn is-sell"
+                                    disabled={p.sellableQty <= 0}
+                                    title={p.sellableQty <= 0 ? t("Heute gekauft (T+1 gesperrt)", "Bought today (T+1 locked)") : ""}
+                                    onClick={() => {
+                                      setTradePreset({
+                                        side: "sell",
+                                        symbol: p.symbol,
+                                        name: p.name,
+                                        vehicle: p.vehicle,
+                                        sector: p.sector,
+                                        price: px,
+                                        quantity: p.sellableQty,
+                                        tPlusRule: p.tPlusRule,
+                                      });
+                                      setTradeModalOpen(true);
+                                    }}
+                                  >
+                                    -卖
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ic-icon-btn"
+                                    title={p.watchEnabled ? t("Überwachung aktiv", "Intraday watch ON") : t("Überwachung aus", "Intraday watch OFF")}
+                                    onClick={() => void handleTogglePosFlag(p, "watchEnabled")}
+                                  >
+                                    {p.watchEnabled ? <Bell size={14} /> : <BellSlash size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ic-icon-btn"
+                                    title={p.locked ? t("Position gesperrt", "Position locked") : t("Position entsperrt", "Lock position")}
+                                    onClick={() => void handleTogglePosFlag(p, "locked")}
+                                  >
+                                    {p.locked ? <LockSimple size={14} /> : <LockSimpleOpen size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ic-icon-btn"
+                                    title={t("Stop-Loss / Kalibrieren", "Edit rules / Calibrate")}
+                                    onClick={() => (isEditing ? setEditingSym(null) : startEditPos(p))}
+                                  >
+                                    <PencilSimple size={14} />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Watchlist & Intraday Triggers */}
+            <section className="ic-panel">
+              <div className="ic-panel-head">
+                <h2>{t("Beobachtungsliste & Intraday-Trigger", "Watchlist & Intraday Triggers")}</h2>
+                {canEdit && (
+                  <button type="button" className="ic-btn-ghost" onClick={() => setShowAddWatch((v) => !v)}>
+                    <Plus size={14} />
+                    <span>{t("Beobachtung hinzufügen", "Add watch")}</span>
+                  </button>
+                )}
+              </div>
+
+              {showAddWatch && (
+                <form className="ic-add-watch-form" onSubmit={handleAddWatch}>
+                  <input value={wSymbol} onChange={(e) => setWSymbol(e.target.value)} placeholder={t("6-st. Code", "6-digit code")} required />
+                  <input value={wName} onChange={(e) => setWName(e.target.value)} placeholder={t("e.g. NARI Tech", "e.g. NARI Tech")} />
+                  <select value={wSector} onChange={(e) => setWSector(e.target.value)}>
+                    <option value="">{t("Sektor", "Sector")}</option>
+                    {CANONICAL_SECTORS.map((s) => (
+                      <option key={s.sector} value={s.sector}>
+                        {s.sector}
+                      </option>
+                    ))}
+                  </select>
+                  <select value={wKind} onChange={(e) => setWKind(e.target.value as PulsePortfolioWatchKind)}>
+                    <option value="buy_dip">{t("Rücksetzer-Kauf", "Buy dip")}</option>
+                    <option value="rotate_in">{t("Sektor-Rotation", "Rotate in")}</option>
+                    <option value="custom">{t("Benutzerdefiniert", "Custom")}</option>
+                  </select>
+                  <input value={wBuyLow} onChange={(e) => setWBuyLow(e.target.value)} placeholder={t("Kauf min", "Buy low")} />
+                  <input value={wBuyHigh} onChange={(e) => setWBuyHigh(e.target.value)} placeholder={t("Kauf max", "Buy high")} />
+                  <input value={wStopLoss} onChange={(e) => setWStopLoss(e.target.value)} placeholder="Stop-Loss" />
+                  <input value={wTakeProfit} onChange={(e) => setWTakeProfit(e.target.value)} placeholder="Take-Profit" />
+                  <input value={wMaxGap} onChange={(e) => setWMaxGap(e.target.value)} placeholder="Max Gap %" />
+                  <input value={wReason} onChange={(e) => setWReason(e.target.value)} placeholder={t("Begründung", "Reason")} className="span-2" />
+                  <button type="submit" className="ic-btn-primary" disabled={busyKey === "watch:add"}>
+                    {t("Speichern", "Save")}
+                  </button>
+                </form>
+              )}
+
+              {watches.length === 0 ? (
+                <div className="ic-panel-empty">
+                  <p>{t("Keine aktiven Beobachtungsregeln.", "No watchlist triggers yet.")}</p>
+                </div>
+              ) : (
+                <div className="ic-watch-list">
+                  {watches.map((w) => (
+                    <div key={w.id} className={`ic-watch-row is-${w.status}`}>
+                      <div className="ic-watch-main">
+                        <div className="ic-watch-title">
+                          <button type="button" className="ic-sym-link" onClick={() => void runInspect(w.symbol, 90)}>
+                            <strong>{w.name || w.symbol}</strong>
+                            <span>{w.symbol}</span>
+                          </button>
+                          <span className={`ic-status-chip is-${w.status}`}>{w.status}</span>
+                          <span className="ic-tag">{w.source === "ic" ? "IC" : t("Manual", "Manual")}</span>
+                          {w.sector && <span className="ic-tag">{w.sector}</span>}
+                          {w.rotateFromSymbol && (
+                            <span className="ic-tag is-rotate">
+                              {t("Rotate from", "Rotate from")} {w.rotateFromName || w.rotateFromSymbol}
+                            </span>
+                          )}
+                        </div>
+                        <div className="ic-watch-meta">
+                          <span>
+                            {t("Buy zone", "Buy zone")}: {fmtPx(w.buyLow, w.symbol, w.vehicle)} –{" "}
+                            {fmtPx(w.buyHigh, w.symbol, w.vehicle)}
+                          </span>
+                          {w.stopLoss ? <span>SL {fmtPx(w.stopLoss, w.symbol, w.vehicle)}</span> : null}
+                          {w.maxGapUpPct > 0 ? <span>Gap≤+{w.maxGapUpPct}%</span> : null}
+                          {w.reason && <span className="ic-muted">{w.reason}</span>}
+                        </div>
+                      </div>
+                      {canEdit && (
+                        <div className="ic-row-actions">
+                          <button
+                            type="button"
+                            className="ic-mini-btn is-buy"
+                            onClick={() => {
+                              setTradePreset(presetFromWatch(w, snapshot));
+                              setTradeModalOpen(true);
+                            }}
+                          >
+                            {t("Log buy", "Log buy")}
+                          </button>
+                          {w.status === "watching" || w.status === "triggered" ? (
+                            <button
+                              type="button"
+                              className="ic-icon-btn"
+                              title={t("Heute ignorieren", "Ignore today")}
+                              onClick={() => void handleWatchAction(w, "ignore_today")}
+                            >
+                              <EyeSlash size={14} />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="ic-icon-btn"
+                              title={t("Wieder aktivieren", "Resume")}
+                              onClick={() => void handleWatchAction(w, "resume")}
+                            >
+                              <Eye size={14} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ic-icon-btn"
+                            title={t("Löschen", "Delete")}
+                            onClick={() => void handleWatchAction(w, "delete")}
+                          >
+                            <Trash size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right Rail: Action Orders & Active Alerts */}
+          <aside className="ic-desk-rail">
+            <section className="ic-panel">
+              <div className="ic-panel-head">
+                <h2>{t("Heutige Handelsaufträge", "Action Orders")}</h2>
+                <span className="ic-muted">{actionOrders.length}</span>
+              </div>
+              {actionOrders.length === 0 ? (
+                <div className="ic-panel-empty">
+                  <p>
+                    {t(
+                      "Aktuell keine offenen Kauf-/Verkaufsempfehlungen.",
+                      "No active buy/sell/rotation orders for the current session.",
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <div className="ic-orders-list">
+                  {actionOrders.map((o) => {
+                    const doneToday = executedTodaySet.has(o.key);
+                    const tone = orderActionTone(o);
+                    return (
+                      <div key={o.key} className={`ic-order-card ${tone} ${doneToday ? "is-done" : ""}`}>
+                        <div className="ic-order-head">
+                          <span className={`ic-order-badge ${tone}`}>{o.action}</span>
+                          <button
+                            type="button"
+                            className="ic-sym-link"
+                            onClick={() => void runInspect(o.symbol, 90)}
+                          >
+                            <strong>{o.name}</strong>
+                            <span>{o.symbol}</span>
+                          </button>
+                          {doneToday && (
+                            <span className="ic-done-pill">
+                              <CheckCircle size={13} weight="fill" /> {t("Ausgeführt", "Filled")}
+                            </span>
+                          )}
+                        </div>
+                        {o.rotateFromSymbol && (
+                          <div className="ic-order-rotate-line">
+                            {t("Umschichten aus", "Rotate out of")}:{" "}
+                            <strong>
+                              {o.rotateFromName || o.rotateFromSymbol} ({o.rotateFromSymbol})
+                            </strong>
+                          </div>
+                        )}
+                        <div className="ic-order-nums">
+                          {o.orderPrice && (
+                            <span>
+                              {t("Order", "Price")}: <strong>{o.orderPrice}</strong>
+                            </span>
+                          )}
+                          {o.suggestedQty ? (
+                            <span>
+                              {t("Menge", "Qty")}: <strong>{o.suggestedQty}</strong>
+                            </span>
+                          ) : null}
+                          {o.stopLoss ? (
+                            <span>
+                              SL: <strong>{fmtPx(o.stopLoss, o.symbol, o.vehicle)}</strong>
+                            </span>
+                          ) : null}
+                          {o.takeProfit ? (
+                            <span>
+                              TP: <strong>{fmtPx(o.takeProfit, o.symbol, o.vehicle)}</strong>
+                            </span>
+                          ) : null}
+                        </div>
+                        {o.plainReason && <p className="ic-order-reason">{o.plainReason}</p>}
+                        {o.todayLockedQty && o.todayLockedQty > 0 && o.sellableQty === 0 ? (
+                          <div className="ic-order-t1-warn">
+                            <ShieldWarning size={13} />{" "}
+                            {t("T+1 gesperrt – frühestens nächster Handelstag", "T+1 locked until next trading day")}
+                          </div>
+                        ) : null}
+                        {canEdit && (
+                          <div className="ic-order-actions">
+                            <button
+                              type="button"
+                              className="ic-btn-primary"
+                              onClick={() => {
+                                setTradePreset(presetFromActionOrder(o, snapshot));
+                                setTradeModalOpen(true);
+                              }}
+                            >
+                              {o.side === "rotate" || o.action.includes("换仓")
+                                ? t("2-Schritt-Rotation buchen", "Log 2-step rotation")
+                                : t("Ausführung buchen", "Log execution")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Active Alerts */}
+            {activeAlerts.length > 0 && (
+              <section className="ic-panel">
+                <div className="ic-panel-head">
+                  <h2>{t("Aktive Hinweise", "Active Alerts")}</h2>
+                  <span className="ic-muted">{activeAlerts.length}</span>
+                </div>
+                <div className="ic-alerts-list">
+                  {activeAlerts.map((a) => (
+                    <div key={a.key} className={`ic-alert-row is-${a.severity}`}>
+                      <div className="ic-alert-body">
+                        <strong>{a.title}</strong>
+                        {a.detail && <p>{a.detail}</p>}
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="ic-btn-ghost"
+                          disabled={busyKey === `alert:${a.key}`}
+                          onClick={() => void handleAckAlert(a.key)}
+                        >
+                          {t("Quittieren", "Ack")}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* TAB 2: BRIEFINGS & LEDGER */}
+      {tab === "briefings" && (
+        <div className="ic-briefings-wrap">
+          <div className="ic-briefings-split">
+            <aside className="ic-runs-rail">
+              <div className="ic-panel-head">
+                <h2>{t("Strategie-Läufe", "IC Runs")}</h2>
+                <span className="ic-muted">{detail?.runs.length || 0}</span>
+              </div>
+              <div className="ic-runs-list">
+                {(detail?.runs || []).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={`ic-run-item ${selectedRunId === r.id ? "is-selected" : ""}`}
+                    onClick={() => {
+                      setSelectedRunId(r.id);
+                      void loadTrackData(activeTrack.id, r.id);
+                    }}
+                  >
+                    <div className="ic-run-top">
+                      <span className={`ic-dot is-${r.status}`} />
+                      <span className="ic-run-time">{fmtDateTime(r.createdAt)}</span>
+                      {r.primaryMetric?.value && <span className="ic-run-metric">{r.primaryMetric.value}</span>}
+                    </div>
+                    <div className="ic-run-headline">{r.headline || t("Lauf ohne Zusammenfassung", "Run snapshot")}</div>
+                  </button>
+                ))}
+              </div>
+            </aside>
+
+            <article className="ic-report-pane">
+              {detail?.reportMarkdown ? (
+                <AgentMarkdown text={detail.reportMarkdown} />
+              ) : (
+                <div className="ic-panel-empty">
+                  <p>{t("Kein Bericht für diesen Lauf vorhanden.", "No Markdown report stored for this run.")}</p>
+                </div>
+              )}
+            </article>
+          </div>
+
+          {/* Complete Trade Ledger + CSV Export */}
+          <section className="ic-panel">
+            <div className="ic-panel-head">
+              <h2>{t("Trade ledger", "Trade ledger")}</h2>
+              <button
+                type="button"
+                className="ic-btn-ghost"
+                disabled={!snapshot?.recentTrades?.length}
+                onClick={handleExportTradesCSV}
+              >
+                <DownloadSimple size={14} />
+                <span>{t("CSV exportieren", "Export CSV")}</span>
+              </button>
+            </div>
+            {!snapshot?.recentTrades?.length ? (
+              <div className="ic-panel-empty">
+                <p>{t("No trades recorded yet.", "No trades recorded yet.")}</p>
+              </div>
+            ) : (
+              <div className="ic-table-wrap">
+                <table className="ic-table">
+                  <thead>
+                    <tr>
+                      <th>{t("Datum", "Date")}</th>
+                      <th>{t("Typ", "Side")}</th>
+                      <th>{t("Titel", "Symbol")}</th>
+                      <th className="num">{t("Menge", "Qty")}</th>
+                      <th className="num">{t("Preis", "Price")}</th>
+                      <th className="num">{t("Gebühr", "Fee")}</th>
+                      <th className="num">{t("Betrag", "Amount")}</th>
+                      <th>{t("Notiz", "Notes")}</th>
+                      <th className="act" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {snapshot.recentTrades.map((tr) => (
+                      <tr key={tr.id}>
+                        <td>{tr.tradeDate}</td>
+                        <td>
+                          <span className={`ic-tag is-side-${tr.side}`}>{tr.side}</span>
+                        </td>
+                        <td>
+                          {tr.symbol ? (
+                            <button type="button" className="ic-sym-link" onClick={() => void runInspect(tr.symbol, 90)}>
+                              <strong>{tr.name || tr.symbol}</strong> <span>{tr.symbol}</span>
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="num">{tr.quantity ? tr.quantity.toLocaleString("zh-CN") : "—"}</td>
+                        <td className="num">{tr.price ? fmtPx(tr.price, tr.symbol, tr.vehicle) : "—"}</td>
+                        <td className="num">{tr.fee ? fmtMoney(tr.fee) : "—"}</td>
+                        <td className="num">{fmtMoney(tr.amount)}</td>
+                        <td className="ic-muted">{tr.notes || "—"}</td>
+                        <td className="act">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="ic-icon-btn"
+                              title={t("Undo trade", "Undo trade")}
+                              disabled={busyKey === `trade:del:${tr.id}`}
+                              onClick={() => void handleUndoTrade(tr.id)}
+                            >
+                              <Trash size={14} />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: PERMANENT NEWS MEMORY (FTS5 + BGE-M3) */}
+      {tab === "news" && (
+        <div className="ic-news-wrap">
+          {newsStats?.available && (
+            <div className="ic-news-stats-bar">
+              <span>
+                <strong>{(newsStats.canonicalClusters ?? 0).toLocaleString("zh-CN")}</strong>{" "}
+                {t("unabhängige Ereignisse", "event clusters")} ({(newsStats.totalItems ?? 0).toLocaleString("zh-CN")}{" "}
+                {t("Rohmeldungen", "raw items")})
+              </span>
+              <span className="ic-sep">·</span>
+              <span>
+                {t("Vektor-Index", "Vectors")}:{" "}
+                <strong>{(newsStats.vectorCount ?? 0).toLocaleString("zh-CN")}</strong>{" "}
+                {newsStats.embeddingEnabled ? `(${newsStats.embeddingModel || "BGE-M3"})` : "(FTS5)"}
+              </span>
+              {newsStats.earliestDate && (
+                <>
+                  <span className="ic-sep">·</span>
+                  <span>
+                    {newsStats.earliestDate.slice(0, 10)} → {(newsStats.latestDate || "").slice(0, 10)}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <form
+            className="ic-news-search-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runNewsSearch();
+            }}
+          >
+            <div className="ic-news-input-wrap">
+              <MagnifyingGlass size={16} />
+              <input
+                type="text"
+                value={newsQuery}
+                onChange={(e) => setNewsQuery(e.target.value)}
+                placeholder={t(
+                  "Semantische & Volltextsuche (z.B. 特高压 国网招标, 铜矿停产, 减持)…",
+                  "Hybrid FTS5 + BGE-M3 search (e.g. 特高压 国网招标, 铜矿停产, 业绩预增)…",
+                )}
+              />
+            </div>
+            <select
+              value={newsSector}
+              onChange={(e) => {
+                setNewsSector(e.target.value);
+                void runNewsSearch({ sector: e.target.value });
+              }}
+            >
+              <option value="">{t("Alle 8 Sektoren", "All 8 sectors")}</option>
+              {CANONICAL_SECTORS.map((s) => (
+                <option key={s.sector} value={s.sector}>
+                  {s.sector}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              className="ic-news-sym-input"
+              value={newsSymbol}
+              onChange={(e) => setNewsSymbol(e.target.value)}
+              placeholder={t("Code (opt.)", "Code")}
+              maxLength={8}
+            />
+            <div className="ic-window-pills">
+              {[
+                { d: 30, label: t("30T", "30d") },
+                { d: 90, label: t("90T", "90d") },
+                { d: 365, label: t("1J", "1y") },
+                { d: 0, label: t("Alle", "All") },
+              ].map((opt) => (
+                <button
+                  key={opt.d}
+                  type="button"
+                  className={newsDays === opt.d ? "is-active" : ""}
+                  onClick={() => {
+                    setNewsDays(opt.d);
+                    void runNewsSearch({ days: opt.d });
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <label className="ic-check-inline">
+              <input
+                type="checkbox"
+                checked={newsOnlyRisk}
+                onChange={(e) => {
+                  setNewsOnlyRisk(e.target.checked);
+                  void runNewsSearch({ risk: e.target.checked });
+                }}
+              />
+              <span>{t("Nur Risiken", "Risk only")}</span>
+            </label>
+            <select
+              value={newsSort}
+              onChange={(e) => {
+                const v = e.target.value as "relevance" | "recent";
+                setNewsSort(v);
+                void runNewsSearch({ sort: v });
+              }}
+            >
+              <option value="relevance">{t("Relevanz", "Relevance")}</option>
+              <option value="recent">{t("Neueste", "Newest")}</option>
+            </select>
+            <button type="submit" className="ic-btn-primary" disabled={newsLoading}>
+              {newsLoading ? t("Suche…", "Searching…") : t("Suchen", "Search")}
+            </button>
+          </form>
+
+          {newsRes && !newsRes.available ? (
+            <div className="ic-panel-empty">
+              <p>{newsRes.reason}</p>
+            </div>
+          ) : newsRes && newsRes.items.length > 0 ? (
+            <div className="ic-news-results">
+              {newsRes.items.map((item: PulseNewsHit) => (
+                <article key={item.id} className={`ic-news-card ${item.isRisk ? "is-risk" : ""}`}>
+                  <div className="ic-news-card-meta">
+                    <span className="ic-news-date">{item.publishedDate}</span>
+                    <span className="ic-news-src">{SOURCE_LABELS[item.source] || item.source}</span>
+                    {item.sourceCount >= 2 && (
+                      <span className="ic-tag is-resonance">
+                        {t("Quellenresonanz", "Multi-source")} ×{item.sourceCount}
+                      </span>
+                    )}
+                    {item.matchMode && item.matchMode !== "filter" && (
+                      <span className="ic-tag">{item.matchMode.toUpperCase()}</span>
+                    )}
+                    {item.isRisk && <span className="ic-tag is-danger">⚠️ {t("Risiko", "Risk")}</span>}
+                    {(item.sectors || []).map((sec) => (
+                      <span key={sec} className="ic-tag">
+                        {sec}
+                      </span>
+                    ))}
+                    {(item.symbols || []).slice(0, 5).map((sym) => (
+                      <button
+                        key={sym}
+                        type="button"
+                        className="ic-tag is-clickable"
+                        onClick={() => void runInspect(sym, 90)}
+                      >
+                        {sym}
+                      </button>
+                    ))}
+                  </div>
+                  <h3 className="ic-news-card-title">
+                    {item.url ? (
+                      <a href={item.url} target="_blank" rel="noreferrer">
+                        {item.title} <ArrowSquareOut size={13} />
+                      </a>
+                    ) : (
+                      item.title
+                    )}
+                  </h3>
+                  {item.snippet && item.snippet !== item.title && (
+                    <p className="ic-news-card-snippet">{item.snippet}</p>
+                  )}
+                  {item.tags && item.tags.length > 0 && (
+                    <div className="ic-news-tags">
+                      {item.tags.map((tg) => (
+                        <span key={tg} className="ic-tag">
+                          #{tg}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="ic-panel-empty">
+              <p>{newsLoading ? t("Durchsuche Archiv…", "Searching archive…") : t("Keine passenden Meldungen gefunden.", "No matching news items found.")}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: UNIFIED SETTINGS & BATCH IMPORT */}
+      {tab === "settings" && (
+        <div className="ic-settings-grid">
+          {/* Email Alerts */}
+          <section className="ic-panel">
+            <div className="ic-panel-head">
+              <h2>
+                <EnvelopeSimple size={16} /> {t("E-Mail-Benachrichtigungen", "E-mail Alerts")}
+              </h2>
+              {!detail?.mailConfigured && (
+                <span className="ic-tag is-warn">{t("SMTP nicht konfiguriert", "Mail not configured")}</span>
+              )}
+            </div>
+            <form className="ic-form-stack" onSubmit={handleSaveEmail}>
+              <label className="ic-check-inline">
+                <input
+                  type="checkbox"
+                  checked={emailEnabled}
+                  onChange={(e) => setEmailEnabled(e.target.checked)}
+                />
+                <span>{t("E-Mail-Push für diesen Track aktivieren", "Enable e-mail push for this strategy track")}</span>
+              </label>
+              <label className="ic-field">
+                <span>{t("Empfänger (kommagetrennt)", "Recipients (comma-separated)")}</span>
+                <input
+                  type="text"
+                  value={emailRecipients}
+                  onChange={(e) => setEmailRecipients(e.target.value)}
+                  placeholder="trader@example.com"
+                />
+              </label>
+              <div className="ic-field-row">
+                <label className="ic-field">
+                  <span>{t("Versandmodus", "Delivery mode")}</span>
+                  <select value={emailMode} onChange={(e) => setEmailMode(e.target.value as PulseEmailMode)}>
+                    {PULSE_EMAIL_MODES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="ic-field">
+                  <span>{t("Mindest-Priorität", "Min severity")}</span>
+                  <select
+                    value={emailMinSeverity}
+                    onChange={(e) => setEmailMinSeverity(e.target.value as PulseAlertSeverity)}
+                  >
+                    {PULSE_ALERT_SEVERITIES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="ic-check-inline">
+                <input
+                  type="checkbox"
+                  checked={emailIncludeReport}
+                  onChange={(e) => setEmailIncludeReport(e.target.checked)}
+                />
+                <span>{t("Vollständigen Strategiebericht anhängen", "Include full Markdown report in e-mail")}</span>
+              </label>
+              <div className="ic-btn-row">
+                <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "email:save"}>
+                  {t("Speichern", "Save e-mail settings")}
+                </button>
+                <button
+                  type="button"
+                  className="ic-btn-ghost"
+                  disabled={!canEdit || busyKey === "email:test"}
+                  onClick={() => void handleSendTestEmail()}
+                >
+                  {t("Test-E-Mail senden", "Send test e-mail")}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Risk, Fees & Rotation Guardrails */}
+          <section className="ic-panel">
+            <div className="ic-panel-head">
+              <h2>
+                <SlidersHorizontal size={16} /> {t("Fee, risk & rotation rules", "Fee, risk & rotation rules")}
+              </h2>
+            </div>
+            <form className="ic-form-stack" onSubmit={handleSaveAccountCfg}>
+              <div className="ic-field-row">
+                <label className="ic-field">
+                  <span>{t("Cash reserve buffer (¥)", "Cash reserve buffer (¥)")}</span>
+                  <input value={cfgReserve} onChange={(e) => setCfgReserve(e.target.value)} />
+                </label>
+                <label className="ic-field">
+                  <span>{t("Max total exposure %", "Max total exposure %")}</span>
+                  <input value={cfgMaxPos} onChange={(e) => setCfgMaxPos(e.target.value)} />
+                </label>
+              </div>
+              <div className="ic-field-row">
+                <label className="ic-field">
+                  <span>{t("Max single position %", "Max single position %")}</span>
+                  <input value={cfgMaxSingle} onChange={(e) => setCfgMaxSingle(e.target.value)} />
+                </label>
+                <label className="ic-field">
+                  <span>{t("Max sector weight %", "Max sector weight %")}</span>
+                  <input value={cfgMaxSector} onChange={(e) => setCfgMaxSector(e.target.value)} />
+                </label>
+              </div>
+              <div className="ic-field-row">
+                <label className="ic-field">
+                  <span>{t("Commission (bps, e.g. 2.5)", "Commission (bps, e.g. 2.5)")}</span>
+                  <input value={cfgCommBps} onChange={(e) => setCfgCommBps(e.target.value)} />
+                </label>
+                <label className="ic-field">
+                  <span>{t("Min commission (¥)", "Min commission (¥)")}</span>
+                  <input value={cfgMinComm} onChange={(e) => setCfgMinComm(e.target.value)} />
+                </label>
+              </div>
+              <div className="ic-field-row">
+                <label className="ic-field">
+                  <span>{t("Rotation min hold days", "Rotation min hold days")}</span>
+                  <input value={cfgMinHoldDays} onChange={(e) => setCfgMinHoldDays(e.target.value)} />
+                </label>
+                <label className="ic-field">
+                  <span>{t("Trailing start gain %", "Trailing start gain %")}</span>
+                  <input value={cfgTrailingAct} onChange={(e) => setCfgTrailingAct(e.target.value)} />
+                </label>
+                <label className="ic-field">
+                  <span>{t("Trailing Drawdown %", "Trailing drawdown %")}</span>
+                  <input value={cfgTrailingDd} onChange={(e) => setCfgTrailingDd(e.target.value)} />
+                </label>
+              </div>
+              <label className="ic-check-inline">
+                <input
+                  type="checkbox"
+                  checked={cfgEtfWaive}
+                  onChange={(e) => setCfgEtfWaive(e.target.checked)}
+                />
+                <span>{t("Waive ¥5 min fee on ETFs", "Waive ¥5 min fee on ETFs")}</span>
+              </label>
+              <div className="ic-btn-row">
+                <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "acc:cfg"}>
+                  {t("Save rules", "Save rules")}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* Batch Real Portfolio Import */}
+          <section className="ic-panel span-full">
+            <div className="ic-panel-head">
+              <h2>{t("Startbestand & Bargeld importieren", "Batch Import Real Cash & Holdings")}</h2>
+            </div>
+            <form className="ic-form-stack" onSubmit={handleInitSubmit}>
+              <label className="ic-field" style={{ maxWidth: 260 }}>
+                <span>{t("Verfügbares Bargeld (¥)", "Current Real Cash Balance (¥)")}</span>
+                <input value={initCash} onChange={(e) => setInitCash(e.target.value)} placeholder="100000" required />
+              </label>
+              <div className="ic-init-rows">
+                {initRows.map((row, idx) => (
+                  <div key={idx} className="ic-init-row">
+                    <input
+                      value={row.symbol}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, symbol: e.target.value } : r)))
+                      }
+                      placeholder={t("6-st. Code", "6-digit code")}
+                    />
+                    <input
+                      value={row.name}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))
+                      }
+                      placeholder={t("e.g. NARI Tech", "e.g. NARI Tech")}
+                    />
+                    <select
+                      value={row.sector}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, sector: e.target.value } : r)))
+                      }
+                    >
+                      <option value="">{t("Sektor", "Sector")}</option>
+                      {CANONICAL_SECTORS.map((s) => (
+                        <option key={s.sector} value={s.sector}>
+                          {s.sector}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={row.quantity}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)))
+                      }
+                      placeholder={t("Stückzahl", "Quantity")}
+                    />
+                    <input
+                      value={row.avgCost}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, avgCost: e.target.value } : r)))
+                      }
+                      placeholder={t("Einstandspreis", "Avg cost")}
+                    />
+                    <input
+                      value={row.stopLoss}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, stopLoss: e.target.value } : r)))
+                      }
+                      placeholder="Stop-Loss"
+                    />
+                    <input
+                      value={row.takeProfit}
+                      onChange={(e) =>
+                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, takeProfit: e.target.value } : r)))
+                      }
+                      placeholder="Take-Profit"
+                    />
+                    <button
+                      type="button"
+                      className="ic-icon-btn"
+                      onClick={() => setInitRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))}
+                      aria-label={t("Zeile entfernen", "Remove row")}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="ic-btn-row">
+                <button
+                  type="button"
+                  className="ic-btn-ghost"
+                  onClick={() =>
+                    setInitRows((prev) => [
+                      ...prev,
+                      { symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" },
+                    ])
+                  }
+                >
+                  <Plus size={14} /> {t("Position hinzufügen", "Add row")}
+                </button>
+                <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "init:save"}>
+                  {t("Bestand übernehmen", "Apply real portfolio")}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* One-Click Trade & 2-Step Rotation Modal */}
+      {activeTrack && (
+        <PulseTradeModal
+          open={tradeModalOpen}
+          workspaceId={workspaceId}
+          trackId={activeTrack.id}
+          snapshot={snapshot}
+          preset={tradePreset}
+          onClose={() => {
+            setTradeModalOpen(false);
+            setTradePreset(null);
+          }}
+          onSaved={(next) => {
+            setSnapshot(next);
+            void loadTrackData(activeTrack.id, selectedRunId);
+          }}
+          notify={notify}
+        />
+      )}
+    </div>
+  );
+}

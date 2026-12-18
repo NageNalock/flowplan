@@ -450,8 +450,12 @@ export async function buildPulseEmailMessage(input: {
   const instName = (await instanceSettings()).name || "Flowplan";
   const trackLabel = track.shortName || track.name || track.slug;
   const baseUrl = mailAppUrl();
-  const trackUrl = `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}#home`;
-  const portfolioUrl = `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}&tab=portfolio#home`;
+  const trackUrl = track.portfolioEnabled
+    ? `${baseUrl}/#ic?track=${encodeURIComponent(track.slug)}`
+    : `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}#home`;
+  const portfolioUrl = track.portfolioEnabled
+    ? `${baseUrl}/#ic?track=${encodeURIComponent(track.slug)}&tab=desk`
+    : `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}&tab=portfolio#home`;
 
   // Crisp, scannable subject line
   const metricPill = track.primaryMetric?.value ? ` · ${track.primaryMetric.value}` : "";

@@ -12,6 +12,8 @@ import {
   PULSE_PORTFOLIO_WATCH_KINDS,
   PULSE_PORTFOLIO_WATCH_STATUSES,
   type PulseActionOrder,
+  type PulseNewsSearchResponse,
+  type PulseNewsStatsResponse,
   type PulsePortfolioAccount,
   type PulsePortfolioPosition,
   type PulsePortfolioSnapshot,
@@ -20,6 +22,7 @@ import {
   type PulsePortfolioWatch,
   type PulsePortfolioWatchKind,
   type PulsePortfolioWatchStatus,
+  type PulseStockInspectionResponse,
 } from "./pulse-shared";
 
 const uuid = z.uuid();
@@ -1634,4 +1637,164 @@ export async function syncPulsePortfolioQuotes(
   });
 
   return { updated };
+}
+
+// ---- Optional Local Phantom-Stock Control API Proxy (loopback-only) ----
+
+function controlConfig(): { baseUrl: string; token: string } | null {
+  const baseUrl = (process.env.PHANTOM_STOCK_CONTROL_URL || "").trim().replace(/\/+$/, "");
+  if (!baseUrl) return null;
+  const token = (process.env.PHANTOM_STOCK_CONTROL_TOKEN || "").trim();
+  return { baseUrl, token };
+}
+
+async function callControlApi<T>(
+  method: "GET" | "POST",
+  pathWithQuery: string,
+  timeoutMs = 25_000,
+): Promise<{ ok: true; data: T } | { ok: false; reason: string; status?: number }> {
+  const cfg = controlConfig();
+  if (!cfg) {
+    return {
+      ok: false,
+      reason: ct(
+        "Lokaler Strategie-Daemon nicht konfiguriert (PHANTOM_STOCK_CONTROL_URL).",
+        "Local phantom-stock control API is not configured (PHANTOM_STOCK_CONTROL_URL).",
+      ),
+    };
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+    const res = await fetch(`${cfg.baseUrl}${pathWithQuery}`, {
+      method,
+      headers,
+      signal: ac.signal,
+      cache: "no-store",
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const errMsg =
+        parsed && typeof parsed === "object" && "error" in parsed && typeof (parsed as { error?: unknown }).error === "string"
+          ? String((parsed as { error: string }).error)
+          : `HTTP ${res.status}`;
+      return { ok: false, reason: errMsg, status: res.status };
+    }
+    return { ok: true, data: parsed as T };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "Control API unreachable",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function inspectPulseStock(
+  user: Identity,
+  rawInput: { workspaceId: string; symbol: string; days?: number },
+): Promise<PulseStockInspectionResponse> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const sym = normalizePortfolioSymbol(rawInput.symbol || "");
+  if (sym.length !== 6) {
+    throw new HttpError(400, ct("Bitte 6-stelligen A-Share-Code angeben.", "Please enter a valid 6-digit A-share symbol."));
+  }
+  const days = Number.isFinite(rawInput.days) ? Math.max(0, Math.min(3650, Math.trunc(Number(rawInput.days)))) : 90;
+  const res = await callControlApi<Omit<PulseStockInspectionResponse, "available">>(
+    "GET",
+    `/api/internal/inspect?symbol=${encodeURIComponent(sym)}&days=${days}`,
+    35_000,
+  );
+  if (!res.ok) {
+    if (res.status === 400) throw new HttpError(400, res.reason);
+    return { available: false, reason: res.reason };
+  }
+  return { available: true, ...res.data };
+}
+
+export async function refreshPulsePortfolioQuotesLive(
+  user: Identity,
+  rawInput: { workspaceId: string },
+): Promise<{ available: boolean; updated?: number; positions?: number; asOf?: string; reason?: string }> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "editor");
+  const res = await callControlApi<{ updated: number; positions: number; asOf?: string }>(
+    "POST",
+    "/api/internal/refresh-quotes",
+    25_000,
+  );
+  if (!res.ok) return { available: false, reason: res.reason };
+  return { available: true, ...res.data };
+}
+
+export async function searchPulseNews(
+  user: Identity,
+  rawInput: {
+    workspaceId: string;
+    q?: string;
+    symbol?: string;
+    sector?: string;
+    days?: number;
+    risk?: boolean;
+    sort?: string;
+    limit?: number;
+  },
+): Promise<PulseNewsSearchResponse> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const params = new URLSearchParams();
+  if (rawInput.q?.trim()) params.set("q", rawInput.q.trim());
+  if (rawInput.symbol?.trim()) params.set("symbol", normalizePortfolioSymbol(rawInput.symbol));
+  if (rawInput.sector?.trim()) params.set("sector", rawInput.sector.trim());
+  if (rawInput.days !== undefined && Number.isFinite(rawInput.days)) {
+    params.set("days", String(Math.max(0, Math.min(3650, Math.trunc(rawInput.days)))));
+  }
+  if (rawInput.risk) params.set("risk", "1");
+  if (rawInput.sort === "recent" || rawInput.sort === "relevance") params.set("sort", rawInput.sort);
+  const limit = Number.isFinite(rawInput.limit) ? Math.max(1, Math.min(50, Math.trunc(Number(rawInput.limit)))) : 20;
+  params.set("limit", String(limit));
+
+  const res = await callControlApi<Omit<PulseNewsSearchResponse, "available">>(
+    "GET",
+    `/api/internal/news/search?${params.toString()}`,
+    25_000,
+  );
+  if (!res.ok) {
+    return {
+      available: false,
+      reason: res.reason,
+      query: rawInput.q || "",
+      days: rawInput.days ?? 0,
+      sort: rawInput.sort || "relevance",
+      vectorUsed: false,
+      totalHits: 0,
+      items: [],
+    };
+  }
+  return { available: true, ...res.data };
+}
+
+export async function getPulseNewsStats(
+  user: Identity,
+  rawInput: { workspaceId: string },
+): Promise<PulseNewsStatsResponse> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const res = await callControlApi<Omit<PulseNewsStatsResponse, "available">>(
+    "GET",
+    "/api/internal/news/stats",
+    15_000,
+  );
+  if (!res.ok) return { available: false, reason: res.reason };
+  return { available: true, ...res.data };
 }

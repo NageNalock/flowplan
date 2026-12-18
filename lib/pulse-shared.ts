@@ -138,6 +138,120 @@ export type PulseActionOrder = {
   urgent?: boolean;
 };
 
+export type PulseSectorHeatItem = {
+  sector: string;
+  signal: string;
+  driver?: string;
+  representativeEtf?: string;
+};
+
+export type PulseNewsHit = {
+  id: number;
+  publishedAt: number;
+  publishedDate: string;
+  source: string;
+  sourceCount: number;
+  level: string;
+  title: string;
+  snippet: string;
+  url?: string;
+  sectors?: string[];
+  symbols?: string[];
+  tags?: string[];
+  isRisk: boolean;
+  score?: number;
+  matchMode?: string;
+};
+
+export type PulseNewsSearchResponse = {
+  available: boolean;
+  reason?: string;
+  query: string;
+  days: number;
+  sort: string;
+  vectorUsed: boolean;
+  totalHits: number;
+  items: PulseNewsHit[];
+};
+
+export type PulseNewsStatsResponse = {
+  available: boolean;
+  reason?: string;
+  totalItems?: number;
+  canonicalClusters?: number;
+  vectorCount?: number;
+  embeddingEnabled?: boolean;
+  embeddingModel?: string;
+  riskItems?: number;
+  earliestDate?: string;
+  latestDate?: string;
+  fileSizeBytes?: number;
+  bySource?: Record<string, number>;
+  bySector?: Record<string, number>;
+};
+
+export type PulseStockInspectionResponse = {
+  available: boolean;
+  reason?: string;
+  symbol?: string;
+  name?: string;
+  instrumentType?: string;
+  sector?: string;
+  suggestedStopLoss?: number;
+  suggestedBuyLow?: number;
+  suggestedBuyHigh?: number;
+  hydratedNotices?: number;
+  report?: {
+    symbol: string;
+    name?: string;
+    instrumentType: string;
+    group?: string;
+    tradeDate: string;
+    close: number;
+    ret1Pct: number;
+    ret5Pct: number;
+    ret20Pct: number;
+    ret60Pct: number;
+    ma20: number;
+    ma60: number;
+    aboveMa20: boolean;
+    aboveMa60: boolean;
+    atr14Pct: number;
+    cmf20: number;
+    pricePos250Pct?: number;
+    pricePos750Pct?: number;
+    highVolumeStall?: boolean;
+    gateStatus: string;
+    gateReasons?: string[];
+    valuation?: {
+      lastPrice: number;
+      pctChange: number;
+      pe?: number;
+      pb?: number;
+      turnoverRate?: number;
+      totalMarketCapYi?: number;
+    };
+    fundFlow?: {
+      available: boolean;
+      net1Yi: number;
+      net5Yi: number;
+      net20Yi: number;
+      ratio20Pct: number;
+      positiveDays20: number;
+    };
+    riskAlertCount?: number;
+  };
+  newsTimeline?: {
+    symbol: string;
+    name?: string;
+    sector?: string;
+    days: number;
+    totalCount: number;
+    riskCount: number;
+    items: PulseNewsHit[];
+  };
+};
+
 export type PulsePortfolioTradeSide =
   | "buy"
   | "sell"
@@ -374,6 +488,7 @@ export type PulseTrackSummary = {
   emailLastSentAt: number;
   portfolioEnabled: boolean;
   actionOrders: PulseActionOrder[];
+  sectorHeat: PulseSectorHeatItem[];
 };
 
 export type PulseRunSummary = {
@@ -400,6 +515,7 @@ export type PulseTrackDetailPayload = {
   selectedRunId: string | null;
   reportMarkdown: string;
   actionOrders: PulseActionOrder[];
+  sectorHeat: PulseSectorHeatItem[];
   sparklines: PulseSparklineSeries[];
   runs: PulseRunSummary[];
   mailConfigured: boolean;

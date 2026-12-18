@@ -226,9 +226,13 @@ import { listPulseCollectors, refreshPulseTracks } from "@/lib/pulse-pull";
 import {
   actOnPulsePortfolioWatch,
   deletePulsePortfolioTrade,
+  getPulseNewsStats,
   getPulsePortfolioSnapshot,
   initPulsePortfolio,
+  inspectPulseStock,
   recordPulsePortfolioTrade,
+  refreshPulsePortfolioQuotesLive,
+  searchPulseNews,
   syncPulsePortfolioQuotes,
   updatePulsePortfolioAccount,
   updatePulsePortfolioPosition,
@@ -421,6 +425,43 @@ async function handleGET(
         }),
         noStore,
       );
+    }
+    if (path.length === 3 && path[0] === "pulse" && path[1] === "portfolio") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const pUser = await requireUser();
+      const workspaceId = url.searchParams.get("workspaceId") || "";
+      if (path[2] === "inspect") {
+        const rawDays = url.searchParams.get("days");
+        const days = rawDays !== null && rawDays !== "" ? Number(rawDays) : 90;
+        return NextResponse.json(
+          await inspectPulseStock(pUser, {
+            workspaceId,
+            symbol: url.searchParams.get("symbol") || "",
+            days,
+          }),
+          noStore,
+        );
+      }
+      if (path[2] === "news") {
+        const rawDays = url.searchParams.get("days");
+        const rawLimit = url.searchParams.get("limit");
+        return NextResponse.json(
+          await searchPulseNews(pUser, {
+            workspaceId,
+            q: url.searchParams.get("q") || undefined,
+            symbol: url.searchParams.get("symbol") || undefined,
+            sector: url.searchParams.get("sector") || undefined,
+            days: rawDays !== null && rawDays !== "" ? Number(rawDays) : 0,
+            risk: url.searchParams.get("risk") === "1" || url.searchParams.get("risk") === "true",
+            sort: url.searchParams.get("sort") || undefined,
+            limit: rawLimit ? Number(rawLimit) : 20,
+          }),
+          noStore,
+        );
+      }
+      if (path[2] === "news-stats") {
+        return NextResponse.json(await getPulseNewsStats(pUser, { workspaceId }), noStore);
+      }
     }
     const user = await requireUser();
     if (path.length === 1 && path[0] === "tokens")
@@ -1968,6 +2009,15 @@ async function handlePOST(
         return NextResponse.json(await actOnPulsePortfolioWatch(pAuth, body), noStore);
       if (path.length === 3 && path[2] === "quotes")
         return NextResponse.json(await syncPulsePortfolioQuotes(pAuth, body), noStore);
+      if (path.length === 3 && path[2] === "refresh-quotes") {
+        if (pAuth.kind !== "user") throw new HttpError(403, "User session required.");
+        return NextResponse.json(
+          await refreshPulsePortfolioQuotesLive(pAuth.user, {
+            workspaceId: String((body as { workspaceId?: unknown })?.workspaceId || ""),
+          }),
+          noStore,
+        );
+      }
     }
     const user = await requireUser();
     // Every POST here changes something; read tokens only read (the
