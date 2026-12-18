@@ -1,0 +1,1637 @@
+import { z } from "zod";
+import { all, id, one, run, transaction } from "./db";
+import { HttpError } from "./auth";
+import { requireMember } from "./permissions";
+import { ct } from "./content-locale";
+import type { Identity } from "./types";
+import type { PulseTokenAuth, TrackRow } from "./pulse";
+import {
+  estimateAShareTradeFee,
+  isAShareEtfSymbol,
+  PULSE_PORTFOLIO_TRADE_SIDES,
+  PULSE_PORTFOLIO_WATCH_KINDS,
+  PULSE_PORTFOLIO_WATCH_STATUSES,
+  type PulseActionOrder,
+  type PulsePortfolioAccount,
+  type PulsePortfolioPosition,
+  type PulsePortfolioSnapshot,
+  type PulsePortfolioTrade,
+  type PulsePortfolioTradeSide,
+  type PulsePortfolioWatch,
+  type PulsePortfolioWatchKind,
+  type PulsePortfolioWatchStatus,
+} from "./pulse-shared";
+
+const uuid = z.uuid();
+
+export type PulsePortfolioAuth =
+  | { kind: "user"; user: Identity }
+  | { kind: "pulse_token"; auth: PulseTokenAuth };
+
+type AccountRow = {
+  track_id: string;
+  workspace_id: string;
+  currency: string;
+  cash_balance: number;
+  cash_reserve: number;
+  max_position_pct: number;
+  max_single_pct: number;
+  max_sector_pct: number;
+  commission_rate: number;
+  min_commission: number;
+  etf_waive_min_fee: number;
+  stamp_duty_rate: number;
+  transfer_fee_rate: number;
+  rotation_min_hold_days: number;
+  trailing_activate_pct: number;
+  trailing_drawdown_pct: number;
+  updated_at: number;
+};
+
+type TradeRow = {
+  id: string;
+  track_id: string;
+  workspace_id: string;
+  trade_date: string;
+  executed_at: number;
+  side: string;
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  quantity: number;
+  price: number;
+  fee: number;
+  amount: number;
+  t_plus_rule: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  signal_key: string;
+  notes: string;
+  created_by: string;
+  created_at: number;
+};
+
+type PositionRow = {
+  track_id: string;
+  symbol: string;
+  workspace_id: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  total_qty: number;
+  avg_cost: number;
+  realized_pnl: number;
+  first_buy_date: string;
+  last_buy_date: string;
+  last_trade_at: number;
+  high_water_price: number;
+  last_price: number;
+  last_change_pct: number;
+  quote_updated_at: number;
+  t_plus_rule: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  trailing_stop_pct: number | null;
+  watch_enabled: number;
+  locked: number;
+  notes: string;
+  updated_at: number;
+};
+
+type WatchRow = {
+  id: string;
+  track_id: string;
+  workspace_id: string;
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  kind: string;
+  source: string;
+  status: string;
+  priority: number;
+  buy_low: number | null;
+  buy_high: number | null;
+  max_gap_up_pct: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  target_position_pct: number;
+  rotate_from_symbol: string;
+  rotate_from_name: string;
+  reason: string;
+  ignored_date: string;
+  last_triggered_at: number;
+  last_trigger_price: number;
+  trigger_count_today: number;
+  trigger_date: string;
+  created_at: number;
+  updated_at: number;
+};
+
+const shanghaiDateFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function shanghaiDateString(ms = Date.now()): string {
+  return shanghaiDateFmt.format(new Date(ms));
+}
+
+export function normalizePortfolioSymbol(raw: string): string {
+  let s = raw.trim().toUpperCase();
+  s = s.replace(/\.(SH|SZ|BJ|SS)$/i, "");
+  s = s.replace(/^(SH|SZ|BJ)/i, "");
+  return s.replace(/[^A-Z0-9]/g, "").slice(0, 16);
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function round4(v: number): number {
+  return Math.round(v * 10_000) / 10_000;
+}
+
+function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function calendarDaysBetween(fromDate: string, toDate: string): number {
+  if (!fromDate || !toDate) return 0;
+  const a = Date.parse(`${fromDate}T00:00:00+08:00`);
+  const b = Date.parse(`${toDate}T00:00:00+08:00`);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return 0;
+  return Math.floor((b - a) / 86_400_000);
+}
+
+function rowToAccount(row: AccountRow): PulsePortfolioAccount {
+  return {
+    trackId: row.track_id,
+    workspaceId: row.workspace_id,
+    currency: row.currency || "CNY",
+    cashBalance: round2(Number(row.cash_balance || 0)),
+    cashReserve: round2(Number(row.cash_reserve ?? 500)),
+    maxPositionPct: round2(Number(row.max_position_pct ?? 80)),
+    maxSinglePct: round2(Number(row.max_single_pct ?? 25)),
+    maxSectorPct: round2(Number(row.max_sector_pct ?? 35)),
+    commissionRate: Number(row.commission_rate ?? 0.00025),
+    minCommission: round2(Number(row.min_commission ?? 5)),
+    etfWaiveMinFee: Number(row.etf_waive_min_fee ?? 1) !== 0,
+    stampDutyRate: Number(row.stamp_duty_rate ?? 0.0005),
+    transferFeeRate: Number(row.transfer_fee_rate ?? 0.00001),
+    rotationMinHoldDays: Math.max(0, Math.round(Number(row.rotation_min_hold_days ?? 3))),
+    trailingActivatePct: round2(Number(row.trailing_activate_pct ?? 8)),
+    trailingDrawdownPct: round2(Number(row.trailing_drawdown_pct ?? 3.5)),
+    updatedAt: Number(row.updated_at || 0),
+  };
+}
+
+function rowToTrade(row: TradeRow): PulsePortfolioTrade {
+  return {
+    id: row.id,
+    tradeDate: row.trade_date,
+    executedAt: Number(row.executed_at || 0),
+    side: row.side as PulsePortfolioTradeSide,
+    symbol: row.symbol || "",
+    name: row.name || "",
+    vehicle: row.vehicle || "",
+    sector: row.sector || "",
+    quantity: Number(row.quantity || 0),
+    price: Number(row.price || 0),
+    fee: round2(Number(row.fee || 0)),
+    amount: round2(Number(row.amount || 0)),
+    tPlusRule: Number(row.t_plus_rule ?? 1) === 0 ? 0 : 1,
+    stopLoss: row.stop_loss === null || row.stop_loss === undefined ? null : Number(row.stop_loss),
+    takeProfit: row.take_profit === null || row.take_profit === undefined ? null : Number(row.take_profit),
+    signalKey: row.signal_key || "",
+    notes: row.notes || "",
+    createdBy: row.created_by || "",
+    createdAt: Number(row.created_at || 0),
+  };
+}
+
+function rowToWatch(row: WatchRow, todayCST: string): PulsePortfolioWatch {
+  let status = row.status as PulsePortfolioWatchStatus;
+  if (status === "ignored_today" && row.ignored_date && row.ignored_date !== todayCST) {
+    status = "watching";
+  }
+  if (status === "triggered" && row.trigger_date && row.trigger_date !== todayCST) {
+    status = "watching";
+  }
+  const triggerCountToday = row.trigger_date === todayCST ? Number(row.trigger_count_today || 0) : 0;
+  return {
+    id: row.id,
+    symbol: row.symbol,
+    name: row.name || row.symbol,
+    vehicle: row.vehicle || "",
+    sector: row.sector || "",
+    kind: row.kind as PulsePortfolioWatchKind,
+    source: row.source === "manual" ? "manual" : "ic",
+    status,
+    priority: Number(row.priority ?? 50),
+    buyLow: row.buy_low === null || row.buy_low === undefined ? null : Number(row.buy_low),
+    buyHigh: row.buy_high === null || row.buy_high === undefined ? null : Number(row.buy_high),
+    maxGapUpPct: round2(Number(row.max_gap_up_pct ?? 2.5)),
+    stopLoss: row.stop_loss === null || row.stop_loss === undefined ? null : Number(row.stop_loss),
+    takeProfit: row.take_profit === null || row.take_profit === undefined ? null : Number(row.take_profit),
+    targetPositionPct: round2(Number(row.target_position_pct || 0)),
+    rotateFromSymbol: row.rotate_from_symbol || "",
+    rotateFromName: row.rotate_from_name || "",
+    reason: row.reason || "",
+    ignoredDate: row.ignored_date || "",
+    lastTriggeredAt: Number(row.last_triggered_at || 0),
+    lastTriggerPrice: Number(row.last_trigger_price || 0),
+    triggerCountToday,
+    triggerDate: row.trigger_date || "",
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0),
+  };
+}
+
+async function resolveTrackForAuth(
+  auth: PulsePortfolioAuth,
+  selector: { workspaceId?: string; trackId?: string; slug?: string },
+  minRole: "viewer" | "editor",
+): Promise<{ track: TrackRow; actorId: string }> {
+  let workspaceId: string;
+  let actorId: string;
+  if (auth.kind === "pulse_token") {
+    workspaceId = auth.auth.workspaceId;
+    if (selector.workspaceId && selector.workspaceId !== workspaceId) {
+      throw new HttpError(403, ct("Pulse-Token gilt nicht für diesen Arbeitsbereich.", "Pulse token is scoped to another workspace."));
+    }
+    actorId = `pulse_token:${auth.auth.tokenId}`;
+  } else {
+    if (!selector.workspaceId) throw new HttpError(400, ct("workspaceId fehlt.", "workspaceId is required."));
+    workspaceId = uuid.parse(selector.workspaceId);
+    await requireMember(auth.user, workspaceId, minRole);
+    actorId = auth.user.id;
+  }
+
+  let track: TrackRow | undefined;
+  if (selector.trackId) {
+    const tid = uuid.parse(selector.trackId);
+    track = await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=? AND workspace_id=?", tid, workspaceId);
+  } else if (selector.slug) {
+    const slug = selector.slug.trim().toLowerCase();
+    track = await one<TrackRow>("SELECT * FROM pulse_tracks WHERE slug=? AND workspace_id=?", slug, workspaceId);
+  } else {
+    throw new HttpError(400, ct("trackId oder slug fehlt.", "trackId or slug is required."));
+  }
+  if (!track) throw new HttpError(404, ct("Pulse-Eintrag nicht gefunden.", "Pulse track not found."));
+  return { track, actorId };
+}
+
+async function ensureAccountInTx(trackId: string, workspaceId: string, nowMs: number): Promise<AccountRow> {
+  let row = await one<AccountRow>("SELECT * FROM pulse_portfolio_accounts WHERE track_id=?", trackId);
+  if (!row) {
+    await run(
+      `INSERT INTO pulse_portfolio_accounts(
+         track_id,workspace_id,currency,cash_balance,cash_reserve,
+         max_position_pct,max_single_pct,max_sector_pct,
+         commission_rate,min_commission,etf_waive_min_fee,stamp_duty_rate,transfer_fee_rate,
+         rotation_min_hold_days,trailing_activate_pct,trailing_drawdown_pct,updated_at
+       ) VALUES(?,?,'CNY',0,500,80,25,35,0.00025,5,1,0.0005,0.00001,3,8,3.5,?)`,
+      trackId,
+      workspaceId,
+      nowMs,
+    );
+    row = (await one<AccountRow>("SELECT * FROM pulse_portfolio_accounts WHERE track_id=?", trackId))!;
+  }
+  return row;
+}
+
+type DerivedPosition = {
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  totalQty: number;
+  avgCost: number;
+  realizedPnl: number;
+  firstBuyDate: string;
+  lastBuyDate: string;
+  lastTradeAt: number;
+  highWaterPrice: number;
+  tPlusRule: 0 | 1;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  trailingStopPct: number | null;
+  watchEnabled: number;
+  locked: number;
+  notes: string;
+  lastPrice: number;
+  lastChangePct: number;
+  quoteUpdatedAt: number;
+};
+
+/**
+ * Replays the full trade ledger chronologically inside an active transaction,
+ * updating cash_balance and all position rows while strictly preserving
+ * user-owned watch controls and live market quotes.
+ */
+async function recomputePortfolioInTx(trackId: string, workspaceId: string, nowMs: number): Promise<void> {
+  await ensureAccountInTx(trackId, workspaceId, nowMs);
+  const existingPosRows = await all<PositionRow>("SELECT * FROM pulse_portfolio_positions WHERE track_id=?", trackId);
+  const existingBySym = new Map<string, PositionRow>();
+  for (const r of existingPosRows) existingBySym.set(r.symbol, r);
+
+  const trades = await all<TradeRow>(
+    "SELECT * FROM pulse_portfolio_trades WHERE track_id=? ORDER BY executed_at ASC, created_at ASC, id ASC",
+    trackId,
+  );
+
+  let cashBalance = 0;
+  const derived = new Map<string, DerivedPosition>();
+
+  const getOrCreate = (sym: string, tr?: TradeRow): DerivedPosition => {
+    let p = derived.get(sym);
+    if (!p) {
+      const prev = existingBySym.get(sym);
+      p = {
+        symbol: sym,
+        name: prev?.name || tr?.name || sym,
+        vehicle: prev?.vehicle || tr?.vehicle || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股"),
+        sector: prev?.sector || tr?.sector || "",
+        totalQty: 0,
+        avgCost: 0,
+        realizedPnl: 0,
+        firstBuyDate: "",
+        lastBuyDate: "",
+        lastTradeAt: 0,
+        highWaterPrice: Number(prev?.high_water_price || 0),
+        tPlusRule: prev ? (Number(prev.t_plus_rule) === 0 ? 0 : 1) : (tr && Number(tr.t_plus_rule) === 0 ? 0 : 1),
+        stopLoss: prev?.stop_loss ?? null,
+        takeProfit: prev?.take_profit ?? null,
+        trailingStopPct: prev?.trailing_stop_pct ?? null,
+        watchEnabled: prev ? Number(prev.watch_enabled) : 1,
+        locked: prev ? Number(prev.locked) : 0,
+        notes: prev?.notes || "",
+        lastPrice: Number(prev?.last_price || 0),
+        lastChangePct: Number(prev?.last_change_pct || 0),
+        quoteUpdatedAt: Number(prev?.quote_updated_at || 0),
+      };
+      derived.set(sym, p);
+    }
+    if (tr) {
+      if (tr.name) p.name = tr.name;
+      if (tr.vehicle) p.vehicle = tr.vehicle;
+      if (tr.sector) p.sector = tr.sector;
+    }
+    return p;
+  };
+
+  for (const tr of trades) {
+    const qty = Number(tr.quantity || 0);
+    const price = Number(tr.price || 0);
+    const fee = Math.max(0, Number(tr.fee || 0));
+    const amt = Number(tr.amount || 0);
+    const sym = normalizePortfolioSymbol(tr.symbol || "");
+
+    switch (tr.side as PulsePortfolioTradeSide) {
+      case "deposit": {
+        const delta = Math.abs(amt || price);
+        cashBalance += delta;
+        break;
+      }
+      case "withdraw": {
+        const delta = Math.abs(amt || price);
+        cashBalance -= delta;
+        break;
+      }
+      case "calibrate_cash": {
+        cashBalance = price;
+        break;
+      }
+      case "buy": {
+        if (!sym || qty <= 0 || price < 0) break;
+        const p = getOrCreate(sym, tr);
+        const gross = qty * price;
+        const totalCostBefore = p.totalQty * p.avgCost;
+        const nextQty = round4(p.totalQty + qty);
+        p.avgCost = nextQty > 0 ? round4((totalCostBefore + gross + fee) / nextQty) : 0;
+        p.totalQty = nextQty;
+        cashBalance -= gross + fee;
+        if (!p.firstBuyDate) p.firstBuyDate = tr.trade_date;
+        p.lastBuyDate = tr.trade_date;
+        p.lastTradeAt = Math.max(p.lastTradeAt, Number(tr.executed_at || 0));
+        if (price > p.highWaterPrice) p.highWaterPrice = price;
+        if (p.lastPrice <= 0 && price > 0) p.lastPrice = price;
+        if (tr.stop_loss !== null && tr.stop_loss !== undefined && Number(tr.stop_loss) > 0 && p.stopLoss === null) {
+          p.stopLoss = Number(tr.stop_loss);
+        }
+        if (tr.take_profit !== null && tr.take_profit !== undefined && Number(tr.take_profit) > 0 && p.takeProfit === null) {
+          p.takeProfit = Number(tr.take_profit);
+        }
+        break;
+      }
+      case "sell": {
+        if (!sym || qty <= 0 || price < 0) break;
+        const p = getOrCreate(sym, tr);
+        const gross = qty * price;
+        const matchedQty = Math.min(qty, p.totalQty);
+        const proceeds = gross - fee;
+        p.realizedPnl = round2(p.realizedPnl + (proceeds - matchedQty * p.avgCost));
+        p.totalQty = Math.max(0, round4(p.totalQty - qty));
+        cashBalance += proceeds;
+        p.lastTradeAt = Math.max(p.lastTradeAt, Number(tr.executed_at || 0));
+        if (p.totalQty <= 0.0001) {
+          p.totalQty = 0;
+          p.avgCost = 0;
+          p.firstBuyDate = "";
+          p.highWaterPrice = 0;
+        }
+        break;
+      }
+      case "dividend": {
+        const cashDiv = Math.abs(amt || price);
+        cashBalance += cashDiv;
+        if (sym) {
+          const p = getOrCreate(sym, tr);
+          p.realizedPnl = round2(p.realizedPnl + cashDiv);
+          p.lastTradeAt = Math.max(p.lastTradeAt, Number(tr.executed_at || 0));
+        }
+        break;
+      }
+      case "split": {
+        if (!sym || qty <= 0) break;
+        const p = getOrCreate(sym, tr);
+        const oldCostTotal = p.totalQty * p.avgCost;
+        p.totalQty = round4(p.totalQty + qty);
+        p.avgCost = p.totalQty > 0 ? round4(oldCostTotal / p.totalQty) : 0;
+        p.lastTradeAt = Math.max(p.lastTradeAt, Number(tr.executed_at || 0));
+        break;
+      }
+      case "calibrate_position": {
+        if (!sym) break;
+        const p = getOrCreate(sym, tr);
+        p.totalQty = Math.max(0, round4(qty));
+        p.avgCost = p.totalQty > 0 ? Math.max(0, round4(price)) : 0;
+        p.lastTradeAt = Math.max(p.lastTradeAt, Number(tr.executed_at || 0));
+        if (p.totalQty > 0) {
+          if (!p.firstBuyDate) p.firstBuyDate = tr.trade_date;
+          const refPx = Math.max(p.lastPrice, p.avgCost);
+          if (refPx > p.highWaterPrice) p.highWaterPrice = refPx;
+          if (p.lastPrice <= 0 && p.avgCost > 0) p.lastPrice = p.avgCost;
+          if (tr.stop_loss !== null && tr.stop_loss !== undefined && Number(tr.stop_loss) > 0 && p.stopLoss === null) {
+            p.stopLoss = Number(tr.stop_loss);
+          }
+          if (tr.take_profit !== null && tr.take_profit !== undefined && Number(tr.take_profit) > 0 && p.takeProfit === null) {
+            p.takeProfit = Number(tr.take_profit);
+          }
+        } else {
+          p.firstBuyDate = "";
+          p.highWaterPrice = 0;
+        }
+        break;
+      }
+    }
+  }
+
+  cashBalance = round2(cashBalance);
+  await run(
+    "UPDATE pulse_portfolio_accounts SET cash_balance=?, updated_at=? WHERE track_id=?",
+    cashBalance,
+    nowMs,
+    trackId,
+  );
+
+  // Upsert derived positions and zero-out any stale position whose trades were all deleted.
+  for (const [sym, p] of derived.entries()) {
+    await run(
+      `INSERT INTO pulse_portfolio_positions(
+         track_id,symbol,workspace_id,name,vehicle,sector,
+         total_qty,avg_cost,realized_pnl,first_buy_date,last_buy_date,last_trade_at,
+         high_water_price,last_price,last_change_pct,quote_updated_at,
+         t_plus_rule,stop_loss,take_profit,trailing_stop_pct,watch_enabled,locked,notes,updated_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(track_id,symbol) DO UPDATE SET
+         name=excluded.name,
+         vehicle=excluded.vehicle,
+         sector=excluded.sector,
+         total_qty=excluded.total_qty,
+         avg_cost=excluded.avg_cost,
+         realized_pnl=excluded.realized_pnl,
+         first_buy_date=excluded.first_buy_date,
+         last_buy_date=excluded.last_buy_date,
+         last_trade_at=excluded.last_trade_at,
+         high_water_price=excluded.high_water_price,
+         last_price=excluded.last_price,
+         stop_loss=excluded.stop_loss,
+         take_profit=excluded.take_profit,
+         updated_at=excluded.updated_at`,
+      trackId,
+      sym,
+      workspaceId,
+      p.name,
+      p.vehicle,
+      p.sector,
+      p.totalQty,
+      p.avgCost,
+      p.realizedPnl,
+      p.firstBuyDate,
+      p.lastBuyDate,
+      p.lastTradeAt,
+      p.highWaterPrice,
+      p.lastPrice,
+      p.lastChangePct,
+      p.quoteUpdatedAt,
+      p.tPlusRule,
+      p.stopLoss,
+      p.takeProfit,
+      p.trailingStopPct,
+      p.watchEnabled,
+      p.locked,
+      p.notes,
+      nowMs,
+    );
+  }
+
+  for (const prev of existingPosRows) {
+    if (!derived.has(prev.symbol)) {
+      await run("DELETE FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?", trackId, prev.symbol);
+    }
+  }
+}
+
+async function buildSnapshotForTrack(track: TrackRow, nowMs = Date.now()): Promise<PulsePortfolioSnapshot> {
+  const todayCST = shanghaiDateString(nowMs);
+  const accRow = await one<AccountRow>("SELECT * FROM pulse_portfolio_accounts WHERE track_id=?", track.id);
+  const account: PulsePortfolioAccount = accRow
+    ? rowToAccount(accRow)
+    : {
+        trackId: track.id,
+        workspaceId: track.workspace_id,
+        currency: "CNY",
+        cashBalance: 0,
+        cashReserve: 500,
+        maxPositionPct: 80,
+        maxSinglePct: 25,
+        maxSectorPct: 35,
+        commissionRate: 0.00025,
+        minCommission: 5,
+        etfWaiveMinFee: true,
+        stampDutyRate: 0.0005,
+        transferFeeRate: 0.00001,
+        rotationMinHoldDays: 3,
+        trailingActivatePct: 8,
+        trailingDrawdownPct: 3.5,
+        updatedAt: 0,
+      };
+
+  const posRows = await all<PositionRow>(
+    "SELECT * FROM pulse_portfolio_positions WHERE track_id=? ORDER BY symbol ASC",
+    track.id,
+  );
+  const todayBuyRows = await all<{ symbol: string; qty: number }>(
+    `SELECT symbol, SUM(quantity) AS qty
+     FROM pulse_portfolio_trades
+     WHERE track_id=? AND side='buy' AND trade_date=?
+     GROUP BY symbol`,
+    track.id,
+    todayCST,
+  );
+  const todayBoughtBySym = new Map<string, number>();
+  for (const r of todayBuyRows) {
+    todayBoughtBySym.set(r.symbol, Number(r.qty || 0));
+  }
+
+  const todaySignalRows = await all<{ signal_key: string }>(
+    `SELECT DISTINCT signal_key
+     FROM pulse_portfolio_trades
+     WHERE track_id=? AND trade_date=? AND signal_key != ''`,
+    track.id,
+    todayCST,
+  );
+  const executedSignalKeysToday = todaySignalRows.map((r) => r.signal_key).filter(Boolean);
+
+  const watchRows = await all<WatchRow>(
+    "SELECT * FROM pulse_portfolio_watches WHERE track_id=? ORDER BY priority DESC, updated_at DESC",
+    track.id,
+  );
+  const watches = watchRows.map((r) => rowToWatch(r, todayCST));
+
+  const tradeRows = await all<TradeRow>(
+    "SELECT * FROM pulse_portfolio_trades WHERE track_id=? ORDER BY executed_at DESC, created_at DESC LIMIT 100",
+    track.id,
+  );
+  const recentTrades = tradeRows.map(rowToTrade);
+
+  // First pass: calculate total market value & realized P&L across all rows (including closed).
+  let totalMarketValue = 0;
+  let totalCostBasis = 0;
+  let totalRealizedPnl = 0;
+  for (const r of posRows) {
+    totalRealizedPnl += Number(r.realized_pnl || 0);
+    const qty = Number(r.total_qty || 0);
+    if (qty <= 0.0001) continue;
+    const refPx = Number(r.last_price || 0) > 0 ? Number(r.last_price) : Number(r.avg_cost || 0);
+    totalMarketValue += qty * refPx;
+    totalCostBasis += qty * Number(r.avg_cost || 0);
+  }
+  totalMarketValue = round2(totalMarketValue);
+  totalRealizedPnl = round2(totalRealizedPnl);
+
+  const totalEquity = round2(account.cashBalance + totalMarketValue);
+  const availableCash = round2(Math.max(0, account.cashBalance - account.cashReserve));
+  const positionPct = totalEquity > 0 ? round2((totalMarketValue / totalEquity) * 100) : 0;
+
+  const sectorMap = new Map<string, number>();
+  const positions: PulsePortfolioPosition[] = [];
+  let t1LockedCount = 0;
+
+  for (const r of posRows) {
+    const totalQty = Number(r.total_qty || 0);
+    if (totalQty <= 0.0001) continue;
+    const tPlusRule: 0 | 1 = Number(r.t_plus_rule ?? 1) === 0 ? 0 : 1;
+    const rawTodayBought = todayBoughtBySym.get(r.symbol) || 0;
+    const todayBoughtQty = tPlusRule === 0 ? 0 : Math.min(totalQty, round4(rawTodayBought));
+    const sellableQty = Math.max(0, round4(totalQty - todayBoughtQty));
+    if (todayBoughtQty > 0) t1LockedCount += 1;
+
+    const avgCost = Number(r.avg_cost || 0);
+    const lastPrice = Number(r.last_price || 0) > 0 ? Number(r.last_price) : avgCost;
+    const marketValue = round2(totalQty * lastPrice);
+    const weightPct = totalEquity > 0 ? round2((marketValue / totalEquity) * 100) : 0;
+    const unrealizedPnl = round2(marketValue - totalQty * avgCost);
+    const unrealizedPnlPct = avgCost > 0 ? round2(((lastPrice - avgCost) / avgCost) * 100) : 0;
+    const highWaterPrice = Math.max(Number(r.high_water_price || 0), lastPrice);
+    const drawdownFromHighPct =
+      highWaterPrice > 0 && lastPrice > 0 ? round2(((highWaterPrice - lastPrice) / highWaterPrice) * 100) : 0;
+    const holdDays = calendarDaysBetween(r.first_buy_date, todayCST);
+
+    const sec = r.sector || "未分类";
+    sectorMap.set(sec, round2((sectorMap.get(sec) || 0) + marketValue));
+
+    positions.push({
+      symbol: r.symbol,
+      name: r.name || r.symbol,
+      vehicle: r.vehicle || (isAShareEtfSymbol(r.symbol) ? "行业ETF" : "主板个股"),
+      sector: r.sector || "",
+      totalQty,
+      todayBoughtQty,
+      sellableQty,
+      avgCost,
+      lastPrice,
+      lastChangePct: round2(Number(r.last_change_pct || 0)),
+      quoteUpdatedAt: Number(r.quote_updated_at || 0),
+      marketValue,
+      weightPct,
+      unrealizedPnl,
+      unrealizedPnlPct,
+      realizedPnl: round2(Number(r.realized_pnl || 0)),
+      firstBuyDate: r.first_buy_date || "",
+      lastBuyDate: r.last_buy_date || "",
+      holdDays,
+      highWaterPrice,
+      drawdownFromHighPct,
+      tPlusRule,
+      stopLoss: r.stop_loss === null || r.stop_loss === undefined ? null : Number(r.stop_loss),
+      takeProfit: r.take_profit === null || r.take_profit === undefined ? null : Number(r.take_profit),
+      trailingStopPct: r.trailing_stop_pct === null || r.trailing_stop_pct === undefined ? null : Number(r.trailing_stop_pct),
+      watchEnabled: Number(r.watch_enabled ?? 1) !== 0,
+      locked: Number(r.locked ?? 0) !== 0,
+      notes: r.notes || "",
+      updatedAt: Number(r.updated_at || 0),
+    });
+  }
+
+  positions.sort((a, b) => b.marketValue - a.marketValue);
+
+  const sectorWeights = [...sectorMap.entries()]
+    .map(([sector, mv]) => ({
+      sector,
+      marketValue: round2(mv),
+      weightPct: totalEquity > 0 ? round2((mv / totalEquity) * 100) : 0,
+    }))
+    .sort((a, b) => b.marketValue - a.marketValue);
+
+  const unrealizedPnl = round2(totalMarketValue - totalCostBasis);
+  const unrealizedPnlPct = totalCostBasis > 0 ? round2((unrealizedPnl / totalCostBasis) * 100) : 0;
+  const activeWatchesCount = watches.filter((w) => w.status === "watching" || w.status === "triggered").length;
+  const actionOrders = parseJson<PulseActionOrder[]>(track.action_orders_json, []);
+
+  return {
+    trackId: track.id,
+    slug: track.slug,
+    portfolioEnabled: Number(track.portfolio_enabled || 0) !== 0,
+    account,
+    summary: {
+      todayDate: todayCST,
+      totalEquity,
+      marketValue: totalMarketValue,
+      cashBalance: account.cashBalance,
+      availableCash,
+      positionPct,
+      unrealizedPnl,
+      unrealizedPnlPct,
+      realizedPnl: totalRealizedPnl,
+      openPositionsCount: positions.length,
+      t1LockedPositionsCount: t1LockedCount,
+      activeWatchesCount,
+      sectorWeights,
+    },
+    positions,
+    watches,
+    recentTrades,
+    actionOrders,
+    executedSignalKeysToday,
+  };
+}
+
+// ---- Public Service Commands ----
+
+export async function getPulsePortfolioSnapshot(
+  auth: PulsePortfolioAuth,
+  query: { workspaceId?: string; trackId?: string; slug?: string },
+): Promise<PulsePortfolioSnapshot> {
+  const { track } = await resolveTrackForAuth(auth, query, "viewer");
+  return buildSnapshotForTrack(track);
+}
+
+const accountPatchSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  portfolioEnabled: z.boolean().optional(),
+  currency: z.string().trim().min(1).max(12).optional(),
+  cashReserve: z.number().finite().min(0).max(1e9).optional(),
+  maxPositionPct: z.number().finite().min(0).max(100).optional(),
+  maxSinglePct: z.number().finite().min(1).max(100).optional(),
+  maxSectorPct: z.number().finite().min(1).max(100).optional(),
+  commissionRate: z.number().finite().min(0).max(0.05).optional(),
+  minCommission: z.number().finite().min(0).max(500).optional(),
+  etfWaiveMinFee: z.boolean().optional(),
+  stampDutyRate: z.number().finite().min(0).max(0.05).optional(),
+  transferFeeRate: z.number().finite().min(0).max(0.01).optional(),
+  rotationMinHoldDays: z.number().int().min(0).max(60).optional(),
+  trailingActivatePct: z.number().finite().min(1).max(100).optional(),
+  trailingDrawdownPct: z.number().finite().min(0.5).max(50).optional(),
+});
+
+export async function updatePulsePortfolioAccount(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = accountPatchSchema.parse(rawInput);
+  const { track } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+
+  await transaction(async () => {
+    const acc = await ensureAccountInTx(track.id, track.workspace_id, nowMs);
+    await run(
+      `UPDATE pulse_portfolio_accounts
+       SET currency=?, cash_reserve=?, max_position_pct=?, max_single_pct=?, max_sector_pct=?,
+           commission_rate=?, min_commission=?, etf_waive_min_fee=?, stamp_duty_rate=?, transfer_fee_rate=?,
+           rotation_min_hold_days=?, trailing_activate_pct=?, trailing_drawdown_pct=?, updated_at=?
+       WHERE track_id=?`,
+      input.currency ?? acc.currency,
+      input.cashReserve ?? acc.cash_reserve,
+      input.maxPositionPct ?? acc.max_position_pct,
+      input.maxSinglePct ?? acc.max_single_pct,
+      input.maxSectorPct ?? acc.max_sector_pct,
+      input.commissionRate ?? acc.commission_rate,
+      input.minCommission ?? acc.min_commission,
+      input.etfWaiveMinFee === undefined ? acc.etf_waive_min_fee : input.etfWaiveMinFee ? 1 : 0,
+      input.stampDutyRate ?? acc.stamp_duty_rate,
+      input.transferFeeRate ?? acc.transfer_fee_rate,
+      input.rotationMinHoldDays ?? acc.rotation_min_hold_days,
+      input.trailingActivatePct ?? acc.trailing_activate_pct,
+      input.trailingDrawdownPct ?? acc.trailing_drawdown_pct,
+      nowMs,
+      track.id,
+    );
+    if (input.portfolioEnabled !== undefined) {
+      await run("UPDATE pulse_tracks SET portfolio_enabled=? WHERE id=?", input.portfolioEnabled ? 1 : 0, track.id);
+    } else if (!track.portfolio_enabled) {
+      await run("UPDATE pulse_tracks SET portfolio_enabled=1 WHERE id=?", track.id);
+    }
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const initHoldingSchema = z.object({
+  symbol: z.string().trim().min(1).max(20),
+  name: z.string().trim().max(60).optional(),
+  vehicle: z.string().trim().max(32).optional(),
+  sector: z.string().trim().max(40).optional(),
+  quantity: z.number().finite().positive().max(1e9),
+  todayBoughtQty: z.number().finite().min(0).max(1e9).optional(),
+  avgCost: z.number().finite().positive().max(1e6),
+  stopLoss: z.number().finite().positive().max(1e6).nullable().optional(),
+  takeProfit: z.number().finite().positive().max(1e6).nullable().optional(),
+  tPlusRule: z.union([z.literal(0), z.literal(1)]).optional(),
+  locked: z.boolean().optional(),
+  notes: z.string().trim().max(300).optional(),
+});
+
+const initPortfolioSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  cashBalance: z.number().finite().min(0).max(1e11),
+  holdings: z.array(initHoldingSchema).max(100).default([]),
+  notes: z.string().trim().max(300).optional(),
+});
+
+export async function initPulsePortfolio(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = initPortfolioSchema.parse(rawInput);
+  const { track, actorId } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+  const todayCST = shanghaiDateString(nowMs);
+
+  await transaction(async () => {
+    await ensureAccountInTx(track.id, track.workspace_id, nowMs);
+    await run("UPDATE pulse_tracks SET portfolio_enabled=1 WHERE id=?", track.id);
+
+    let seqOffset = 0;
+    // Record initial/calibrated cash first
+    await run(
+      `INSERT INTO pulse_portfolio_trades(
+         id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+         quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+       ) VALUES(?,?,?,?,?,'calibrate_cash','','','','',0,?,0,?,1,NULL,NULL,'',?,?,?)`,
+      id(),
+      track.id,
+      track.workspace_id,
+      todayCST,
+      nowMs + seqOffset++,
+      round2(input.cashBalance),
+      round2(input.cashBalance),
+      input.notes || "期初现金导入",
+      actorId,
+      nowMs,
+    );
+
+    for (const h of input.holdings) {
+      const sym = normalizePortfolioSymbol(h.symbol);
+      if (!sym) continue;
+      const vehicle = h.vehicle?.trim() || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股");
+      const tPlus = h.tPlusRule ?? 1;
+      const todayQty = Math.min(h.quantity, Math.max(0, Number(h.todayBoughtQty || 0)));
+      const priorQty = round4(h.quantity - todayQty);
+
+      if (priorQty > 0) {
+        await run(
+          `INSERT INTO pulse_portfolio_trades(
+             id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+             quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+           ) VALUES(?,?,?,?,?,'calibrate_position',?,?,?,?,?,?,0,0,?,?,?,'',?,?,?)`,
+          id(),
+          track.id,
+          track.workspace_id,
+          todayCST,
+          nowMs + seqOffset++,
+          sym,
+          (h.name || sym).trim(),
+          vehicle,
+          (h.sector || "").trim(),
+          priorQty,
+          round4(h.avgCost),
+          tPlus,
+          h.stopLoss ?? null,
+          h.takeProfit ?? null,
+          h.notes || "期初实盘持仓导入",
+          actorId,
+          nowMs,
+        );
+      }
+
+      if (todayQty > 0) {
+        // Record today's portion as a buy (with matching cash top-up so cashBalance stays exact!)
+        const gross = round2(todayQty * h.avgCost);
+        await run(
+          `INSERT INTO pulse_portfolio_trades(
+             id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+             quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+           ) VALUES(?,?,?,?,?,'buy',?,?,?,?,?,?,0,?,?,?,?, '',?,?,?)`,
+          id(),
+          track.id,
+          track.workspace_id,
+          todayCST,
+          nowMs + seqOffset++,
+          sym,
+          (h.name || sym).trim(),
+          vehicle,
+          (h.sector || "").trim(),
+          todayQty,
+          round4(h.avgCost),
+          -gross,
+          tPlus,
+          h.stopLoss ?? null,
+          h.takeProfit ?? null,
+          "期初导入（今日买入 T+1 锁定部分）",
+          actorId,
+          nowMs,
+        );
+      }
+    }
+
+    // Re-anchor exact cashBalance after any today-bought portion so cash matches user input precisely.
+    if (input.holdings.some((h) => (h.todayBoughtQty || 0) > 0)) {
+      await run(
+        `INSERT INTO pulse_portfolio_trades(
+           id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+           quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+         ) VALUES(?,?,?,?,?,'calibrate_cash','','','','',0,?,0,?,1,NULL,NULL,'',?,?,?)`,
+        id(),
+        track.id,
+        track.workspace_id,
+        todayCST,
+        nowMs + seqOffset++,
+        round2(input.cashBalance),
+        round2(input.cashBalance),
+        "期初现金对齐",
+        actorId,
+        nowMs,
+      );
+    }
+
+    await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
+
+    // Apply explicit user controls (stopLoss / takeProfit / locked / tPlusRule / notes)
+    for (const h of input.holdings) {
+      const sym = normalizePortfolioSymbol(h.symbol);
+      if (!sym) continue;
+      await run(
+        `UPDATE pulse_portfolio_positions
+         SET stop_loss=?, take_profit=?, t_plus_rule=?, locked=?, notes=?, updated_at=?
+         WHERE track_id=? AND symbol=?`,
+        h.stopLoss ?? null,
+        h.takeProfit ?? null,
+        h.tPlusRule ?? 1,
+        h.locked ? 1 : 0,
+        h.notes || "",
+        nowMs,
+        track.id,
+        sym,
+      );
+    }
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const recordTradeSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  side: z.enum(PULSE_PORTFOLIO_TRADE_SIDES),
+  symbol: z.string().trim().max(20).optional(),
+  name: z.string().trim().max(60).optional(),
+  vehicle: z.string().trim().max(32).optional(),
+  sector: z.string().trim().max(40).optional(),
+  quantity: z.number().finite().min(0).max(1e9).default(0),
+  price: z.number().finite().min(0).max(1e11).default(0),
+  fee: z.number().finite().min(0).max(1e7).nullable().optional(),
+  amount: z.number().finite().min(-1e11).max(1e11).optional(),
+  tradeDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  executedAt: z.number().int().positive().optional(),
+  tPlusRule: z.union([z.literal(0), z.literal(1)]).optional(),
+  stopLoss: z.number().finite().positive().max(1e6).nullable().optional(),
+  takeProfit: z.number().finite().positive().max(1e6).nullable().optional(),
+  signalKey: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(400).optional(),
+  allowOverSell: z.boolean().optional(),
+});
+
+export async function recordPulsePortfolioTrade(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<{ trade: PulsePortfolioTrade; snapshot: PulsePortfolioSnapshot }> {
+  const input = recordTradeSchema.parse(rawInput);
+  const { track, actorId } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+  const executedAt = input.executedAt ?? nowMs;
+  const tradeDate = input.tradeDate || shanghaiDateString(executedAt);
+  const sym = normalizePortfolioSymbol(input.symbol || "");
+
+  const needsSymbol =
+    input.side === "buy" ||
+    input.side === "sell" ||
+    input.side === "split" ||
+    input.side === "calibrate_position";
+  if (needsSymbol && !sym) {
+    throw new HttpError(400, ct("Wertpapiercode fehlt.", "Symbol is required for this trade side."));
+  }
+  if ((input.side === "buy" || input.side === "sell") && (input.quantity <= 0 || input.price <= 0)) {
+    throw new HttpError(400, ct("Menge und Preis müssen größer als 0 sein.", "Quantity and price must be positive."));
+  }
+  if ((input.side === "deposit" || input.side === "withdraw" || input.side === "dividend") && (input.amount ?? input.price) <= 0) {
+    throw new HttpError(400, ct("Betrag muss größer als 0 sein.", "Amount must be positive."));
+  }
+  if (input.side === "split" && input.quantity <= 0) {
+    throw new HttpError(400, ct("Zusatzmenge muss größer als 0 sein.", "Bonus share quantity must be positive."));
+  }
+
+  let tradeId = "";
+
+  await transaction(async () => {
+    const accRow = await ensureAccountInTx(track.id, track.workspace_id, nowMs);
+    const acc = rowToAccount(accRow);
+    await run("UPDATE pulse_tracks SET portfolio_enabled=1 WHERE id=?", track.id);
+
+    const existingPos = sym
+      ? await one<PositionRow>("SELECT * FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?", track.id, sym)
+      : undefined;
+
+    const vehicle = (input.vehicle || existingPos?.vehicle || (sym ? (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股") : "")).trim();
+    const name = (input.name || existingPos?.name || sym).trim();
+    const sector = (input.sector || existingPos?.sector || "").trim();
+    const tPlusRule: 0 | 1 =
+      input.tPlusRule !== undefined
+        ? input.tPlusRule
+        : existingPos
+          ? Number(existingPos.t_plus_rule) === 0
+            ? 0
+            : 1
+          : 1;
+
+    // Enforce T+1 sellability check on real-time same-day sells unless explicitly overridden / T+0.
+    if (input.side === "sell" && !input.allowOverSell) {
+      const todayCST = shanghaiDateString(nowMs);
+      if (existingPos && tradeDate === todayCST) {
+        const todayBuyRow = await one<{ qty: number | null }>(
+          "SELECT SUM(quantity) AS qty FROM pulse_portfolio_trades WHERE track_id=? AND symbol=? AND side='buy' AND trade_date=?",
+          track.id,
+          sym,
+          todayCST,
+        );
+        const todayBought = tPlusRule === 0 ? 0 : Number(todayBuyRow?.qty || 0);
+        const sellable = Math.max(0, round4(Number(existingPos.total_qty || 0) - todayBought));
+        if (input.quantity > sellable + 0.0001) {
+          throw new HttpError(
+            400,
+            ct(
+              `T+1-Sperre: Maximal ${sellable} Stück heute verkaufbar (${todayBought} heute gekauft).`,
+              `T+1 limit: only ${sellable} shares sellable today (${todayBought} bought today). Toggle T+0 or override if applicable.`,
+            ),
+          );
+        }
+      }
+    }
+
+    let fee = 0;
+    let amount = 0;
+    if (input.side === "buy" || input.side === "sell") {
+      const gross = round2(input.quantity * input.price);
+      fee =
+        input.fee !== undefined && input.fee !== null
+          ? round2(input.fee)
+          : estimateAShareTradeFee({
+              side: input.side,
+              symbol: sym,
+              vehicle,
+              amount: gross,
+              commissionRate: acc.commissionRate,
+              minCommission: acc.minCommission,
+              etfWaiveMinFee: acc.etfWaiveMinFee,
+              stampDutyRate: acc.stampDutyRate,
+              transferFeeRate: acc.transferFeeRate,
+            });
+      amount = input.side === "buy" ? round2(-(gross + fee)) : round2(gross - fee);
+    } else if (input.side === "deposit" || input.side === "dividend") {
+      const val = round2(Math.abs(input.amount ?? input.price));
+      amount = val;
+    } else if (input.side === "withdraw") {
+      const val = round2(Math.abs(input.amount ?? input.price));
+      amount = -val;
+    } else if (input.side === "calibrate_cash") {
+      amount = round2(input.price);
+    }
+
+    tradeId = id();
+    await run(
+      `INSERT INTO pulse_portfolio_trades(
+         id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+         quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      tradeId,
+      track.id,
+      track.workspace_id,
+      tradeDate,
+      executedAt,
+      input.side,
+      sym,
+      name,
+      vehicle,
+      sector,
+      round4(input.quantity),
+      round4(input.price),
+      fee,
+      amount,
+      tPlusRule,
+      input.stopLoss ?? null,
+      input.takeProfit ?? null,
+      input.signalKey || "",
+      input.notes || "",
+      actorId,
+      nowMs,
+    );
+
+    await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
+
+    // If user explicitly provided stopLoss / takeProfit / tPlusRule on buy/calibrate, apply directly.
+    if (sym && (input.side === "buy" || input.side === "calibrate_position")) {
+      const sets: string[] = [];
+      const params: (string | number | null)[] = [];
+      if (input.stopLoss !== undefined) {
+        sets.push("stop_loss=?");
+        params.push(input.stopLoss);
+      }
+      if (input.takeProfit !== undefined) {
+        sets.push("take_profit=?");
+        params.push(input.takeProfit);
+      }
+      if (input.tPlusRule !== undefined) {
+        sets.push("t_plus_rule=?");
+        params.push(input.tPlusRule);
+      }
+      if (sets.length > 0) {
+        sets.push("updated_at=?");
+        params.push(nowMs, track.id, sym);
+        await run(`UPDATE pulse_portfolio_positions SET ${sets.join(",")} WHERE track_id=? AND symbol=?`, ...params);
+      }
+    }
+
+    // Auto-mark matching watchlist entry as executed when a buy is recorded.
+    if (sym && input.side === "buy") {
+      await run(
+        `UPDATE pulse_portfolio_watches
+         SET status='executed', updated_at=?
+         WHERE track_id=? AND symbol=? AND kind IN ('buy_dip','rotate_in') AND status IN ('watching','triggered')`,
+        nowMs,
+        track.id,
+        sym,
+      );
+    }
+  });
+
+  const savedRow = (await one<TradeRow>("SELECT * FROM pulse_portfolio_trades WHERE id=?", tradeId))!;
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  const snapshot = await buildSnapshotForTrack(freshTrack);
+  return { trade: rowToTrade(savedRow), snapshot };
+}
+
+export async function deletePulsePortfolioTrade(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = z
+    .object({
+      workspaceId: uuid.optional(),
+      trackId: uuid.optional(),
+      slug: z.string().trim().min(1).max(64).optional(),
+      tradeId: uuid,
+    })
+    .parse(rawInput);
+  const { track } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+
+  await transaction(async () => {
+    const row = await one<TradeRow>(
+      "SELECT * FROM pulse_portfolio_trades WHERE id=? AND track_id=?",
+      input.tradeId,
+      track.id,
+    );
+    if (!row) throw new HttpError(404, ct("Transaktion nicht gefunden.", "Trade not found."));
+    await run("DELETE FROM pulse_portfolio_trades WHERE id=? AND track_id=?", input.tradeId, track.id);
+    await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const updatePositionSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  symbol: z.string().trim().min(1).max(20),
+  name: z.string().trim().max(60).optional(),
+  vehicle: z.string().trim().max(32).optional(),
+  sector: z.string().trim().max(40).optional(),
+  tPlusRule: z.union([z.literal(0), z.literal(1)]).optional(),
+  stopLoss: z.number().finite().positive().max(1e6).nullable().optional(),
+  takeProfit: z.number().finite().positive().max(1e6).nullable().optional(),
+  trailingStopPct: z.number().finite().min(0.5).max(50).nullable().optional(),
+  watchEnabled: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  notes: z.string().trim().max(400).optional(),
+  // Optional direct broker reconciliation: writes an auditable calibrate_position trade!
+  calibrateQty: z.number().finite().min(0).max(1e9).optional(),
+  calibrateAvgCost: z.number().finite().min(0).max(1e6).optional(),
+  calibrateReason: z.string().trim().max(200).optional(),
+});
+
+export async function updatePulsePortfolioPosition(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = updatePositionSchema.parse(rawInput);
+  const { track, actorId } = await resolveTrackForAuth(auth, input, "editor");
+  const sym = normalizePortfolioSymbol(input.symbol);
+  if (!sym) throw new HttpError(400, ct("Ungültiges Symbol.", "Invalid symbol."));
+  const nowMs = Date.now();
+  const todayCST = shanghaiDateString(nowMs);
+
+  await transaction(async () => {
+    await ensureAccountInTx(track.id, track.workspace_id, nowMs);
+    await run("UPDATE pulse_tracks SET portfolio_enabled=1 WHERE id=?", track.id);
+    const existing = await one<PositionRow>(
+      "SELECT * FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?",
+      track.id,
+      sym,
+    );
+
+    if (input.calibrateQty !== undefined || input.calibrateAvgCost !== undefined) {
+      const targetQty = input.calibrateQty ?? Number(existing?.total_qty || 0);
+      const targetCost = input.calibrateAvgCost ?? Number(existing?.avg_cost || 0);
+      const vehicle = (input.vehicle || existing?.vehicle || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股")).trim();
+      const name = (input.name || existing?.name || sym).trim();
+      const sector = (input.sector || existing?.sector || "").trim();
+      await run(
+        `INSERT INTO pulse_portfolio_trades(
+           id,track_id,workspace_id,trade_date,executed_at,side,symbol,name,vehicle,sector,
+           quantity,price,fee,amount,t_plus_rule,stop_loss,take_profit,signal_key,notes,created_by,created_at
+         ) VALUES(?,?,?,?,?,'calibrate_position',?,?,?,?,?,?,0,0,?,?,?,'',?,?,?)`,
+        id(),
+        track.id,
+        track.workspace_id,
+        todayCST,
+        nowMs,
+        sym,
+        name,
+        vehicle,
+        sector,
+        round4(targetQty),
+        round4(targetCost),
+        input.tPlusRule ?? (existing ? (Number(existing.t_plus_rule) === 0 ? 0 : 1) : 1),
+        input.stopLoss ?? existing?.stop_loss ?? null,
+        input.takeProfit ?? existing?.take_profit ?? null,
+        input.calibrateReason || "实盘持仓对账校准",
+        actorId,
+        nowMs,
+      );
+      await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
+    } else if (!existing) {
+      throw new HttpError(404, ct("Position nicht gefunden.", "Position not found."));
+    }
+
+    const rowNow = await one<PositionRow>(
+      "SELECT * FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?",
+      track.id,
+      sym,
+    );
+    if (rowNow) {
+      await run(
+        `UPDATE pulse_portfolio_positions
+         SET name=?, vehicle=?, sector=?, t_plus_rule=?, stop_loss=?, take_profit=?,
+             trailing_stop_pct=?, watch_enabled=?, locked=?, notes=?, updated_at=?
+         WHERE track_id=? AND symbol=?`,
+        input.name ?? rowNow.name,
+        input.vehicle ?? rowNow.vehicle,
+        input.sector ?? rowNow.sector,
+        input.tPlusRule ?? rowNow.t_plus_rule,
+        input.stopLoss === undefined ? rowNow.stop_loss : input.stopLoss,
+        input.takeProfit === undefined ? rowNow.take_profit : input.takeProfit,
+        input.trailingStopPct === undefined ? rowNow.trailing_stop_pct : input.trailingStopPct,
+        input.watchEnabled === undefined ? rowNow.watch_enabled : input.watchEnabled ? 1 : 0,
+        input.locked === undefined ? rowNow.locked : input.locked ? 1 : 0,
+        input.notes ?? rowNow.notes,
+        nowMs,
+        track.id,
+        sym,
+      );
+    }
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const watchItemSchema = z.object({
+  symbol: z.string().trim().min(1).max(20),
+  name: z.string().trim().max(60).optional(),
+  vehicle: z.string().trim().max(32).optional(),
+  sector: z.string().trim().max(40).optional(),
+  kind: z.enum(PULSE_PORTFOLIO_WATCH_KINDS).default("buy_dip"),
+  source: z.enum(["ic", "manual"]).default("manual"),
+  status: z.enum(PULSE_PORTFOLIO_WATCH_STATUSES).optional(),
+  priority: z.number().int().min(1).max(100).default(50),
+  buyLow: z.number().finite().positive().max(1e6).nullable().optional(),
+  buyHigh: z.number().finite().positive().max(1e6).nullable().optional(),
+  maxGapUpPct: z.number().finite().min(0.5).max(30).default(2.5),
+  stopLoss: z.number().finite().positive().max(1e6).nullable().optional(),
+  takeProfit: z.number().finite().positive().max(1e6).nullable().optional(),
+  targetPositionPct: z.number().finite().min(0).max(100).default(0),
+  rotateFromSymbol: z.string().trim().max(20).optional(),
+  rotateFromName: z.string().trim().max(60).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+const upsertWatchesSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  replaceIcList: z.boolean().optional(),
+  watches: z.array(watchItemSchema).max(60),
+});
+
+export async function upsertPulsePortfolioWatches(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = upsertWatchesSchema.parse(rawInput);
+  const { track } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+  const todayCST = shanghaiDateString(nowMs);
+
+  await transaction(async () => {
+    await ensureAccountInTx(track.id, track.workspace_id, nowMs);
+    await run("UPDATE pulse_tracks SET portfolio_enabled=1 WHERE id=?", track.id);
+
+    const existingRows = await all<WatchRow>("SELECT * FROM pulse_portfolio_watches WHERE track_id=?", track.id);
+    const existingByKey = new Map<string, WatchRow>();
+    for (const r of existingRows) existingByKey.set(`${r.symbol}|${r.kind}`, r);
+
+    const incomingIcKeys = new Set<string>();
+
+    for (const item of input.watches) {
+      const sym = normalizePortfolioSymbol(item.symbol);
+      if (!sym) continue;
+      const key = `${sym}|${item.kind}`;
+      if (item.source === "ic") incomingIcKeys.add(key);
+
+      const prev = existingByKey.get(key);
+      // IC sync never overwrites a user's manual watch rule for the same symbol+kind.
+      if (item.source === "ic" && prev && prev.source === "manual") {
+        continue;
+      }
+
+      const rotSym = item.rotateFromSymbol ? normalizePortfolioSymbol(item.rotateFromSymbol) : "";
+      const vehicle = (item.vehicle || prev?.vehicle || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股")).trim();
+      const name = (item.name || prev?.name || sym).trim();
+      const sector = (item.sector || prev?.sector || "").trim();
+
+      let nextStatus: PulsePortfolioWatchStatus = item.status || "watching";
+      let ignoredDate = "";
+      if (prev && item.source === "ic") {
+        if (prev.status === "paused") {
+          nextStatus = "paused";
+        } else if (prev.status === "ignored_today" && prev.ignored_date === todayCST) {
+          nextStatus = "ignored_today";
+          ignoredDate = prev.ignored_date;
+        }
+      } else if (prev && item.status === undefined) {
+        nextStatus = prev.status as PulsePortfolioWatchStatus;
+        ignoredDate = prev.ignored_date || "";
+      }
+
+      if (!prev) {
+        await run(
+          `INSERT INTO pulse_portfolio_watches(
+             id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
+             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,target_position_pct,
+             rotate_from_symbol,rotate_from_name,reason,ignored_date,
+             last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,'',?,?)`,
+          id(),
+          track.id,
+          track.workspace_id,
+          sym,
+          name,
+          vehicle,
+          sector,
+          item.kind,
+          item.source,
+          nextStatus,
+          item.priority,
+          item.buyLow ?? null,
+          item.buyHigh ?? null,
+          item.maxGapUpPct,
+          item.stopLoss ?? null,
+          item.takeProfit ?? null,
+          item.targetPositionPct,
+          rotSym,
+          (item.rotateFromName || "").trim(),
+          (item.reason || "").trim(),
+          ignoredDate,
+          nowMs,
+          nowMs,
+        );
+      } else {
+        await run(
+          `UPDATE pulse_portfolio_watches
+           SET name=?, vehicle=?, sector=?, source=?, status=?, priority=?,
+               buy_low=?, buy_high=?, max_gap_up_pct=?, stop_loss=?, take_profit=?, target_position_pct=?,
+               rotate_from_symbol=?, rotate_from_name=?, reason=?, ignored_date=?, updated_at=?
+           WHERE id=?`,
+          name,
+          vehicle,
+          sector,
+          item.source,
+          nextStatus,
+          item.priority,
+          item.buyLow === undefined ? prev.buy_low : item.buyLow,
+          item.buyHigh === undefined ? prev.buy_high : item.buyHigh,
+          item.maxGapUpPct,
+          item.stopLoss === undefined ? prev.stop_loss : item.stopLoss,
+          item.takeProfit === undefined ? prev.take_profit : item.takeProfit,
+          item.targetPositionPct,
+          rotSym,
+          (item.rotateFromName || "").trim(),
+          item.reason ?? prev.reason,
+          ignoredDate,
+          nowMs,
+          prev.id,
+        );
+      }
+    }
+
+    if (input.replaceIcList) {
+      for (const prev of existingRows) {
+        if (prev.source !== "ic") continue;
+        const key = `${prev.symbol}|${prev.kind}`;
+        if (!incomingIcKeys.has(key) && (prev.status === "watching" || prev.status === "triggered")) {
+          await run("UPDATE pulse_portfolio_watches SET status='expired', updated_at=? WHERE id=?", nowMs, prev.id);
+        }
+      }
+    }
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const watchActionSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  watchId: uuid.optional(),
+  symbol: z.string().trim().max(20).optional(),
+  action: z.enum(["ignore_today", "resume", "pause", "delete", "mark_triggered", "mark_expired"]),
+  triggerPrice: z.number().finite().positive().optional(),
+});
+
+export async function actOnPulsePortfolioWatch(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<PulsePortfolioSnapshot> {
+  const input = watchActionSchema.parse(rawInput);
+  const { track } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+  const todayCST = shanghaiDateString(nowMs);
+
+  await transaction(async () => {
+    let targets: WatchRow[] = [];
+    if (input.watchId) {
+      const row = await one<WatchRow>(
+        "SELECT * FROM pulse_portfolio_watches WHERE id=? AND track_id=?",
+        input.watchId,
+        track.id,
+      );
+      if (row) targets = [row];
+    } else if (input.symbol) {
+      const sym = normalizePortfolioSymbol(input.symbol);
+      targets = await all<WatchRow>(
+        "SELECT * FROM pulse_portfolio_watches WHERE track_id=? AND symbol=?",
+        track.id,
+        sym,
+      );
+      // If ignoring from an ActionOrder card that isn't yet in watches, create an ignored_today placeholder so watch daemon skips it today!
+      if (targets.length === 0 && input.action === "ignore_today" && sym) {
+        await run(
+          `INSERT INTO pulse_portfolio_watches(
+             id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
+             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,target_position_pct,
+             rotate_from_symbol,rotate_from_name,reason,ignored_date,
+             last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
+           ) VALUES(?,?,?,?,?,?,'','buy_dip','manual','ignored_today',50,NULL,NULL,2.5,NULL,NULL,0,'','','用户标记今日忽略',?,0,0,0,'',?,?)`,
+          id(),
+          track.id,
+          track.workspace_id,
+          sym,
+          sym,
+          isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股",
+          todayCST,
+          nowMs,
+          nowMs,
+        );
+        return;
+      }
+    }
+
+    for (const w of targets) {
+      if (input.action === "delete") {
+        await run("DELETE FROM pulse_portfolio_watches WHERE id=? AND track_id=?", w.id, track.id);
+      } else if (input.action === "ignore_today") {
+        await run(
+          "UPDATE pulse_portfolio_watches SET status='ignored_today', ignored_date=?, updated_at=? WHERE id=?",
+          todayCST,
+          nowMs,
+          w.id,
+        );
+      } else if (input.action === "pause") {
+        await run("UPDATE pulse_portfolio_watches SET status='paused', updated_at=? WHERE id=?", nowMs, w.id);
+      } else if (input.action === "resume") {
+        await run(
+          "UPDATE pulse_portfolio_watches SET status='watching', ignored_date='', updated_at=? WHERE id=?",
+          nowMs,
+          w.id,
+        );
+      } else if (input.action === "mark_expired") {
+        await run("UPDATE pulse_portfolio_watches SET status='expired', updated_at=? WHERE id=?", nowMs, w.id);
+      } else if (input.action === "mark_triggered") {
+        const prevCount = w.trigger_date === todayCST ? Number(w.trigger_count_today || 0) : 0;
+        await run(
+          `UPDATE pulse_portfolio_watches
+           SET status='triggered', last_triggered_at=?, last_trigger_price=?,
+               trigger_count_today=?, trigger_date=?, updated_at=?
+           WHERE id=?`,
+          nowMs,
+          input.triggerPrice ?? w.last_trigger_price,
+          prevCount + 1,
+          todayCST,
+          nowMs,
+          w.id,
+        );
+      }
+    }
+  });
+
+  const freshTrack = (await one<TrackRow>("SELECT * FROM pulse_tracks WHERE id=?", track.id))!;
+  return buildSnapshotForTrack(freshTrack);
+}
+
+const syncQuotesSchema = z.object({
+  workspaceId: uuid.optional(),
+  trackId: uuid.optional(),
+  slug: z.string().trim().min(1).max(64).optional(),
+  quotes: z
+    .array(
+      z.object({
+        symbol: z.string().trim().min(1).max(20),
+        name: z.string().trim().max(60).optional(),
+        lastPrice: z.number().finite().positive().max(1e6),
+        changePct: z.number().finite().min(-100).max(500).optional(),
+        highPrice: z.number().finite().positive().max(1e6).optional(),
+      }),
+    )
+    .max(200),
+});
+
+export async function syncPulsePortfolioQuotes(
+  auth: PulsePortfolioAuth,
+  rawInput: unknown,
+): Promise<{ updated: number }> {
+  const input = syncQuotesSchema.parse(rawInput);
+  const { track } = await resolveTrackForAuth(auth, input, "editor");
+  const nowMs = Date.now();
+  let updated = 0;
+
+  await transaction(async () => {
+    for (const q of input.quotes) {
+      const sym = normalizePortfolioSymbol(q.symbol);
+      if (!sym) continue;
+      const pos = await one<PositionRow>(
+        "SELECT * FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?",
+        track.id,
+        sym,
+      );
+      if (!pos) continue;
+      const candidateHigh = Math.max(Number(pos.high_water_price || 0), q.lastPrice, q.highPrice || 0);
+      const nextHigh = Number(pos.total_qty || 0) > 0 ? candidateHigh : Number(pos.high_water_price || 0);
+      const nextName = pos.name && pos.name !== sym ? pos.name : q.name || pos.name || sym;
+      await run(
+        `UPDATE pulse_portfolio_positions
+         SET name=?, last_price=?, last_change_pct=?, high_water_price=?, quote_updated_at=?
+         WHERE track_id=? AND symbol=?`,
+        nextName,
+        q.lastPrice,
+        round2(q.changePct ?? 0),
+        nextHigh,
+        nowMs,
+        track.id,
+        sym,
+      );
+      updated += 1;
+    }
+  });
+
+  return { updated };
+}

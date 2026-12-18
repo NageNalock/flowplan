@@ -7,7 +7,7 @@ import { api } from "../ui";
 import type { HomeWidget, WidgetConfig } from "@/lib/home-layout-schema";
 import type { PulseOverviewPayload, PulseRefreshResult, PulseStatus, PulseTrackSummary } from "@/lib/pulse-shared";
 import type { HomeEnv } from "./widgets";
-import { PulseDrawer, type PulseDrawerView } from "./pulse-drawer";
+import { PulseDrawer, type PulseDetailTab, type PulseDrawerView } from "./pulse-drawer";
 
 function formatShortRelative(tsMs: number, nowMs: number, t: (de: string, en: string) => string): string {
   if (!tsMs) return "—";
@@ -92,6 +92,8 @@ export function PulseStripWidget({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerView, setDrawerView] = useState<PulseDrawerView>("all");
   const [drawerTrackId, setDrawerTrackId] = useState<string | null>(null);
+  const [drawerInitialTab, setDrawerInitialTab] = useState<PulseDetailTab>("overview");
+  const deepLinkHandledRef = useRef(false);
   const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -117,6 +119,29 @@ export function PulseStripWidget({
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  // Support deep links from Pulse e-mails: /?pulse=<slug>&tab=portfolio#home
+  useEffect(() => {
+    if (deepLinkHandledRef.current || !overview || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const slugParam = (params.get("pulse") || "").trim().toLowerCase();
+    if (!slugParam) return;
+    const matched = overview.tracks.find((tr) => tr.slug === slugParam);
+    if (!matched) return;
+    deepLinkHandledRef.current = true;
+    const tabParam = (params.get("tab") || "").trim().toLowerCase();
+    const tab: PulseDetailTab =
+      tabParam === "portfolio" || tabParam === "history" || tabParam === "settings" ? tabParam : "overview";
+    setDrawerView("detail");
+    setDrawerTrackId(matched.id);
+    setDrawerInitialTab(tab);
+    setDrawerOpen(true);
+    params.delete("pulse");
+    params.delete("tab");
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [overview]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -233,6 +258,7 @@ export function PulseStripWidget({
     setHoverPreview(null);
     setDrawerView(v);
     setDrawerTrackId(trackId);
+    setDrawerInitialTab("overview");
     setDrawerOpen(true);
   };
 
@@ -419,6 +445,7 @@ export function PulseStripWidget({
         workspaceId={workspaceId}
         initialView={drawerView}
         initialTrackId={drawerTrackId}
+        initialTab={drawerInitialTab}
         peekMode={peekMode}
         overview={overview}
         canEdit={env.canCreate}

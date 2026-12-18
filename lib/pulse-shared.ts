@@ -109,6 +109,239 @@ export type PulseAlertView = {
   dueAt?: string | null;
 };
 
+export type PulseActionOrderSide = "buy" | "sell" | "rotate" | "hold" | "avoid";
+
+export type PulseActionOrder = {
+  key: string;
+  action: string;
+  side?: PulseActionOrderSide;
+  symbol: string;
+  name: string;
+  vehicle?: string;
+  sector?: string;
+  currentPrice?: number;
+  changePct?: number;
+  orderPrice?: string;
+  suggestedPrice?: number;
+  suggestedQty?: number;
+  suggestedAmount?: number;
+  targetPositionPct?: number;
+  sellableQty?: number;
+  todayLockedQty?: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  rotateFromSymbol?: string;
+  rotateFromName?: string;
+  rotateFromQty?: number;
+  rotateFromPrice?: number;
+  plainReason?: string;
+  urgent?: boolean;
+};
+
+export type PulsePortfolioTradeSide =
+  | "buy"
+  | "sell"
+  | "deposit"
+  | "withdraw"
+  | "dividend"
+  | "split"
+  | "calibrate_position"
+  | "calibrate_cash";
+
+export const PULSE_PORTFOLIO_TRADE_SIDES: readonly PulsePortfolioTradeSide[] = [
+  "buy",
+  "sell",
+  "deposit",
+  "withdraw",
+  "dividend",
+  "split",
+  "calibrate_position",
+  "calibrate_cash",
+] as const;
+
+export type PulsePortfolioWatchKind = "buy_dip" | "rotate_in" | "stop_loss" | "take_profit" | "custom";
+export type PulsePortfolioWatchStatus = "watching" | "triggered" | "ignored_today" | "paused" | "executed" | "expired";
+
+export const PULSE_PORTFOLIO_WATCH_KINDS: readonly PulsePortfolioWatchKind[] = [
+  "buy_dip",
+  "rotate_in",
+  "stop_loss",
+  "take_profit",
+  "custom",
+] as const;
+
+export const PULSE_PORTFOLIO_WATCH_STATUSES: readonly PulsePortfolioWatchStatus[] = [
+  "watching",
+  "triggered",
+  "ignored_today",
+  "paused",
+  "executed",
+  "expired",
+] as const;
+
+export type PulsePortfolioAccount = {
+  trackId: string;
+  workspaceId: string;
+  currency: string;
+  cashBalance: number;
+  cashReserve: number;
+  maxPositionPct: number;
+  maxSinglePct: number;
+  maxSectorPct: number;
+  commissionRate: number;
+  minCommission: number;
+  etfWaiveMinFee: boolean;
+  stampDutyRate: number;
+  transferFeeRate: number;
+  rotationMinHoldDays: number;
+  trailingActivatePct: number;
+  trailingDrawdownPct: number;
+  updatedAt: number;
+};
+
+export type PulsePortfolioPosition = {
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  totalQty: number;
+  todayBoughtQty: number;
+  sellableQty: number;
+  avgCost: number;
+  lastPrice: number;
+  lastChangePct: number;
+  quoteUpdatedAt: number;
+  marketValue: number;
+  weightPct: number;
+  unrealizedPnl: number;
+  unrealizedPnlPct: number;
+  realizedPnl: number;
+  firstBuyDate: string;
+  lastBuyDate: string;
+  holdDays: number;
+  highWaterPrice: number;
+  drawdownFromHighPct: number;
+  tPlusRule: 0 | 1;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  trailingStopPct: number | null;
+  watchEnabled: boolean;
+  locked: boolean;
+  notes: string;
+  updatedAt: number;
+};
+
+export type PulsePortfolioTrade = {
+  id: string;
+  tradeDate: string;
+  executedAt: number;
+  side: PulsePortfolioTradeSide;
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  quantity: number;
+  price: number;
+  fee: number;
+  amount: number;
+  tPlusRule: 0 | 1;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  signalKey: string;
+  notes: string;
+  createdBy: string;
+  createdAt: number;
+};
+
+export type PulsePortfolioWatch = {
+  id: string;
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  kind: PulsePortfolioWatchKind;
+  source: "ic" | "manual";
+  status: PulsePortfolioWatchStatus;
+  priority: number;
+  buyLow: number | null;
+  buyHigh: number | null;
+  maxGapUpPct: number;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  targetPositionPct: number;
+  rotateFromSymbol: string;
+  rotateFromName: string;
+  reason: string;
+  ignoredDate: string;
+  lastTriggeredAt: number;
+  lastTriggerPrice: number;
+  triggerCountToday: number;
+  triggerDate: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type PulsePortfolioSummary = {
+  todayDate: string;
+  totalEquity: number;
+  marketValue: number;
+  cashBalance: number;
+  availableCash: number;
+  positionPct: number;
+  unrealizedPnl: number;
+  unrealizedPnlPct: number;
+  realizedPnl: number;
+  openPositionsCount: number;
+  t1LockedPositionsCount: number;
+  activeWatchesCount: number;
+  sectorWeights: { sector: string; marketValue: number; weightPct: number }[];
+};
+
+export type PulsePortfolioSnapshot = {
+  trackId: string;
+  slug: string;
+  portfolioEnabled: boolean;
+  account: PulsePortfolioAccount;
+  summary: PulsePortfolioSummary;
+  positions: PulsePortfolioPosition[];
+  watches: PulsePortfolioWatch[];
+  recentTrades: PulsePortfolioTrade[];
+  actionOrders: PulseActionOrder[];
+  executedSignalKeysToday: string[];
+};
+
+export function isAShareEtfSymbol(symbol: string, vehicle = ""): boolean {
+  const v = vehicle.trim().toUpperCase();
+  if (v.includes("ETF") || v.includes("基金")) return true;
+  const s = symbol.trim().replace(/^(SH|SZ|BJ)/i, "");
+  if (s.length !== 6) return false;
+  return s.startsWith("51") || s.startsWith("56") || s.startsWith("58") || s.startsWith("159");
+}
+
+export function estimateAShareTradeFee(input: {
+  side: "buy" | "sell";
+  symbol: string;
+  vehicle?: string;
+  amount: number;
+  commissionRate?: number;
+  minCommission?: number;
+  etfWaiveMinFee?: boolean;
+  stampDutyRate?: number;
+  transferFeeRate?: number;
+}): number {
+  const amt = Math.max(0, Number(input.amount) || 0);
+  if (amt <= 0) return 0;
+  const isEtf = isAShareEtfSymbol(input.symbol, input.vehicle || "");
+  const commRate = input.commissionRate ?? 0.00025;
+  const minComm = input.minCommission ?? 5;
+  const waiveMin = isEtf && (input.etfWaiveMinFee ?? true);
+  let commission = amt * commRate;
+  if (!waiveMin && commission < minComm) commission = minComm;
+  const transferFee = isEtf ? 0 : amt * (input.transferFeeRate ?? 0.00001);
+  const stampDuty = input.side === "sell" && !isEtf ? amt * (input.stampDutyRate ?? 0.0005) : 0;
+  return Math.round((commission + transferFee + stampDuty) * 100) / 100;
+}
+
 export type PulseTrackSummary = {
   id: string;
   workspaceId: string;
@@ -139,6 +372,8 @@ export type PulseTrackSummary = {
   source: PulseSourceView;
   email: PulseEmailConfig;
   emailLastSentAt: number;
+  portfolioEnabled: boolean;
+  actionOrders: PulseActionOrder[];
 };
 
 export type PulseRunSummary = {
@@ -164,6 +399,7 @@ export type PulseTrackDetailPayload = {
   allAlerts: PulseAlertView[];
   selectedRunId: string | null;
   reportMarkdown: string;
+  actionOrders: PulseActionOrder[];
   sparklines: PulseSparklineSeries[];
   runs: PulseRunSummary[];
   mailConfigured: boolean;

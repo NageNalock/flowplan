@@ -22,6 +22,19 @@ const {
   updatePulseTrack,
 } = await import("../lib/pulse");
 
+const {
+  actOnPulsePortfolioWatch,
+  deletePulsePortfolioTrade,
+  getPulsePortfolioSnapshot,
+  initPulsePortfolio,
+  recordPulsePortfolioTrade,
+  shanghaiDateString,
+  syncPulsePortfolioQuotes,
+  updatePulsePortfolioAccount,
+  updatePulsePortfolioPosition,
+  upsertPulsePortfolioWatches,
+} = await import("../lib/pulse-portfolio");
+
 async function makeUser(name: string) {
   const uid = id();
   await run("INSERT INTO users(id,subject,name,email) VALUES(?,?,?,?)", uid, uid, name, `${name}@example.test`);
@@ -584,4 +597,173 @@ test("Pulse Email Push: per-track external recipients, Markdown-to-HTML table/ca
     if (prevSmtpFrom === undefined) delete process.env.SMTP_FROM;
     else process.env.SMTP_FROM = prevSmtpFrom;
   }
+});
+
+test("Pulse real portfolio ledger: init, T+1 enforcement, fee calculation, calibration, undo replay, watch preservation, and quote sync", async () => {
+  const owner = await makeUser("pf-owner");
+  const wid = await createWorkspace(owner.id, "Portfolio Workspace");
+  const { token } = await createPulseToken(owner, { workspaceId: wid, name: "stock-watch" });
+  const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+  const todayCST = shanghaiDateString();
+
+  // Ingest with structured actionOrders auto-enables portfolioEnabled
+  const ing = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      name: "A股投委会",
+      status: "attention",
+      headline: "回踩低吸国电南瑞",
+      actionOrders: [
+        {
+          key: `${todayCST}:600406:buy`,
+          action: "买入",
+          side: "buy",
+          symbol: "600406",
+          name: "国电南瑞",
+          vehicle: "主板个股",
+          sector: "电力电网",
+          currentPrice: 25.0,
+          suggestedPrice: 24.9,
+          suggestedQty: 600,
+          stopLoss: 23.5,
+          takeProfit: 28.5,
+          plainReason: "低位承接稳健",
+        },
+      ],
+      reportMarkdown: "## 操作单\n买国电南瑞",
+    },
+  );
+  assert.equal(ing.track.portfolioEnabled, true);
+  assert.equal(ing.track.actionOrders.length, 1);
+
+  const trackId = ing.track.id;
+
+  // 1. Batch initialize real cash + existing holding (1000 shares held prior, 0 bought today)
+  const initSnap = await initPulsePortfolio(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId,
+      cashBalance: 50000,
+      holdings: [
+        {
+          symbol: "600406",
+          name: "国电南瑞",
+          sector: "电力电网",
+          quantity: 1000,
+          avgCost: 24.5,
+          stopLoss: 23.2,
+          takeProfit: 28.0,
+        },
+      ],
+    },
+  );
+  assert.equal(initSnap.account.cashBalance, 50000);
+  assert.equal(initSnap.positions.length, 1);
+  assert.equal(initSnap.positions[0].totalQty, 1000);
+  assert.equal(initSnap.positions[0].sellableQty, 1000);
+  assert.equal(initSnap.positions[0].todayBoughtQty, 0);
+  assert.equal(initSnap.positions[0].stopLoss, 23.2);
+
+  // 2. Same-day buy adds 500 shares locked by T+1 and deducts cash + auto fee
+  const buyRes = await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId,
+      side: "buy",
+      symbol: "600406",
+      name: "国电南瑞",
+      quantity: 500,
+      price: 25.0,
+      signalKey: `${todayCST}:600406:buy`,
+    },
+  );
+  assert.equal(buyRes.snapshot.positions[0].totalQty, 1500);
+  assert.equal(buyRes.snapshot.positions[0].todayBoughtQty, 500);
+  assert.equal(buyRes.snapshot.positions[0].sellableQty, 1000);
+  assert.ok(buyRes.trade.fee >= 5); // min commission ¥5 for A-share stock
+  assert.equal(buyRes.snapshot.account.cashBalance, Number((50000 - 12500 - buyRes.trade.fee).toFixed(2)));
+  assert.ok(buyRes.snapshot.executedSignalKeysToday.includes(`${todayCST}:600406:buy`));
+
+  // 3. T+1 guard blocks selling 1200 shares today (only 1000 sellable)
+  await assert.rejects(
+    recordPulsePortfolioTrade(
+      { kind: "user", user: owner },
+      { workspaceId: wid, trackId, side: "sell", symbol: "600406", quantity: 1200, price: 25.5 },
+    ),
+    /T\+1/,
+  );
+
+  // Selling 600 shares succeeds; remaining 900 has 500 T+1 locked -> 400 sellable
+  const sellRes = await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId, side: "sell", symbol: "600406", quantity: 600, price: 26.0 },
+  );
+  assert.equal(sellRes.snapshot.positions[0].totalQty, 900);
+  assert.equal(sellRes.snapshot.positions[0].todayBoughtQty, 500);
+  assert.equal(sellRes.snapshot.positions[0].sellableQty, 400);
+  assert.ok(sellRes.snapshot.summary.realizedPnl > 0);
+
+  // 4. Undo the sell trade cleanly restores 1500 total / 1000 sellable
+  const afterUndo = await deletePulsePortfolioTrade(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId, tradeId: sellRes.trade.id },
+  );
+  assert.equal(afterUndo.positions[0].totalQty, 1500);
+  assert.equal(afterUndo.positions[0].sellableQty, 1000);
+
+  // 5. User-owned controls (locked + stopLoss) survive quote sync and high-water tracking
+  await updatePulsePortfolioPosition(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId, symbol: "600406", locked: true, stopLoss: 23.8 },
+  );
+  const qRes = await syncPulsePortfolioQuotes(
+    { kind: "pulse_token", auth: pulseAuth },
+    { slug: "a-share-ic", quotes: [{ symbol: "600406", lastPrice: 27.0, changePct: 4.2, highPrice: 27.5 }] },
+  );
+  assert.equal(qRes.updated, 1);
+
+  const tokenSnap = await getPulsePortfolioSnapshot({ kind: "pulse_token", auth: pulseAuth }, { slug: "a-share-ic" });
+  assert.equal(tokenSnap.positions[0].locked, true);
+  assert.equal(tokenSnap.positions[0].stopLoss, 23.8);
+  assert.equal(tokenSnap.positions[0].lastPrice, 27.0);
+  assert.equal(tokenSnap.positions[0].highWaterPrice, 27.5);
+
+  // 6. IC watch sync respects user ignore_today and never overwrites manual watch rules
+  await upsertPulsePortfolioWatches(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      replaceIcList: true,
+      watches: [
+        { symbol: "512400", name: "有色金属ETF", kind: "buy_dip", source: "ic", buyLow: 1.29, buyHigh: 1.33, stopLoss: 1.23, targetPositionPct: 15 },
+      ],
+    },
+  );
+  await actOnPulsePortfolioWatch(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId, symbol: "512400", action: "ignore_today" },
+  );
+  // Subsequent IC upsert preserves ignored_today for the same day
+  const afterResync = await upsertPulsePortfolioWatches(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      watches: [
+        { symbol: "512400", name: "有色金属ETF", kind: "buy_dip", source: "ic", buyLow: 1.28, buyHigh: 1.32, stopLoss: 1.23, targetPositionPct: 15 },
+      ],
+    },
+  );
+  const w512 = afterResync.watches.find((w) => w.symbol === "512400")!;
+  assert.equal(w512.status, "ignored_today");
+
+  // Account risk settings update cleanly
+  const accUpdated = await updatePulsePortfolioAccount(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId, rotationMinHoldDays: 5, maxSectorPct: 30 },
+  );
+  assert.equal(accUpdated.account.rotationMinHoldDays, 5);
+  assert.equal(accUpdated.account.maxSectorPct, 30);
 });

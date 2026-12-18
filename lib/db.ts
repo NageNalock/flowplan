@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 147;
+export const SCHEMA_VERSION = 148;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -2732,6 +2732,8 @@ export function migratePulse(d: DatabaseSync) {
       last_pull_at INTEGER NOT NULL DEFAULT 0,
       last_pull_error TEXT NOT NULL DEFAULT '',
       email_config_json TEXT NOT NULL DEFAULT '{}',
+      portfolio_enabled INTEGER NOT NULL DEFAULT 0,
+      action_orders_json TEXT NOT NULL DEFAULT '[]',
       last_run_id TEXT,
       last_run_at INTEGER NOT NULL DEFAULT 0,
       last_changed_at INTEGER NOT NULL DEFAULT 0,
@@ -2749,6 +2751,7 @@ export function migratePulse(d: DatabaseSync) {
       primary_metric_json TEXT NOT NULL DEFAULT 'null',
       metrics_json TEXT NOT NULL DEFAULT '[]',
       alerts_json TEXT NOT NULL DEFAULT '[]',
+      action_orders_json TEXT NOT NULL DEFAULT '[]',
       report_markdown TEXT NOT NULL DEFAULT '',
       has_changes INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
@@ -2788,7 +2791,111 @@ export function migratePulse(d: DatabaseSync) {
       sent_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS pulse_mail_deliveries_lookup ON pulse_mail_deliveries(track_id,kind,dedupe_key,sent_at);
-    CREATE INDEX IF NOT EXISTS pulse_mail_deliveries_sent ON pulse_mail_deliveries(track_id,sent_at);`);
+    CREATE INDEX IF NOT EXISTS pulse_mail_deliveries_sent ON pulse_mail_deliveries(track_id,sent_at);
+    CREATE TABLE IF NOT EXISTS pulse_portfolio_accounts(
+      track_id TEXT PRIMARY KEY REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      currency TEXT NOT NULL DEFAULT 'CNY',
+      cash_balance REAL NOT NULL DEFAULT 0,
+      cash_reserve REAL NOT NULL DEFAULT 500,
+      max_position_pct REAL NOT NULL DEFAULT 80,
+      max_single_pct REAL NOT NULL DEFAULT 25,
+      max_sector_pct REAL NOT NULL DEFAULT 35,
+      commission_rate REAL NOT NULL DEFAULT 0.00025,
+      min_commission REAL NOT NULL DEFAULT 5,
+      etf_waive_min_fee INTEGER NOT NULL DEFAULT 1,
+      stamp_duty_rate REAL NOT NULL DEFAULT 0.0005,
+      transfer_fee_rate REAL NOT NULL DEFAULT 0.00001,
+      rotation_min_hold_days INTEGER NOT NULL DEFAULT 3,
+      trailing_activate_pct REAL NOT NULL DEFAULT 8,
+      trailing_drawdown_pct REAL NOT NULL DEFAULT 3.5,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_accounts_ws ON pulse_portfolio_accounts(workspace_id);
+    CREATE TABLE IF NOT EXISTS pulse_portfolio_trades(
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      trade_date TEXT NOT NULL,
+      executed_at INTEGER NOT NULL,
+      side TEXT NOT NULL CHECK(side IN ('buy','sell','deposit','withdraw','dividend','split','calibrate_position','calibrate_cash')),
+      symbol TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      vehicle TEXT NOT NULL DEFAULT '',
+      sector TEXT NOT NULL DEFAULT '',
+      quantity REAL NOT NULL DEFAULT 0,
+      price REAL NOT NULL DEFAULT 0,
+      fee REAL NOT NULL DEFAULT 0,
+      amount REAL NOT NULL DEFAULT 0,
+      t_plus_rule INTEGER NOT NULL DEFAULT 1,
+      stop_loss REAL,
+      take_profit REAL,
+      signal_key TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_trades_track ON pulse_portfolio_trades(track_id,executed_at,id);
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_trades_sym ON pulse_portfolio_trades(track_id,symbol,trade_date);
+    CREATE TABLE IF NOT EXISTS pulse_portfolio_positions(
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      symbol TEXT NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      vehicle TEXT NOT NULL DEFAULT '',
+      sector TEXT NOT NULL DEFAULT '',
+      total_qty REAL NOT NULL DEFAULT 0,
+      avg_cost REAL NOT NULL DEFAULT 0,
+      realized_pnl REAL NOT NULL DEFAULT 0,
+      first_buy_date TEXT NOT NULL DEFAULT '',
+      last_buy_date TEXT NOT NULL DEFAULT '',
+      last_trade_at INTEGER NOT NULL DEFAULT 0,
+      high_water_price REAL NOT NULL DEFAULT 0,
+      last_price REAL NOT NULL DEFAULT 0,
+      last_change_pct REAL NOT NULL DEFAULT 0,
+      quote_updated_at INTEGER NOT NULL DEFAULT 0,
+      t_plus_rule INTEGER NOT NULL DEFAULT 1,
+      stop_loss REAL,
+      take_profit REAL,
+      trailing_stop_pct REAL,
+      watch_enabled INTEGER NOT NULL DEFAULT 1,
+      locked INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(track_id,symbol)
+    );
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_positions_ws ON pulse_portfolio_positions(workspace_id,track_id);
+    CREATE TABLE IF NOT EXISTS pulse_portfolio_watches(
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      symbol TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      vehicle TEXT NOT NULL DEFAULT '',
+      sector TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'buy_dip' CHECK(kind IN ('buy_dip','rotate_in','stop_loss','take_profit','custom')),
+      source TEXT NOT NULL DEFAULT 'ic' CHECK(source IN ('ic','manual')),
+      status TEXT NOT NULL DEFAULT 'watching' CHECK(status IN ('watching','triggered','ignored_today','paused','executed','expired')),
+      priority INTEGER NOT NULL DEFAULT 50,
+      buy_low REAL,
+      buy_high REAL,
+      max_gap_up_pct REAL NOT NULL DEFAULT 2.5,
+      stop_loss REAL,
+      take_profit REAL,
+      target_position_pct REAL NOT NULL DEFAULT 0,
+      rotate_from_symbol TEXT NOT NULL DEFAULT '',
+      rotate_from_name TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      ignored_date TEXT NOT NULL DEFAULT '',
+      last_triggered_at INTEGER NOT NULL DEFAULT 0,
+      last_trigger_price REAL NOT NULL DEFAULT 0,
+      trigger_count_today INTEGER NOT NULL DEFAULT 0,
+      trigger_date TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(track_id,symbol,kind)
+    );
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_watches_track ON pulse_portfolio_watches(track_id,status,priority);`);
   // Schema 146 upgrade for existing 145 databases: add Pull source columns safely.
   const cols = new Set((d.prepare("PRAGMA table_info(pulse_tracks)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("source_mode")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'push'");
@@ -2799,6 +2906,11 @@ export function migratePulse(d: DatabaseSync) {
   if (!cols.has("last_pull_error")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN last_pull_error TEXT NOT NULL DEFAULT ''");
   // Schema 147 upgrade: add per-track e-mail notification config.
   if (!cols.has("email_config_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN email_config_json TEXT NOT NULL DEFAULT '{}'");
+  // Schema 148 upgrade: add per-track portfolio ledger & structured action orders.
+  if (!cols.has("portfolio_enabled")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN portfolio_enabled INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("action_orders_json")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN action_orders_json TEXT NOT NULL DEFAULT '[]'");
+  const runCols = new Set((d.prepare("PRAGMA table_info(pulse_runs)").all() as { name: string }[]).map((c) => c.name));
+  if (!runCols.has("action_orders_json")) d.exec("ALTER TABLE pulse_runs ADD COLUMN action_orders_json TEXT NOT NULL DEFAULT '[]'");
   d.exec("CREATE INDEX IF NOT EXISTS pulse_tracks_pull ON pulse_tracks(archived,muted,source_mode,pull_interval_sec,last_pull_at)");
 }
 // Schema 91 – scopes of tags, property definitions and saved templates

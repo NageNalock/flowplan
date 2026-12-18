@@ -223,6 +223,18 @@ import {
   updatePulseTrack,
 } from "@/lib/pulse";
 import { listPulseCollectors, refreshPulseTracks } from "@/lib/pulse-pull";
+import {
+  actOnPulsePortfolioWatch,
+  deletePulsePortfolioTrade,
+  getPulsePortfolioSnapshot,
+  initPulsePortfolio,
+  recordPulsePortfolioTrade,
+  syncPulsePortfolioQuotes,
+  updatePulsePortfolioAccount,
+  updatePulsePortfolioPosition,
+  upsertPulsePortfolioWatches,
+  type PulsePortfolioAuth,
+} from "@/lib/pulse-portfolio";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -389,6 +401,27 @@ async function handleGET(
     // lib/dead-man-switch.ts): the signed link is the authorization; this
     // page only asks, its button checks in.
     if (path.length === 2 && path[0] === "deadman" && path[1] === "here") return await deadmanHerePage(url.searchParams.get("token") || "");
+    // Pulse portfolio snapshot: accepts narrow-scope `fpp_…` token OR signed-in / `fp_…` user.
+    if (path.length === 2 && path[0] === "pulse" && path[1] === "portfolio") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const authHeader = req.headers.get("authorization");
+      let pAuth: PulsePortfolioAuth;
+      if (authHeader?.startsWith("Bearer fpp_")) {
+        const pulseAuth = await authenticatePulseToken(authHeader);
+        if (!pulseAuth) throw new HttpError(401, "Ungültiges oder abgelaufenes Pulse-Token.");
+        pAuth = { kind: "pulse_token", auth: pulseAuth };
+      } else {
+        pAuth = { kind: "user", user: await requireUser() };
+      }
+      return NextResponse.json(
+        await getPulsePortfolioSnapshot(pAuth, {
+          workspaceId: url.searchParams.get("workspaceId") || undefined,
+          trackId: url.searchParams.get("trackId") || undefined,
+          slug: url.searchParams.get("slug") || undefined,
+        }),
+        noStore,
+      );
+    }
     const user = await requireUser();
     if (path.length === 1 && path[0] === "tokens")
       return NextResponse.json(await listApiTokens(user));
@@ -1903,6 +1936,38 @@ async function handlePOST(
         await ingestPulseReport({ kind: "user", user: ingestUser }, await req.json()),
         noStore,
       );
+    }
+    // Pulse portfolio mutations: accepts narrow-scope `fpp_…` token OR signed-in / write `fp_…` user.
+    if (path.length >= 3 && path[0] === "pulse" && path[1] === "portfolio") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const authHeader = req.headers.get("authorization");
+      let pAuth: PulsePortfolioAuth;
+      if (authHeader?.startsWith("Bearer fpp_")) {
+        const pulseAuth = await authenticatePulseToken(authHeader);
+        if (!pulseAuth) throw new HttpError(401, "Ungültiges oder abgelaufenes Pulse-Token.");
+        pAuth = { kind: "pulse_token", auth: pulseAuth };
+      } else {
+        const pUser = await requireUser();
+        if (pUser.apiScope === "read") throw new HttpError(403, "Dieses API-Token darf nur lesen.");
+        pAuth = { kind: "user", user: pUser };
+      }
+      const body = await req.json();
+      if (path.length === 3 && path[2] === "account")
+        return NextResponse.json(await updatePulsePortfolioAccount(pAuth, body), noStore);
+      if (path.length === 3 && path[2] === "init")
+        return NextResponse.json(await initPulsePortfolio(pAuth, body), noStore);
+      if (path.length === 3 && path[2] === "trades")
+        return NextResponse.json(await recordPulsePortfolioTrade(pAuth, body), noStore);
+      if (path.length === 4 && path[2] === "trades" && path[3] === "delete")
+        return NextResponse.json(await deletePulsePortfolioTrade(pAuth, body), noStore);
+      if (path.length === 4 && path[2] === "positions" && path[3] === "update")
+        return NextResponse.json(await updatePulsePortfolioPosition(pAuth, body), noStore);
+      if (path.length === 4 && path[2] === "watches" && path[3] === "upsert")
+        return NextResponse.json(await upsertPulsePortfolioWatches(pAuth, body), noStore);
+      if (path.length === 4 && path[2] === "watches" && path[3] === "action")
+        return NextResponse.json(await actOnPulsePortfolioWatch(pAuth, body), noStore);
+      if (path.length === 3 && path[2] === "quotes")
+        return NextResponse.json(await syncPulsePortfolioQuotes(pAuth, body), noStore);
     }
     const user = await requireUser();
     // Every POST here changes something; read tokens only read (the

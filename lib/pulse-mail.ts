@@ -450,7 +450,8 @@ export async function buildPulseEmailMessage(input: {
   const instName = (await instanceSettings()).name || "Flowplan";
   const trackLabel = track.shortName || track.name || track.slug;
   const baseUrl = mailAppUrl();
-  const trackUrl = `${baseUrl}/#home`;
+  const trackUrl = `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}#home`;
+  const portfolioUrl = `${baseUrl}/?pulse=${encodeURIComponent(track.slug)}&tab=portfolio#home`;
 
   // Crisp, scannable subject line
   const metricPill = track.primaryMetric?.value ? ` · ${track.primaryMetric.value}` : "";
@@ -578,7 +579,10 @@ export async function buildPulseEmailMessage(input: {
     nextActionHtml +
     reportHtml +
     `<div style="margin-top:22px;padding-top:16px;border-top:1px solid #ece8df">` +
-    `<a href="${mailEscape(trackUrl)}" style="display:inline-block;background:#3b3fd8;color:#ffffff;padding:10px 16px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600">${mailEscape(ct("In Flowplan öffnen", "Open in Flowplan"))}</a>` +
+    `<a href="${mailEscape(trackUrl)}" style="display:inline-block;background:#3b3fd8;color:#ffffff;padding:10px 16px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;margin-right:8px">${mailEscape(track.portfolioEnabled ? ct("In Flowplan öffnen & Order verbuchen", "Open in Flowplan & log fill") : ct("In Flowplan öffnen", "Open in Flowplan"))}</a>` +
+    (track.portfolioEnabled
+      ? `<a href="${mailEscape(portfolioUrl)}" style="display:inline-block;background:#f5f6ff;color:#3b3fd8;border:1px solid #c7d2fe;padding:9px 14px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600">${mailEscape(ct("Depot & Watchlist", "Portfolio & Watchlist"))}</a>`
+      : "") +
     (extraLinks ? `<div style="margin-top:10px">${extraLinks}</div>` : "") +
     `</div>` +
     `</div>` +

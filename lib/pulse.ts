@@ -26,6 +26,7 @@ import {
   PULSE_STATUSES,
   pulseSeverityRank,
   pulseStatusRank,
+  type PulseActionOrder,
   type PulseAlertRecord,
   type PulseAlertSeverity,
   type PulseAlertView,
@@ -93,6 +94,33 @@ const alertInputSchema = z.object({
   fingerprint: z.string().trim().max(128).optional(),
 });
 
+const actionOrderSchema = z.object({
+  key: z.string().trim().min(1).max(120),
+  action: z.string().trim().min(1).max(32),
+  side: z.enum(["buy", "sell", "rotate", "hold", "avoid"]).optional(),
+  symbol: z.string().trim().min(1).max(20),
+  name: z.string().trim().min(1).max(60),
+  vehicle: z.string().trim().max(32).optional(),
+  sector: z.string().trim().max(40).optional(),
+  currentPrice: z.number().finite().min(0).max(1e6).optional(),
+  changePct: z.number().finite().min(-100).max(500).optional(),
+  orderPrice: z.string().trim().max(120).optional(),
+  suggestedPrice: z.number().finite().min(0).max(1e6).optional(),
+  suggestedQty: z.number().finite().min(0).max(1e9).optional(),
+  suggestedAmount: z.number().finite().min(0).max(1e11).optional(),
+  targetPositionPct: z.number().finite().min(0).max(100).optional(),
+  sellableQty: z.number().finite().min(0).max(1e9).optional(),
+  todayLockedQty: z.number().finite().min(0).max(1e9).optional(),
+  stopLoss: z.number().finite().min(0).max(1e6).optional(),
+  takeProfit: z.number().finite().min(0).max(1e6).optional(),
+  rotateFromSymbol: z.string().trim().max(20).optional(),
+  rotateFromName: z.string().trim().max(60).optional(),
+  rotateFromQty: z.number().finite().min(0).max(1e9).optional(),
+  rotateFromPrice: z.number().finite().min(0).max(1e6).optional(),
+  plainReason: z.string().trim().max(300).optional(),
+  urgent: z.boolean().optional(),
+});
+
 const ingestSchema = z.object({
   workspaceId: uuid.optional(),
   slug: z
@@ -111,6 +139,8 @@ const ingestSchema = z.object({
   links: z.array(linkSchema).max(12).optional(),
   nextAction: nextActionSchema.nullable().optional(),
   alerts: z.array(alertInputSchema).max(50).optional(),
+  actionOrders: z.array(actionOrderSchema).max(30).optional(),
+  portfolioEnabled: z.boolean().optional(),
   reportMarkdown: z.string().max(MAX_MARKDOWN_CHARS).optional(),
   changed: z.boolean().optional(),
 });
@@ -184,6 +214,8 @@ export type TrackRow = {
   last_pull_at: number;
   last_pull_error: string;
   email_config_json: string;
+  portfolio_enabled?: number;
+  action_orders_json?: string;
   last_run_id: string | null;
   last_run_at: number;
   last_changed_at: number;
@@ -200,6 +232,7 @@ type RunRow = {
   primary_metric_json: string;
   metrics_json: string;
   alerts_json: string;
+  action_orders_json?: string;
   report_markdown: string;
   has_changes: number;
   created_at: number;
@@ -527,6 +560,8 @@ function buildTrackView(
     source,
     email: normalizePulseEmailConfig(row.email_config_json),
     emailLastSentAt,
+    portfolioEnabled: Number(row.portfolio_enabled || 0) !== 0,
+    actionOrders: parseJson<PulseActionOrder[]>(row.action_orders_json, []),
   };
 
   return { summary, allAlerts };
@@ -720,6 +755,21 @@ export async function ingestPulseReport(
     const linksJson = JSON.stringify(links);
     const nextActionJson = JSON.stringify(nextAction);
     const alertsJson = JSON.stringify(normalizedAlerts);
+    const hasIncomingOrders = input.actionOrders !== undefined;
+    const nextActionOrders: PulseActionOrder[] = hasIncomingOrders
+      ? (input.actionOrders || [])
+      : parseJson<PulseActionOrder[]>(existing?.action_orders_json, []);
+    const actionOrdersJson = JSON.stringify(nextActionOrders);
+    const nextPortfolioEnabled =
+      input.portfolioEnabled !== undefined
+        ? input.portfolioEnabled
+          ? 1
+          : 0
+        : existing && Number(existing.portfolio_enabled || 0) !== 0
+          ? 1
+          : nextActionOrders.length > 0
+            ? 1
+            : 0;
 
     let hasChanges: boolean;
     if (typeof input.changed === "boolean") {
@@ -750,8 +800,9 @@ export async function ingestPulseReport(
            id,workspace_id,slug,name,short_name,group_name,status,headline,
            primary_metric_json,metrics_json,links_json,next_action_json,active_alerts_json,
            expected_interval_sec,pinned,muted,archived,sort_order,
+           portfolio_enabled,action_orders_json,
            last_run_id,last_run_at,last_changed_at,created_at,updated_at
-         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?)`,
+         ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,0,?,?,?,?,?,?,?)`,
         trackId,
         workspaceId,
         input.slug,
@@ -766,6 +817,8 @@ export async function ingestPulseReport(
         nextActionJson,
         alertsJson,
         input.expectedIntervalSec ?? null,
+        nextPortfolioEnabled,
+        actionOrdersJson,
         runId,
         nowMs,
         lastChangedAt,
@@ -787,6 +840,7 @@ export async function ingestPulseReport(
          SET name=?, short_name=?, group_name=?, status=?, headline=?,
              primary_metric_json=?, metrics_json=?, links_json=?, next_action_json=?, active_alerts_json=?,
              expected_interval_sec=?, last_pull_error='',
+             portfolio_enabled=?, action_orders_json=?,
              last_run_id=?, last_run_at=?, last_changed_at=?, updated_at=?
          WHERE id=?`,
         nextName,
@@ -800,6 +854,8 @@ export async function ingestPulseReport(
         nextActionJson,
         alertsJson,
         nextInterval,
+        nextPortfolioEnabled,
+        actionOrdersJson,
         runId,
         nowMs,
         lastChangedAt,
@@ -810,8 +866,8 @@ export async function ingestPulseReport(
 
     await run(
       `INSERT INTO pulse_runs(
-         id,track_id,workspace_id,status,headline,primary_metric_json,metrics_json,alerts_json,report_markdown,has_changes,created_at
-       ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+         id,track_id,workspace_id,status,headline,primary_metric_json,metrics_json,alerts_json,action_orders_json,report_markdown,has_changes,created_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
       runId,
       trackId,
       workspaceId,
@@ -820,6 +876,7 @@ export async function ingestPulseReport(
       primaryJson,
       metricsJson,
       alertsJson,
+      actionOrdersJson,
       reportMarkdown,
       hasChanges ? 1 : 0,
       nowMs,
@@ -1066,6 +1123,9 @@ export async function getPulseTrackDetail(
     allAlerts,
     selectedRunId: selectedRun?.id ?? null,
     reportMarkdown: selectedRun?.report_markdown || "",
+    actionOrders: selectedRun
+      ? parseJson<PulseActionOrder[]>(selectedRun.action_orders_json, summary.actionOrders)
+      : summary.actionOrders,
     sparklines,
     runs,
     mailConfigured: Boolean(mailConfig()),
@@ -1258,6 +1318,7 @@ export async function updatePulseTrack(
       expectedIntervalSec: z.number().int().min(60).max(30 * 86_400).nullable().optional(),
       source: sourcePatchSchema.optional(),
       email: pulseEmailPatchSchema.optional(),
+      portfolioEnabled: z.boolean().optional(),
       delete: z.boolean().optional(),
     })
     .parse(rawInput);
@@ -1327,7 +1388,7 @@ export async function updatePulseTrack(
     `UPDATE pulse_tracks
      SET name=?, short_name=?, group_name=?, pinned=?, muted=?, archived=?, sort_order=?, expected_interval_sec=?,
          source_mode=?, source_config_json=?, source_secrets_sealed=?, pull_interval_sec=?, last_pull_error=?,
-         email_config_json=?, updated_at=?
+         email_config_json=?, portfolio_enabled=?, updated_at=?
      WHERE id=?`,
     input.name ?? row.name,
     input.shortName !== undefined ? input.shortName : row.short_name,
@@ -1343,6 +1404,7 @@ export async function updatePulseTrack(
     nextPullInterval,
     nextPullError,
     JSON.stringify(nextEmailCfg),
+    input.portfolioEnabled !== undefined ? (input.portfolioEnabled ? 1 : 0) : Number(row.portfolio_enabled || 0),
     nowText(),
     row.id,
   );

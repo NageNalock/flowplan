@@ -32,10 +32,12 @@ import { api } from "../ui";
 import { AgentMarkdown } from "../agents/agent-markdown";
 import { localeTag } from "@/lib/i18n";
 import type {
+  PulseActionOrder,
   PulseAlertSeverity,
   PulseAlertView,
   PulseEmailMode,
   PulseOverviewPayload,
+  PulsePortfolioSnapshot,
   PulseRefreshResult,
   PulseSourceMode,
   PulseSparklineSeries,
@@ -44,9 +46,11 @@ import type {
   PulseTrackDetailPayload,
   PulseTrackSummary,
 } from "@/lib/pulse-shared";
+import { PulsePortfolioPanel } from "./pulse-portfolio-panel";
+import { PulseTradeModal, presetFromActionOrder, type TradeModalPreset } from "./pulse-trade-modal";
 
 export type PulseDrawerView = "all" | "detail" | "tokens" | "create";
-type DetailTab = "overview" | "history" | "settings";
+export type PulseDetailTab = "overview" | "portfolio" | "history" | "settings";
 
 function formatRelative(tsMs: number, nowMs: number, t: (de: string, en: string) => string): string {
   if (!tsMs) return t("Nie", "Never");
@@ -212,6 +216,7 @@ export function PulseDrawer({
   workspaceId,
   initialView,
   initialTrackId,
+  initialTab,
   peekMode,
   overview,
   canEdit,
@@ -227,6 +232,7 @@ export function PulseDrawer({
   workspaceId: string;
   initialView: PulseDrawerView;
   initialTrackId: string | null;
+  initialTab?: PulseDetailTab;
   peekMode: "side" | "center";
   overview: PulseOverviewPayload | null;
   canEdit: boolean;
@@ -244,11 +250,15 @@ export function PulseDrawer({
 
   const [view, setView] = useState<PulseDrawerView>(initialView);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(initialTrackId);
-  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
+  const [detailTab, setDetailTab] = useState<PulseDetailTab>(initialTab || "overview");
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PulseTrackDetailPayload | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [portfolio, setPortfolio] = useState<PulsePortfolioSnapshot | null>(null);
+  const [portfolioLoading, setPortfolioLoading] = useState(false);
+  const [tradeModalOpen, setTradeModalOpen] = useState(false);
+  const [tradeModalPreset, setTradeModalPreset] = useState<TradeModalPreset | null>(null);
   const [showMutedAlerts, setShowMutedAlerts] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -279,6 +289,7 @@ export function PulseDrawer({
   const [editEmailMinSeverity, setEditEmailMinSeverity] = useState<PulseAlertSeverity>("action");
   const [editEmailCooldown, setEditEmailCooldown] = useState<string>("0");
   const [editEmailIncludeReport, setEditEmailIncludeReport] = useState(true);
+  const [editPortfolioEnabled, setEditPortfolioEnabled] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Collectors list (admin only)
@@ -314,13 +325,30 @@ export function PulseDrawer({
     if (!open) return;
     setView(initialView);
     setSelectedTrackId(initialTrackId);
-    setDetailTab("overview");
+    setDetailTab(initialTab || "overview");
     setSelectedRunId(null);
     setShowMutedAlerts(false);
     setConfirmDelete(false);
     setFreshToken(null);
+    setTradeModalOpen(false);
     setNowMs(Date.now());
-  }, [open, initialView, initialTrackId]);
+  }, [open, initialView, initialTrackId, initialTab]);
+
+  const loadPortfolio = useCallback(
+    async (tid: string) => {
+      setPortfolioLoading(true);
+      try {
+        const qs = new URLSearchParams({ workspaceId, trackId: tid });
+        const res = await api<PulsePortfolioSnapshot>(`/api/pulse/portfolio?${qs.toString()}`);
+        setPortfolio(res);
+      } catch {
+        // Non-portfolio tracks or transient errors stay quiet
+      } finally {
+        setPortfolioLoading(false);
+      }
+    },
+    [workspaceId],
+  );
 
   const activeTracks = useMemo(() => overview?.tracks || [], [overview]);
 
@@ -380,6 +408,7 @@ export function PulseDrawer({
     const cPreset = EMAIL_COOLDOWN_PRESETS.find((p) => p.sec === csec);
     setEditEmailCooldown(cPreset ? cPreset.value : String(csec));
     setEditEmailIncludeReport(em?.includeReport ?? true);
+    setEditPortfolioEnabled(Boolean(tr.portfolioEnabled));
   }, [
     detail?.track?.id,
     detail?.track?.name,
@@ -396,7 +425,19 @@ export function PulseDrawer({
     detail?.track?.email?.cooldownSec,
     detail?.track?.email?.includeReport,
     detail?.track?.email?.recipients?.join(","),
+    detail?.track?.portfolioEnabled,
   ]);
+
+  useEffect(() => {
+    if (!open || view !== "detail" || !selectedTrackId) {
+      setPortfolio(null);
+      return;
+    }
+    const tr = detail?.track || activeTracks.find((x) => x.id === selectedTrackId);
+    if (detailTab === "portfolio" || tr?.portfolioEnabled || (tr?.actionOrders && tr.actionOrders.length > 0)) {
+      void loadPortfolio(selectedTrackId);
+    }
+  }, [open, view, selectedTrackId, detailTab, detail?.track?.portfolioEnabled, detail?.track?.actionOrders?.length, activeTracks, loadPortfolio]);
 
   useEffect(() => {
     if (!open || !isAdmin || (view !== "create" && detailTab !== "settings")) return;
@@ -1128,6 +1169,20 @@ export function PulseDrawer({
                     {t("Aktueller Stand", "Latest report")}
                     {activeAlerts.length > 0 && <span className="pulse-tab-count">{activeAlerts.length}</span>}
                   </button>
+                  {(track.portfolioEnabled || (detail?.actionOrders?.length || 0) > 0 || detailTab === "portfolio") && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={detailTab === "portfolio"}
+                      className={detailTab === "portfolio" ? "active" : ""}
+                      onClick={() => setDetailTab("portfolio")}
+                    >
+                      {t("Depot & Watch", "Portfolio")}
+                      {portfolio && portfolio.positions.length > 0 && (
+                        <span className="pulse-tab-count is-neutral">{portfolio.positions.length}</span>
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="tab"
@@ -1153,6 +1208,162 @@ export function PulseDrawer({
                 {/* --- DETAIL TAB 1: OVERVIEW --- */}
                 {detailTab === "overview" && (
                   <div className="pulse-tab-content">
+                    {(detail?.actionOrders?.length || 0) > 0 && (
+                      <section className="pulse-orders-section">
+                        <div className="pulse-orders-head">
+                          <h3 className="pulse-section-label">
+                            {t("Aktions-Orders (1-Klick verbuchen)", "Action orders (one-click fill)")}
+                          </h3>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="pulse-link-reset"
+                              onClick={() => {
+                                setTradeModalPreset({ side: "buy" });
+                                setTradeModalOpen(true);
+                              }}
+                            >
+                              + {t("Manuell buchen", "Log trade")}
+                            </button>
+                          )}
+                        </div>
+                        <div className="pulse-order-stack">
+                          {(detail?.actionOrders || []).map((ord: PulseActionOrder) => {
+                            const doneToday = Boolean(portfolio?.executedSignalKeysToday?.includes(ord.key));
+                            const isRotate = ord.side === "rotate" || Boolean(ord.rotateFromSymbol);
+                            const isSell =
+                              ord.side === "sell" ||
+                              ord.action.includes("卖") ||
+                              ord.action.includes("止损") ||
+                              ord.action.includes("止盈") ||
+                              ord.action.includes("减仓");
+                            const isBuy =
+                              ord.side === "buy" || ord.action === "买入" || ord.action === "等回调买";
+                            const canLog = canEdit && (isBuy || isSell || isRotate);
+                            const tone = isRotate
+                              ? "is-rotate"
+                              : ord.action.includes("止损")
+                                ? "is-stop"
+                                : isSell
+                                  ? "is-sell"
+                                  : ord.action === "买入"
+                                    ? "is-buy"
+                                    : ord.action === "等回调买"
+                                      ? "is-watch"
+                                      : "is-hold";
+                            return (
+                              <div key={ord.key} className={`pulse-order-card ${tone}${ord.urgent ? " is-urgent" : ""}`}>
+                                <div className="pulse-order-top">
+                                  <div className="pulse-order-id">
+                                    <span className={`pulse-order-badge ${tone}`}>{ord.action}</span>
+                                    <strong>{ord.name}</strong>
+                                    <code className="pulse-code">{ord.symbol}</code>
+                                    {ord.sector && <span className="pulse-pf-tag">{ord.sector}</span>}
+                                    {doneToday && <span className="pulse-pf-tag is-done">✓ {t("Heute verbucht", "Logged today")}</span>}
+                                  </div>
+                                  <div className="pulse-order-px">
+                                    {ord.currentPrice ? (
+                                      <code>{ord.currentPrice}</code>
+                                    ) : null}
+                                    {ord.changePct !== undefined && ord.changePct !== 0 && (
+                                      <small className={ord.changePct >= 0 ? "is-pos" : "is-neg"}>
+                                        {ord.changePct >= 0 ? "+" : ""}
+                                        {ord.changePct.toFixed(1)}%
+                                      </small>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {isRotate && ord.rotateFromSymbol && (
+                                  <div className="pulse-order-rotate-line">
+                                    <span>
+                                      {t("Schritt 1 verkaufen", "Step 1 sell")}:{" "}
+                                      <strong>{ord.rotateFromName || ord.rotateFromSymbol}</strong>{" "}
+                                      <code>{ord.rotateFromSymbol}</code>
+                                      {ord.rotateFromQty ? ` × ${ord.rotateFromQty}` : ""}
+                                    </span>
+                                    <ArrowRight size={12} />
+                                    <span>
+                                      {t("Schritt 2 kaufen", "Step 2 buy")}: <strong>{ord.name}</strong>
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="pulse-order-meta">
+                                  {ord.orderPrice && <span>{ord.orderPrice}</span>}
+                                  {ord.suggestedQty && ord.suggestedQty > 0 ? (
+                                    <span>
+                                      <strong>{ord.suggestedQty} {t("Stück", "sh")}</strong>
+                                      {ord.suggestedAmount ? ` (≈ ¥${Math.round(ord.suggestedAmount).toLocaleString("zh-CN")})` : ""}
+                                    </span>
+                                  ) : ord.targetPositionPct ? (
+                                    <span>{t("Ziel", "Target")} {ord.targetPositionPct}%</span>
+                                  ) : null}
+                                  {ord.sellableQty !== undefined && isSell && (
+                                    <span className={ord.sellableQty > 0 ? "is-pos" : "is-warn"}>
+                                      {t("Verkaufbar", "Sellable")}: {ord.sellableQty}
+                                      {ord.todayLockedQty ? ` (T+1 锁 ${ord.todayLockedQty})` : ""}
+                                    </span>
+                                  )}
+                                  {(ord.stopLoss || ord.takeProfit) && (
+                                    <span>
+                                      {ord.stopLoss ? `SL ${ord.stopLoss}` : ""}
+                                      {ord.stopLoss && ord.takeProfit ? " / " : ""}
+                                      {ord.takeProfit ? `TP ${ord.takeProfit}` : ""}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {ord.plainReason && <p className="pulse-order-reason">{ord.plainReason}</p>}
+
+                                {canLog && (
+                                  <div className="pulse-order-actions">
+                                    <button
+                                      type="button"
+                                      className="pulse-alert-btn is-ack"
+                                      onClick={() => {
+                                        setTradeModalPreset(presetFromActionOrder(ord, portfolio));
+                                        setTradeModalOpen(true);
+                                      }}
+                                    >
+                                      <Check size={12} aria-hidden />
+                                      {isRotate ? t("Umschichtung buchen", "Log rotation") : t("Ausführung buchen", "Log fill")}
+                                    </button>
+                                    {(isBuy || isRotate) && (
+                                      <button
+                                        type="button"
+                                        className="pulse-alert-btn"
+                                        disabled={busyKey !== null}
+                                        onClick={async () => {
+                                          setBusyKey(`ord-ignore:${ord.key}`);
+                                          try {
+                                            const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/watches/action", {
+                                              workspaceId,
+                                              trackId: track.id,
+                                              symbol: ord.symbol,
+                                              action: "ignore_today",
+                                            });
+                                            setPortfolio(next);
+                                            notify(t("{0} für heute ignoriert.", "Ignored {0} for today.").replace("{0}", ord.name));
+                                          } catch (err) {
+                                            notifyError(err);
+                                          } finally {
+                                            setBusyKey(null);
+                                          }
+                                        }}
+                                      >
+                                        {t("Heute ignorieren", "Ignore today")}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
                     {activeAlerts.length > 0 && (
                       <section className="pulse-alerts-section">
                         <h3 className="pulse-section-label">
@@ -1332,6 +1543,23 @@ export function PulseDrawer({
                   </div>
                 )}
 
+                {/* --- DETAIL TAB 1.5: REAL PORTFOLIO & WATCHLIST --- */}
+                {detailTab === "portfolio" && (
+                  <PulsePortfolioPanel
+                    workspaceId={workspaceId}
+                    trackId={track.id}
+                    snapshot={portfolio}
+                    loading={portfolioLoading}
+                    canEdit={canEdit}
+                    onSnapshotChange={(next) => setPortfolio(next)}
+                    onOpenTradeModal={(preset) => {
+                      setTradeModalPreset(preset);
+                      setTradeModalOpen(true);
+                    }}
+                    notify={notify}
+                  />
+                )}
+
                 {/* --- DETAIL TAB 2: HISTORY TIMELINE --- */}
                 {detailTab === "history" && (
                   <div className="pulse-tab-content">
@@ -1477,6 +1705,7 @@ export function PulseDrawer({
                               cooldownSec: emailCooldownSec,
                               includeReport: editEmailIncludeReport,
                             },
+                            portfolioEnabled: editPortfolioEnabled,
                           },
                           t("Einstellungen gespeichert.", "Track settings saved."),
                         ).then(() => {
@@ -1769,6 +1998,15 @@ export function PulseDrawer({
                             onChange={(e) => setEditEmailIncludeReport(e.target.checked)}
                           />
                           <span>{t("Vollständigen Markdown-Bericht in E-Mail einbetten", "Include full Markdown report in e-mail")}</span>
+                        </label>
+
+                        <label className="pulse-check-toggle pulse-email-toggle">
+                          <input
+                            type="checkbox"
+                            checked={editPortfolioEnabled}
+                            onChange={(e) => setEditPortfolioEnabled(e.target.checked)}
+                          />
+                          <span>{t("Depot-Buchung & Live-Watchlist aktivieren", "Enable real portfolio ledger & live watchlist")}</span>
                         </label>
 
                         <div className="pulse-email-test-row">
@@ -2169,6 +2407,21 @@ export function PulseDrawer({
           </div>
         )}
       </aside>
+      {selectedTrackId && (
+        <PulseTradeModal
+          open={tradeModalOpen}
+          workspaceId={workspaceId}
+          trackId={selectedTrackId}
+          snapshot={portfolio}
+          preset={tradeModalPreset}
+          onClose={() => setTradeModalOpen(false)}
+          onSaved={(next) => {
+            setPortfolio(next);
+            void onOverviewChanged();
+          }}
+          notify={notify}
+        />
+      )}
     </div>,
     document.body,
   );
