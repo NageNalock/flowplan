@@ -53701,3 +53701,81 @@ td > span > .required-missing:only-child {
   .ic-add-watch-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ic-init-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Minimal 3-field Batch Import & Live Symbol Auto-Lookup */
+.ic-init-row-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ic-init-row-simple {
+  display: grid;
+  grid-template-columns: 120px 120px 120px minmax(180px, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+}
+.ic-init-row-simple input,
+.ic-init-adv-row input,
+.ic-init-adv-row select {
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+.ic-init-auto-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
+  font-size: 12.5px;
+}
+.ic-init-adv-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--border);
+}
+.pulse-sym-auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.pulse-sym-auto-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pulse-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+.pulse-link-btn:hover { text-decoration: underline; }
+.pulse-init-row {
+  grid-template-columns: 1fr 1fr 1fr auto;
+}
+@media (max-width: 760px) {
+  .ic-init-row-simple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ic-init-auto-pill { grid-column: 1 / -1; }
+  .ic-init-adv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -230,6 +230,7 @@ import {
   getPulsePortfolioSnapshot,
   initPulsePortfolio,
   inspectPulseStock,
+  lookupPulseSymbols,
   recordPulsePortfolioTrade,
   refreshPulsePortfolioQuotesLive,
   searchPulseNews,
@@ -461,6 +462,15 @@ async function handleGET(
       }
       if (path[2] === "news-stats") {
         return NextResponse.json(await getPulseNewsStats(pUser, { workspaceId }), noStore);
+      }
+      if (path[2] === "lookup") {
+        return NextResponse.json(
+          await lookupPulseSymbols(pUser, {
+            workspaceId,
+            symbols: url.searchParams.get("symbols") || url.searchParams.get("symbol") || "",
+          }),
+          noStore,
+        );
       }
     }
     const user = await requireUser();

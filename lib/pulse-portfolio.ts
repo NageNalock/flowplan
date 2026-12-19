@@ -23,6 +23,8 @@ import {
   type PulsePortfolioWatchKind,
   type PulsePortfolioWatchStatus,
   type PulseStockInspectionResponse,
+  type PulseSymbolLookupResponse,
+  type PulseSymbolProfile,
 } from "./pulse-shared";
 
 const uuid = z.uuid();
@@ -844,6 +846,7 @@ const initPortfolioSchema = z.object({
   slug: z.string().trim().min(1).max(64).optional(),
   cashBalance: z.number().finite().min(0).max(1e11),
   holdings: z.array(initHoldingSchema).max(100).default([]),
+  autoStopLoss: z.boolean().optional(),
   notes: z.string().trim().max(300).optional(),
 });
 
@@ -855,6 +858,11 @@ export async function initPulsePortfolio(
   const { track, actorId } = await resolveTrackForAuth(auth, input, "editor");
   const nowMs = Date.now();
   const todayCST = shanghaiDateString(nowMs);
+
+  // Auto-resolve missing name, 8-sector mapping, live price & default stop/take BEFORE SQLite transaction
+  const symsToEnrich = input.holdings.map((h) => normalizePortfolioSymbol(h.symbol)).filter((s) => s.length === 6);
+  const profiles = symsToEnrich.length > 0 ? await fetchSymbolProfilesInternal(symsToEnrich) : new Map<string, PulseSymbolProfile>();
+  const autoRisk = input.autoStopLoss ?? true;
 
   await transaction(async () => {
     await ensureAccountInTx(track.id, track.workspace_id, nowMs);
@@ -882,7 +890,12 @@ export async function initPulsePortfolio(
     for (const h of input.holdings) {
       const sym = normalizePortfolioSymbol(h.symbol);
       if (!sym) continue;
-      const vehicle = h.vehicle?.trim() || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股");
+      const prof = profiles.get(sym);
+      const resolvedName = (h.name && h.name.trim() !== sym ? h.name.trim() : prof?.name || h.name || sym).trim();
+      const vehicle = h.vehicle?.trim() || prof?.vehicle || (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股");
+      const resolvedSector = (h.sector?.trim() || prof?.sector || "").trim();
+      const resolvedStop = h.stopLoss !== undefined && h.stopLoss !== null ? h.stopLoss : autoRisk && prof?.defaultStopLoss ? prof.defaultStopLoss : null;
+      const resolvedTake = h.takeProfit !== undefined && h.takeProfit !== null ? h.takeProfit : autoRisk && prof?.defaultTakeProfit ? prof.defaultTakeProfit : null;
       const tPlus = h.tPlusRule ?? 1;
       const todayQty = Math.min(h.quantity, Math.max(0, Number(h.todayBoughtQty || 0)));
       const priorQty = round4(h.quantity - todayQty);
@@ -899,14 +912,14 @@ export async function initPulsePortfolio(
           todayCST,
           nowMs + seqOffset++,
           sym,
-          (h.name || sym).trim(),
+          resolvedName,
           vehicle,
-          (h.sector || "").trim(),
+          resolvedSector,
           priorQty,
           round4(h.avgCost),
           tPlus,
-          h.stopLoss ?? null,
-          h.takeProfit ?? null,
+          resolvedStop,
+          resolvedTake,
           h.notes || "期初实盘持仓导入",
           actorId,
           nowMs,
@@ -927,15 +940,15 @@ export async function initPulsePortfolio(
           todayCST,
           nowMs + seqOffset++,
           sym,
-          (h.name || sym).trim(),
+          resolvedName,
           vehicle,
-          (h.sector || "").trim(),
+          resolvedSector,
           todayQty,
           round4(h.avgCost),
           -gross,
           tPlus,
-          h.stopLoss ?? null,
-          h.takeProfit ?? null,
+          resolvedStop,
+          resolvedTake,
           "期初导入（今日买入 T+1 锁定部分）",
           actorId,
           nowMs,
@@ -965,23 +978,48 @@ export async function initPulsePortfolio(
 
     await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
 
-    // Apply explicit user controls (stopLoss / takeProfit / locked / tPlusRule / notes)
+    // Apply explicit user controls & immediate live quotes from lookup
     for (const h of input.holdings) {
       const sym = normalizePortfolioSymbol(h.symbol);
       if (!sym) continue;
-      await run(
-        `UPDATE pulse_portfolio_positions
-         SET stop_loss=?, take_profit=?, t_plus_rule=?, locked=?, notes=?, updated_at=?
-         WHERE track_id=? AND symbol=?`,
-        h.stopLoss ?? null,
-        h.takeProfit ?? null,
-        h.tPlusRule ?? 1,
-        h.locked ? 1 : 0,
-        h.notes || "",
-        nowMs,
-        track.id,
-        sym,
-      );
+      const prof = profiles.get(sym);
+      const resolvedStop = h.stopLoss !== undefined && h.stopLoss !== null ? h.stopLoss : autoRisk && prof?.defaultStopLoss ? prof.defaultStopLoss : null;
+      const resolvedTake = h.takeProfit !== undefined && h.takeProfit !== null ? h.takeProfit : autoRisk && prof?.defaultTakeProfit ? prof.defaultTakeProfit : null;
+      if (prof && prof.lastPrice > 0) {
+        const highPx = Math.max(prof.lastPrice, prof.highPrice || 0, h.avgCost);
+        await run(
+          `UPDATE pulse_portfolio_positions
+           SET stop_loss=?, take_profit=?, t_plus_rule=?, locked=?, notes=?,
+               last_price=?, last_change_pct=?, high_water_price=?, quote_updated_at=?, updated_at=?
+           WHERE track_id=? AND symbol=?`,
+          resolvedStop,
+          resolvedTake,
+          h.tPlusRule ?? 1,
+          h.locked ? 1 : 0,
+          h.notes || "",
+          prof.lastPrice,
+          round2(prof.changePct || 0),
+          highPx,
+          nowMs,
+          nowMs,
+          track.id,
+          sym,
+        );
+      } else {
+        await run(
+          `UPDATE pulse_portfolio_positions
+           SET stop_loss=?, take_profit=?, t_plus_rule=?, locked=?, notes=?, updated_at=?
+           WHERE track_id=? AND symbol=?`,
+          resolvedStop,
+          resolvedTake,
+          h.tPlusRule ?? 1,
+          h.locked ? 1 : 0,
+          h.notes || "",
+          nowMs,
+          track.id,
+          sym,
+        );
+      }
     }
   });
 
@@ -1043,6 +1081,13 @@ export async function recordPulsePortfolioTrade(
 
   let tradeId = "";
 
+  // Auto-resolve missing name / sector outside SQLite transaction for zero-friction manual trades
+  let autoProfile: PulseSymbolProfile | undefined;
+  if (sym.length === 6 && (!input.name || input.name.trim() === sym || !input.sector)) {
+    const map = await fetchSymbolProfilesInternal([sym]);
+    autoProfile = map.get(sym);
+  }
+
   await transaction(async () => {
     const accRow = await ensureAccountInTx(track.id, track.workspace_id, nowMs);
     const acc = rowToAccount(accRow);
@@ -1052,9 +1097,16 @@ export async function recordPulsePortfolioTrade(
       ? await one<PositionRow>("SELECT * FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?", track.id, sym)
       : undefined;
 
-    const vehicle = (input.vehicle || existingPos?.vehicle || (sym ? (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股") : "")).trim();
-    const name = (input.name || existingPos?.name || sym).trim();
-    const sector = (input.sector || existingPos?.sector || "").trim();
+    const vehicle = (input.vehicle || existingPos?.vehicle || autoProfile?.vehicle || (sym ? (isAShareEtfSymbol(sym) ? "行业ETF" : "主板个股") : "")).trim();
+    const rawName = input.name?.trim() || "";
+    const name = (
+      (rawName && rawName !== sym ? rawName : "") ||
+      (existingPos?.name && existingPos.name !== sym ? existingPos.name : "") ||
+      autoProfile?.name ||
+      rawName ||
+      sym
+    ).trim();
+    const sector = (input.sector?.trim() || existingPos?.sector || autoProfile?.sector || "").trim();
     const tPlusRule: 0 | 1 =
       input.tPlusRule !== undefined
         ? input.tPlusRule
@@ -1797,4 +1849,41 @@ export async function getPulseNewsStats(
   );
   if (!res.ok) return { available: false, reason: res.reason };
   return { available: true, ...res.data };
+}
+
+async function fetchSymbolProfilesInternal(symbols: string[]): Promise<Map<string, PulseSymbolProfile>> {
+  const out = new Map<string, PulseSymbolProfile>();
+  const uniq = [...new Set(symbols.map((s) => normalizePortfolioSymbol(s)).filter((s) => s.length === 6))].slice(0, 50);
+  if (uniq.length === 0) return out;
+  const res = await callControlApi<{ items?: PulseSymbolProfile[] }>(
+    "GET",
+    `/api/internal/lookup?symbols=${encodeURIComponent(uniq.join(","))}`,
+    10_000,
+  );
+  if (!res.ok || !Array.isArray(res.data?.items)) return out;
+  for (const item of res.data.items) {
+    if (item && item.symbol) out.set(item.symbol, item);
+  }
+  return out;
+}
+
+export async function lookupPulseSymbols(
+  user: Identity,
+  rawInput: { workspaceId: string; symbols: string },
+): Promise<PulseSymbolLookupResponse> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const parts = (rawInput.symbols || "")
+    .split(/[\s,;]+/)
+    .map((s) => normalizePortfolioSymbol(s))
+    .filter((s) => s.length === 6);
+  const uniq = [...new Set(parts)].slice(0, 50);
+  if (uniq.length === 0) return { available: true, items: [] };
+  const res = await callControlApi<{ items?: PulseSymbolProfile[] }>(
+    "GET",
+    `/api/internal/lookup?symbols=${encodeURIComponent(uniq.join(","))}`,
+    15_000,
+  );
+  if (!res.ok) return { available: false, reason: res.reason, items: [] };
+  return { available: true, items: Array.isArray(res.data?.items) ? res.data.items : [] };
 }

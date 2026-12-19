@@ -145,6 +145,26 @@ export type PulseSectorHeatItem = {
   representativeEtf?: string;
 };
 
+export type PulseSymbolProfile = {
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  industry?: string;
+  lastPrice: number;
+  changePct: number;
+  highPrice?: number;
+  defaultStopLoss?: number;
+  defaultTakeProfit?: number;
+  found: boolean;
+};
+
+export type PulseSymbolLookupResponse = {
+  available: boolean;
+  reason?: string;
+  items: PulseSymbolProfile[];
+};
+
 export type PulseNewsHit = {
   id: number;
   publishedAt: number;

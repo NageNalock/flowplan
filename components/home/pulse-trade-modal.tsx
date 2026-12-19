@@ -13,6 +13,8 @@ import {
   type PulsePortfolioSnapshot,
   type PulsePortfolioTradeSide,
   type PulsePortfolioWatch,
+  type PulseSymbolLookupResponse,
+  type PulseSymbolProfile,
 } from "@/lib/pulse-shared";
 
 export type TradeModalPreset = {
@@ -202,6 +204,8 @@ export function PulseTradeModal({
   const [errorMsg, setErrorMsg] = useState("");
   const [pendingNextLeg, setPendingNextLeg] = useState<TradeModalPreset["nextRotationLeg"] | null>(null);
   const [rotationStep, setRotationStep] = useState<0 | 1 | 2>(0);
+  const [resolvedProfile, setResolvedProfile] = useState<PulseSymbolProfile | null>(null);
+  const [showMetaFields, setShowMetaFields] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -226,6 +230,8 @@ export function PulseTradeModal({
     setErrorMsg("");
     setPendingNextLeg(p.nextRotationLeg || null);
     setRotationStep(p.nextRotationLeg ? 1 : 0);
+    setResolvedProfile(null);
+    setShowMetaFields(false);
   }, [open, preset]);
 
   useEffect(() => {
@@ -242,6 +248,46 @@ export function PulseTradeModal({
     () => snapshot?.positions.find((p) => p.symbol === normalizedSym),
     [snapshot, normalizedSym],
   );
+
+  // Instant 6-digit symbol auto-lookup (fills name, sector, vehicle, live price & default SL/TP)
+  useEffect(() => {
+    if (!open || !/^\d{6}$/.test(normalizedSym)) {
+      setResolvedProfile(null);
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api<PulseSymbolLookupResponse>(
+          `/api/pulse/portfolio/lookup?workspaceId=${encodeURIComponent(workspaceId)}&symbols=${encodeURIComponent(normalizedSym)}`,
+        );
+        if (!alive || !res.available || !res.items[0]) return;
+        const prof = res.items[0];
+        setResolvedProfile(prof);
+        setName((cur) => (cur.trim() && cur.trim() !== normalizedSym ? cur : prof.name || cur));
+        setSector((cur) => (cur.trim() ? cur : prof.sector || cur));
+        setVehicle((cur) => (cur.trim() ? cur : prof.vehicle || cur));
+        if (prof.lastPrice > 0) {
+          const isEtf = isAShareEtfSymbol(prof.symbol, prof.vehicle);
+          setPriceStr((cur) => (cur.trim() ? cur : fmtPrice(prof.lastPrice, isEtf)));
+          if (side === "buy") {
+            if (prof.defaultStopLoss) {
+              setStopLossStr((cur) => (cur.trim() ? cur : fmtPrice(prof.defaultStopLoss!, isEtf)));
+            }
+            if (prof.defaultTakeProfit) {
+              setTakeProfitStr((cur) => (cur.trim() ? cur : fmtPrice(prof.defaultTakeProfit!, isEtf)));
+            }
+          }
+        }
+      } catch {
+        // Silent fallback: backend also enriches on submit
+      }
+    }, 180);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, workspaceId, normalizedSym, side]);
   const acc: PulsePortfolioAccount | undefined = snapshot?.account;
 
   const numPrice = Number(priceStr) || 0;
@@ -463,48 +509,97 @@ export function PulseTradeModal({
 
         <form className="pulse-modal-form" onSubmit={handleSubmit}>
           {(isTradeSide || isCalibratePos || isSplit || side === "dividend") && (
-            <div className="pulse-modal-grid">
-              <label className="pulse-field">
-                <span>
-                  {t("Wertpapiercode", "Symbol")}
-                  {side === "dividend" ? ` (${t("optional", "optional")})` : ""}
-                </span>
-                <input
-                  type="text"
-                  value={symbol}
-                  onChange={(e) => setSymbol(e.target.value)}
-                  placeholder="600406 / 512400"
-                  required={side !== "dividend"}
-                />
-              </label>
-              <label className="pulse-field">
-                <span>{t("Name", "Name")}</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={matchedPos?.name || t("z. B. NARI Tech", "e.g. NARI Tech")}
-                />
-              </label>
-              <label className="pulse-field">
-                <span>{t("Sektor", "Sector")}</span>
-                <input
-                  type="text"
-                  value={sector}
-                  onChange={(e) => setSector(e.target.value)}
-                  placeholder={matchedPos?.sector || t("z. B. Stromnetz / ETF", "e.g. Grid / ETF")}
-                />
-              </label>
-              <label className="pulse-field">
-                <span>{t("Handelsdatum", "Trade date")}</span>
-                <input
-                  type="date"
-                  value={tradeDate}
-                  onChange={(e) => setTradeDate(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
+            <>
+              <div className="pulse-modal-grid">
+                <label className="pulse-field">
+                  <span>
+                    {t("Wertpapiercode", "Symbol")}
+                    {side === "dividend" ? ` (${t("optional", "optional")})` : ""}
+                  </span>
+                  <input
+                    type="text"
+                    value={symbol}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setSymbol(nextVal);
+                      if (nextVal.trim().replace(/^(SH|SZ|BJ)/i, "") !== normalizedSym) {
+                        setName("");
+                        setSector("");
+                      }
+                    }}
+                    placeholder="600406 / 512400"
+                    required={side !== "dividend"}
+                  />
+                </label>
+                <label className="pulse-field">
+                  <span>{t("Handelsdatum", "Trade date")}</span>
+                  <input
+                    type="date"
+                    value={tradeDate}
+                    onChange={(e) => setTradeDate(e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+              <div className="pulse-sym-auto-row">
+                <div className="pulse-sym-auto-info">
+                  {resolvedProfile?.found ? (
+                    <>
+                      <strong>{name || resolvedProfile.name}</strong>
+                      {(sector || resolvedProfile.sector) && (
+                        <span className="ic-tag">{sector || resolvedProfile.sector}</span>
+                      )}
+                      <span className={resolvedProfile.changePct >= 0 ? "is-up" : "is-down"}>
+                        ¥{fmtPrice(resolvedProfile.lastPrice, isAShareEtfSymbol(resolvedProfile.symbol, resolvedProfile.vehicle))}
+                      </span>
+                    </>
+                  ) : matchedPos ? (
+                    <>
+                      <strong>{matchedPos.name}</strong>
+                      {matchedPos.sector && <span className="ic-tag">{matchedPos.sector}</span>}
+                    </>
+                  ) : name ? (
+                    <>
+                      <strong>{name}</strong>
+                      {sector && <span className="ic-tag">{sector}</span>}
+                    </>
+                  ) : (
+                    <span className="ic-muted">
+                      {t("Name & Sektor werden nach 6-stelligem Code automatisch erkannt", "Name & sector auto-fill from 6-digit code")}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="pulse-link-btn"
+                  onClick={() => setShowMetaFields((v) => !v)}
+                >
+                  {showMetaFields ? t("Ausblenden", "Hide") : t("Name/Sektor ändern", "Edit name/sector")}
+                </button>
+              </div>
+              {showMetaFields && (
+                <div className="pulse-modal-grid">
+                  <label className="pulse-field">
+                    <span>{t("Name", "Name")}</span>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={matchedPos?.name || resolvedProfile?.name || t("z. B. NARI Tech", "e.g. NARI Tech")}
+                    />
+                  </label>
+                  <label className="pulse-field">
+                    <span>{t("Sektor", "Sector")}</span>
+                    <input
+                      type="text"
+                      value={sector}
+                      onChange={(e) => setSector(e.target.value)}
+                      placeholder={matchedPos?.sector || resolvedProfile?.sector || t("z. B. Stromnetz / ETF", "e.g. Grid / ETF")}
+                    />
+                  </label>
+                </div>
+              )}
+            </>
           )}
 
           {isTradeSide && (

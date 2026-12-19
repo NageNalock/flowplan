@@ -499,14 +499,6 @@ export function PulsePortfolioPanel({
                   }
                 />
                 <input
-                  type="text"
-                  placeholder={t("Name", "Name")}
-                  value={row.name}
-                  onChange={(e) =>
-                    setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))
-                  }
-                />
-                <input
                   type="number"
                   placeholder={t("Stück", "Qty")}
                   value={row.quantity}
@@ -521,23 +513,6 @@ export function PulsePortfolioPanel({
                   value={row.avgCost}
                   onChange={(e) =>
                     setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, avgCost: e.target.value } : r)))
-                  }
-                />
-                <input
-                  type="number"
-                  step="0.001"
-                  placeholder={t("Stop-Loss", "Stop")}
-                  value={row.stopLoss}
-                  onChange={(e) =>
-                    setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, stopLoss: e.target.value } : r)))
-                  }
-                />
-                <input
-                  type="number"
-                  placeholder={t("Heute gekauft (T+1)", "Bought today")}
-                  value={row.todayBoughtQty}
-                  onChange={(e) =>
-                    setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, todayBoughtQty: e.target.value } : r)))
                   }
                 />
                 {initRows.length > 1 && (

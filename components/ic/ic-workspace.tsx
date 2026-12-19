@@ -53,6 +53,8 @@ import {
   type PulsePortfolioWatchKind,
   type PulseSectorHeatItem,
   type PulseStockInspectionResponse,
+  type PulseSymbolLookupResponse,
+  type PulseSymbolProfile,
   type PulseTrackDetailPayload,
   type PulseTrackSummary,
 } from "@/lib/pulse-shared";
@@ -246,9 +248,14 @@ export function IcWorkspace({
 
   // Settings tab: Batch init
   const [initCash, setInitCash] = useState("");
+  const [initAutoStopLoss, setInitAutoStopLoss] = useState(true);
+  const [showInitAdvanced, setShowInitAdvanced] = useState(false);
+  const [initDirty, setInitDirty] = useState(false);
   const [initRows, setInitRows] = useState<InitHoldingRow[]>([
     { symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" },
   ]);
+  const [profileCache, setProfileCache] = useState<Record<string, PulseSymbolProfile>>({});
+  const [lookupPending, setLookupPending] = useState<Record<string, boolean>>({});
 
   const portfolioTracks = useMemo(() => {
     const list = overview?.tracks || [];
@@ -338,6 +345,93 @@ export function IcWorkspace({
       setInitCash(String(a.cashBalance ?? 0));
     }
   }, [snapshot?.account]);
+
+  // Pre-fill existing holdings into batch import form unless the user is actively editing it
+  useEffect(() => {
+    if (initDirty || !snapshot) return;
+    if (snapshot.positions.length > 0) {
+      setInitRows(
+        snapshot.positions.map((p) => ({
+          symbol: p.symbol,
+          name: p.name || "",
+          sector: p.sector || "",
+          quantity: String(p.totalQty),
+          avgCost: String(p.avgCost),
+          stopLoss: p.stopLoss ? String(p.stopLoss) : "",
+          takeProfit: p.takeProfit ? String(p.takeProfit) : "",
+        })),
+      );
+    }
+  }, [snapshot, initDirty]);
+
+  // Fast 6-digit symbol metadata & live price auto-lookup (cached in state)
+  const lookupSymbols = useCallback(
+    async (rawCodes: string[]) => {
+      const syms = [
+        ...new Set(
+          rawCodes
+            .map((c) => c.trim().replace(/^(SH|SZ|BJ)/i, "").replace(/\.(SH|SZ|BJ)$/i, ""))
+            .filter((c) => /^\d{6}$/.test(c)),
+        ),
+      ].filter((c) => !profileCache[c] && !lookupPending[c]);
+      if (syms.length === 0) return;
+      setLookupPending((prev) => {
+        const next = { ...prev };
+        for (const s of syms) next[s] = true;
+        return next;
+      });
+      try {
+        const res = await api<PulseSymbolLookupResponse>(
+          `/api/pulse/portfolio/lookup?workspaceId=${encodeURIComponent(workspaceId)}&symbols=${encodeURIComponent(syms.join(","))}`,
+        );
+        if (res.available && res.items.length > 0) {
+          setProfileCache((prev) => {
+            const next = { ...prev };
+            for (const item of res.items) next[item.symbol] = item;
+            return next;
+          });
+        }
+      } catch {
+        // Silent fallback: backend will still auto-enrich on submit
+      } finally {
+        setLookupPending((prev) => {
+          const next = { ...prev };
+          for (const s of syms) delete next[s];
+          return next;
+        });
+      }
+    },
+    [workspaceId, profileCache, lookupPending],
+  );
+
+  // Auto-lookup 6-digit codes typed in Batch Import rows
+  useEffect(() => {
+    const codes = initRows
+      .map((r) => r.symbol.trim().replace(/^(SH|SZ|BJ)/i, ""))
+      .filter((c) => /^\d{6}$/.test(c) && !profileCache[c] && !lookupPending[c]);
+    if (codes.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void lookupSymbols(codes);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [initRows, profileCache, lookupPending, lookupSymbols]);
+
+  // Auto-lookup 6-digit code typed in Add Watch form
+  useEffect(() => {
+    const clean = wSymbol.trim().replace(/^(SH|SZ|BJ)/i, "");
+    if (!/^\d{6}$/.test(clean)) return;
+    const cached = profileCache[clean];
+    if (cached) {
+      if (!wName.trim() && cached.name) setWName(cached.name);
+      if (!wSector.trim() && cached.sector) setWSector(cached.sector);
+      if (!wStopLoss.trim() && cached.defaultStopLoss) setWStopLoss(String(cached.defaultStopLoss));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void lookupSymbols([clean]);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [wSymbol, wName, wSector, wStopLoss, profileCache, lookupSymbols]);
 
   useEffect(() => {
     if (detail?.track?.email) {
@@ -825,15 +919,19 @@ export function IcWorkspace({
     }
     const holdings = initRows
       .filter((r) => r.symbol.trim() && Number(r.quantity) > 0 && Number(r.avgCost) > 0)
-      .map((r) => ({
-        symbol: r.symbol.trim(),
-        name: r.name.trim() || undefined,
-        sector: r.sector.trim() || undefined,
-        quantity: Number(r.quantity),
-        avgCost: Number(r.avgCost),
-        stopLoss: r.stopLoss.trim() ? Number(r.stopLoss) : null,
-        takeProfit: r.takeProfit.trim() ? Number(r.takeProfit) : null,
-      }));
+      .map((r) => {
+        const cleanSym = r.symbol.trim().replace(/^(SH|SZ|BJ)/i, "");
+        const prof = profileCache[cleanSym];
+        return {
+          symbol: cleanSym,
+          name: r.name.trim() || prof?.name || undefined,
+          sector: r.sector.trim() || prof?.sector || undefined,
+          quantity: Number(r.quantity),
+          avgCost: Number(r.avgCost),
+          stopLoss: r.stopLoss.trim() ? Number(r.stopLoss) : null,
+          takeProfit: r.takeProfit.trim() ? Number(r.takeProfit) : null,
+        };
+      });
     setBusyKey("init:save");
     try {
       const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/init", {
@@ -841,8 +939,10 @@ export function IcWorkspace({
         trackId: activeTrack.id,
         cashBalance: cashVal,
         holdings,
+        autoStopLoss: initAutoStopLoss,
       });
       setSnapshot(next);
+      setInitDirty(false);
       notify(t("Reales Portfolio importiert.", "Real portfolio initialized."));
       switchTab("desk");
     } catch (err) {
@@ -2173,6 +2273,235 @@ export function IcWorkspace({
       {/* TAB 4: UNIFIED SETTINGS & BATCH IMPORT */}
       {tab === "settings" && (
         <div className="ic-settings-grid">
+          {/* Batch Real Portfolio Import — minimal 3 fields + instant auto-lookup */}
+          <section className="ic-panel span-full">
+            <div className="ic-panel-head">
+              <div>
+                <h2>{t("Startbestand & Bargeld importieren", "Batch Import Real Cash & Holdings")}</h2>
+                <p className="ic-muted" style={{ margin: "3px 0 0" }}>
+                  {t(
+                    "Nur Code, Stückzahl und Einstand eingeben — Name, Sektor und Live-Kurs werden automatisch ermittelt.",
+                    "Just enter code, shares, and avg cost — name, sector, and live quote fill in automatically.",
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="ic-btn-ghost"
+                onClick={() => setShowInitAdvanced((v) => !v)}
+              >
+                {showInitAdvanced
+                  ? t("Erweiterte Felder ausblenden", "Hide advanced fields")
+                  : t("Name/Sektor/Stop anpassen", "Custom name / stop-loss")}
+              </button>
+            </div>
+            <form className="ic-form-stack" onSubmit={handleInitSubmit}>
+              <label className="ic-field" style={{ maxWidth: 260 }}>
+                <span>{t("Verfügbares Bargeld (¥)", "Current Real Cash Balance (¥)")}</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={initCash}
+                  onChange={(e) => {
+                    setInitDirty(true);
+                    setInitCash(e.target.value);
+                  }}
+                  placeholder="100000"
+                  required
+                />
+              </label>
+              <div className="ic-init-rows">
+                {initRows.map((row, idx) => {
+                  const cleanSym = row.symbol.trim().replace(/^(SH|SZ|BJ)/i, "");
+                  const prof = /^\d{6}$/.test(cleanSym) ? profileCache[cleanSym] : undefined;
+                  const isLooking = /^\d{6}$/.test(cleanSym) && Boolean(lookupPending[cleanSym]);
+                  const dispName = row.name.trim() || prof?.name || "";
+                  const dispSector = row.sector.trim() || prof?.sector || "";
+                  return (
+                    <div key={idx} className="ic-init-row-group">
+                      <div className="ic-init-row-simple">
+                        <input
+                          value={row.symbol}
+                          onChange={(e) => {
+                            setInitDirty(true);
+                            const raw = e.target.value;
+                            // Support quick paste: "603799 500 32.5" or "603799,500,32.5"
+                            const parts = raw.trim().split(/[\s,\t]+/);
+                            if (parts.length >= 3 && /^\d{6}$/.test(parts[0].replace(/^(SH|SZ|BJ)/i, ""))) {
+                              setInitRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        symbol: parts[0].replace(/^(SH|SZ|BJ)/i, ""),
+                                        quantity: parts[1],
+                                        avgCost: parts[2],
+                                      }
+                                    : r,
+                                ),
+                              );
+                              return;
+                            }
+                            setInitRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, symbol: raw, name: "", sector: "" } : r)),
+                            );
+                          }}
+                          placeholder={t("6-st. Code", "6-digit code")}
+                          maxLength={24}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="100"
+                          value={row.quantity}
+                          onChange={(e) => {
+                            setInitDirty(true);
+                            setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)));
+                          }}
+                          placeholder={t("Stückzahl", "Quantity")}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.001"
+                          value={row.avgCost}
+                          onChange={(e) => {
+                            setInitDirty(true);
+                            setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, avgCost: e.target.value } : r)));
+                          }}
+                          placeholder={t("Einstandspreis", "Avg cost")}
+                        />
+                        <div className="ic-init-auto-pill">
+                          {isLooking ? (
+                            <span className="ic-muted">{t("Erkenne…", "Resolving…")}</span>
+                          ) : prof?.found ? (
+                            <>
+                              <strong>{dispName}</strong>
+                              {dispSector && <span className="ic-tag">{dispSector}</span>}
+                              <span className={prof.changePct >= 0 ? "is-up" : "is-down"}>
+                                ¥{fmtPx(prof.lastPrice, prof.symbol, prof.vehicle)}
+                              </span>
+                            </>
+                          ) : dispName ? (
+                            <>
+                              <strong>{dispName}</strong>
+                              {dispSector && <span className="ic-tag">{dispSector}</span>}
+                            </>
+                          ) : (
+                            <span className="ic-muted">
+                              {t("Name/Sektor automatisch", "Auto-fills name & sector")}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="ic-icon-btn"
+                          onClick={() => {
+                            setInitDirty(true);
+                            setInitRows((prev) =>
+                              prev.length > 1
+                                ? prev.filter((_, i) => i !== idx)
+                                : [{ symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" }],
+                            );
+                          }}
+                          aria-label={t("Zeile entfernen", "Remove row")}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                      {showInitAdvanced && (
+                        <div className="ic-init-adv-row">
+                          <input
+                            value={row.name}
+                            onChange={(e) => {
+                              setInitDirty(true);
+                              setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)));
+                            }}
+                            placeholder={prof?.name || t("Name (auto)", "Name (auto)")}
+                          />
+                          <select
+                            value={row.sector}
+                            onChange={(e) => {
+                              setInitDirty(true);
+                              setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, sector: e.target.value } : r)));
+                            }}
+                          >
+                            <option value="">{prof?.sector ? `${prof.sector} (auto)` : t("Sektor (auto)", "Sector (auto)")}</option>
+                            {CANONICAL_SECTORS.map((s) => (
+                              <option key={s.sector} value={s.sector}>
+                                {s.sector}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            step="0.001"
+                            value={row.stopLoss}
+                            onChange={(e) => {
+                              setInitDirty(true);
+                              setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, stopLoss: e.target.value } : r)));
+                            }}
+                            placeholder={
+                              prof?.defaultStopLoss
+                                ? `SL auto ${fmtPx(prof.defaultStopLoss, prof.symbol, prof.vehicle)}`
+                                : "Stop-Loss (auto)"
+                            }
+                          />
+                          <input
+                            type="number"
+                            step="0.001"
+                            value={row.takeProfit}
+                            onChange={(e) => {
+                              setInitDirty(true);
+                              setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, takeProfit: e.target.value } : r)));
+                            }}
+                            placeholder={
+                              prof?.defaultTakeProfit
+                                ? `TP auto ${fmtPx(prof.defaultTakeProfit, prof.symbol, prof.vehicle)}`
+                                : "Take-Profit (auto)"
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <label className="ic-check-inline">
+                <input
+                  type="checkbox"
+                  checked={initAutoStopLoss}
+                  onChange={(e) => setInitAutoStopLoss(e.target.checked)}
+                />
+                <span>
+                  {t(
+                    "Initialen Stop-Loss / Take-Profit automatisch aus aktuellem Kurs berechnen (Aktien -8%/+15%, ETF -6%/+10%)",
+                    "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)",
+                  )}
+                </span>
+              </label>
+              <div className="ic-btn-row">
+                <button
+                  type="button"
+                  className="ic-btn-ghost"
+                  onClick={() => {
+                    setInitDirty(true);
+                    setInitRows((prev) => [
+                      ...prev,
+                      { symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" },
+                    ]);
+                  }}
+                >
+                  <Plus size={14} /> {t("Position hinzufügen", "Add row")}
+                </button>
+                <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "init:save"}>
+                  {t("Bestand übernehmen", "Apply real portfolio")}
+                </button>
+              </div>
+            </form>
+          </section>
+
           {/* Email Alerts */}
           <section className="ic-panel">
             <div className="ic-panel-head">
@@ -2313,105 +2642,6 @@ export function IcWorkspace({
               <div className="ic-btn-row">
                 <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "acc:cfg"}>
                   {t("Save rules", "Save rules")}
-                </button>
-              </div>
-            </form>
-          </section>
-
-          {/* Batch Real Portfolio Import */}
-          <section className="ic-panel span-full">
-            <div className="ic-panel-head">
-              <h2>{t("Startbestand & Bargeld importieren", "Batch Import Real Cash & Holdings")}</h2>
-            </div>
-            <form className="ic-form-stack" onSubmit={handleInitSubmit}>
-              <label className="ic-field" style={{ maxWidth: 260 }}>
-                <span>{t("Verfügbares Bargeld (¥)", "Current Real Cash Balance (¥)")}</span>
-                <input value={initCash} onChange={(e) => setInitCash(e.target.value)} placeholder="100000" required />
-              </label>
-              <div className="ic-init-rows">
-                {initRows.map((row, idx) => (
-                  <div key={idx} className="ic-init-row">
-                    <input
-                      value={row.symbol}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, symbol: e.target.value } : r)))
-                      }
-                      placeholder={t("6-st. Code", "6-digit code")}
-                    />
-                    <input
-                      value={row.name}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))
-                      }
-                      placeholder={t("e.g. NARI Tech", "e.g. NARI Tech")}
-                    />
-                    <select
-                      value={row.sector}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, sector: e.target.value } : r)))
-                      }
-                    >
-                      <option value="">{t("Sektor", "Sector")}</option>
-                      {CANONICAL_SECTORS.map((s) => (
-                        <option key={s.sector} value={s.sector}>
-                          {s.sector}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      value={row.quantity}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)))
-                      }
-                      placeholder={t("Stückzahl", "Quantity")}
-                    />
-                    <input
-                      value={row.avgCost}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, avgCost: e.target.value } : r)))
-                      }
-                      placeholder={t("Einstandspreis", "Avg cost")}
-                    />
-                    <input
-                      value={row.stopLoss}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, stopLoss: e.target.value } : r)))
-                      }
-                      placeholder="Stop-Loss"
-                    />
-                    <input
-                      value={row.takeProfit}
-                      onChange={(e) =>
-                        setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, takeProfit: e.target.value } : r)))
-                      }
-                      placeholder="Take-Profit"
-                    />
-                    <button
-                      type="button"
-                      className="ic-icon-btn"
-                      onClick={() => setInitRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))}
-                      aria-label={t("Zeile entfernen", "Remove row")}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className="ic-btn-row">
-                <button
-                  type="button"
-                  className="ic-btn-ghost"
-                  onClick={() =>
-                    setInitRows((prev) => [
-                      ...prev,
-                      { symbol: "", name: "", sector: "", quantity: "", avgCost: "", stopLoss: "", takeProfit: "" },
-                    ])
-                  }
-                >
-                  <Plus size={14} /> {t("Position hinzufügen", "Add row")}
-                </button>
-                <button type="submit" className="ic-btn-primary" disabled={!canEdit || busyKey === "init:save"}>
-                  {t("Bestand übernehmen", "Apply real portfolio")}
                 </button>
               </div>
             </form>

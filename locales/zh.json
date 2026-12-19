@@ -16230,5 +16230,15 @@
   "Current Real Cash Balance (¥)": "当前账户真实可用现金（¥）",
   "Please enter a valid cash balance.": "请输入有效的现金金额。",
   "Quantity": "持有股数",
-  "Apply real portfolio": "确认导入实盘账本"
+  "Apply real portfolio": "确认导入实盘账本",
+  "Just enter code, shares, and avg cost — name, sector, and live quote fill in automatically.": "只需填代码、股数和成本价——名称、行业板块与实时现价会自动识别填充（也支持直接粘贴「代码 股数 成本」）。",
+  "Hide advanced fields": "收起高级自定义",
+  "Custom name / stop-loss": "自定义名称 / 板块 / 止损",
+  "Resolving…": "自动识别中…",
+  "Auto-fills name & sector": "输入 6 位代码后自动识别名称与板块",
+  "Name (auto)": "名称（自动）",
+  "Sector (auto)": "行业板块（自动）",
+  "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)": "按现价自动设初始止损/止盈（个股 -8%/+15%，ETF -6%/+10%）",
+  "Name & sector auto-fill from 6-digit code": "输入 6 位代码后自动识别名称、板块与现价",
+  "Edit name/sector": "自定义名称/板块"
 }

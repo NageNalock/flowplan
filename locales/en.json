@@ -16230,5 +16230,15 @@
   "Current Real Cash Balance (¥)": "Current Real Cash Balance (¥)",
   "Please enter a valid cash balance.": "Please enter a valid cash balance.",
   "Quantity": "Quantity",
-  "Apply real portfolio": "Apply real portfolio"
+  "Apply real portfolio": "Apply real portfolio",
+  "Just enter code, shares, and avg cost — name, sector, and live quote fill in automatically.": "Just enter code, shares, and avg cost — name, sector, and live quote fill in automatically.",
+  "Hide advanced fields": "Hide advanced fields",
+  "Custom name / stop-loss": "Custom name / stop-loss",
+  "Resolving…": "Resolving…",
+  "Auto-fills name & sector": "Auto-fills name & sector",
+  "Name (auto)": "Name (auto)",
+  "Sector (auto)": "Sector (auto)",
+  "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)": "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)",
+  "Name & sector auto-fill from 6-digit code": "Name & sector auto-fill from 6-digit code",
+  "Edit name/sector": "Edit name/sector"
 }
