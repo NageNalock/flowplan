@@ -111,6 +111,34 @@ export type PulseAlertView = {
 
 export type PulseActionOrderSide = "buy" | "sell" | "rotate" | "hold" | "avoid";
 
+export type PulseWatchTimingConfig = {
+  watchKind?: string;
+  triggerLow?: number | null;
+  triggerHigh?: number | null;
+  confirmMode?: "reversal" | "vwap_hold" | "breakout" | "touch" | string;
+  confirmPct?: number | null;
+  requireVwap?: "above" | "below" | "none" | string;
+  maxGapUpPct?: number | null;
+  maxDropBlockPct?: number | null;
+  fallbackTime?: string;
+  sellRatioPct?: number | null;
+  note?: string;
+};
+
+export type PulseIntradayReevalStatus = {
+  available: boolean;
+  reason?: string;
+  started?: boolean;
+  running: boolean;
+  trigger?: string;
+  reevalReason?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  lastError?: string;
+  autoCountToday?: number;
+  autoDate?: string;
+};
+
 export type PulseActionOrder = {
   key: string;
   action: string;
@@ -130,6 +158,7 @@ export type PulseActionOrder = {
   todayLockedQty?: number;
   stopLoss?: number;
   takeProfit?: number;
+  timingRule?: PulseWatchTimingConfig | null;
   rotateFromSymbol?: string;
   rotateFromName?: string;
   rotateFromQty?: number;
@@ -154,6 +183,8 @@ export type PulseSymbolProfile = {
   lastPrice: number;
   changePct: number;
   highPrice?: number;
+  vwap?: number;
+  volumeRatio?: number;
   defaultStopLoss?: number;
   defaultTakeProfit?: number;
   found: boolean;
@@ -293,12 +324,13 @@ export const PULSE_PORTFOLIO_TRADE_SIDES: readonly PulsePortfolioTradeSide[] = [
   "calibrate_cash",
 ] as const;
 
-export type PulsePortfolioWatchKind = "buy_dip" | "rotate_in" | "stop_loss" | "take_profit" | "custom";
+export type PulsePortfolioWatchKind = "buy_dip" | "rotate_in" | "sell_timing" | "stop_loss" | "take_profit" | "custom";
 export type PulsePortfolioWatchStatus = "watching" | "triggered" | "ignored_today" | "paused" | "executed" | "expired";
 
 export const PULSE_PORTFOLIO_WATCH_KINDS: readonly PulsePortfolioWatchKind[] = [
   "buy_dip",
   "rotate_in",
+  "sell_timing",
   "stop_loss",
   "take_profit",
   "custom",
@@ -402,6 +434,7 @@ export type PulsePortfolioWatch = {
   maxGapUpPct: number;
   stopLoss: number | null;
   takeProfit: number | null;
+  timingConfig?: PulseWatchTimingConfig | null;
   targetPositionPct: number;
   rotateFromSymbol: string;
   rotateFromName: string;

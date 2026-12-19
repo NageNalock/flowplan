@@ -226,6 +226,7 @@ import { listPulseCollectors, refreshPulseTracks } from "@/lib/pulse-pull";
 import {
   actOnPulsePortfolioWatch,
   deletePulsePortfolioTrade,
+  getPulseIntradayReevalStatus,
   getPulseNewsStats,
   getPulsePortfolioSnapshot,
   initPulsePortfolio,
@@ -235,6 +236,7 @@ import {
   refreshPulsePortfolioQuotesLive,
   searchPulseNews,
   syncPulsePortfolioQuotes,
+  triggerPulseIntradayReeval,
   updatePulsePortfolioAccount,
   updatePulsePortfolioPosition,
   upsertPulsePortfolioWatches,
@@ -471,6 +473,9 @@ async function handleGET(
           }),
           noStore,
         );
+      }
+      if (path[2] === "reeval-status") {
+        return NextResponse.json(await getPulseIntradayReevalStatus(pUser, { workspaceId }), noStore);
       }
     }
     const user = await requireUser();
@@ -2024,6 +2029,16 @@ async function handlePOST(
         return NextResponse.json(
           await refreshPulsePortfolioQuotesLive(pAuth.user, {
             workspaceId: String((body as { workspaceId?: unknown })?.workspaceId || ""),
+          }),
+          noStore,
+        );
+      }
+      if (path.length === 3 && path[2] === "reeval") {
+        if (pAuth.kind !== "user") throw new HttpError(403, "User session required.");
+        return NextResponse.json(
+          await triggerPulseIntradayReeval(pAuth.user, {
+            workspaceId: String((body as { workspaceId?: unknown })?.workspaceId || ""),
+            reason: typeof (body as { reason?: unknown })?.reason === "string" ? String((body as { reason: string }).reason) : undefined,
           }),
           noStore,
         );

@@ -122,7 +122,29 @@ export function presetFromActionOrder(
 }
 
 export function presetFromWatch(watch: PulsePortfolioWatch, snapshot: PulsePortfolioSnapshot | null): TradeModalPreset {
-  const refPx = watch.buyHigh || watch.buyLow || watch.lastTriggerPrice || 0;
+  const isSell = watch.kind === "sell_timing" || watch.kind === "stop_loss" || watch.kind === "take_profit";
+  const pos = snapshot?.positions.find((p) => p.symbol === watch.symbol);
+  if (isSell) {
+    const refPx = watch.lastTriggerPrice || pos?.lastPrice || watch.buyHigh || watch.buyLow || 0;
+    let qty: number | undefined = pos && pos.sellableQty > 0 ? pos.sellableQty : undefined;
+    const ratio = watch.timingConfig?.sellRatioPct;
+    if (qty && ratio && ratio > 0 && ratio < 99) {
+      const lots = Math.floor((qty * (ratio / 100)) / 100) * 100;
+      qty = lots >= 100 ? Math.min(qty, lots) : qty;
+    }
+    return {
+      side: "sell",
+      symbol: watch.symbol,
+      name: watch.name || pos?.name,
+      vehicle: watch.vehicle || pos?.vehicle,
+      sector: watch.sector || pos?.sector,
+      price: refPx > 0 ? refPx : undefined,
+      quantity: qty,
+      tPlusRule: pos?.tPlusRule ?? 1,
+      notes: watch.timingConfig?.note || watch.reason || "择时卖点触发卖出",
+    };
+  }
+  const refPx = watch.lastTriggerPrice || watch.buyHigh || watch.buyLow || 0;
   let qty: number | undefined;
   if (refPx > 0 && snapshot) {
     const eq = snapshot.summary.totalEquity;
@@ -142,7 +164,7 @@ export function presetFromWatch(watch: PulsePortfolioWatch, snapshot: PulsePortf
     quantity: qty,
     stopLoss: watch.stopLoss,
     takeProfit: watch.takeProfit,
-    notes: watch.reason || "盯盘触发买入",
+    notes: watch.timingConfig?.note || watch.reason || "盯盘触发买入",
   };
 }
 
@@ -270,14 +292,6 @@ export function PulseTradeModal({
         if (prof.lastPrice > 0) {
           const isEtf = isAShareEtfSymbol(prof.symbol, prof.vehicle);
           setPriceStr((cur) => (cur.trim() ? cur : fmtPrice(prof.lastPrice, isEtf)));
-          if (side === "buy") {
-            if (prof.defaultStopLoss) {
-              setStopLossStr((cur) => (cur.trim() ? cur : fmtPrice(prof.defaultStopLoss!, isEtf)));
-            }
-            if (prof.defaultTakeProfit) {
-              setTakeProfitStr((cur) => (cur.trim() ? cur : fmtPrice(prof.defaultTakeProfit!, isEtf)));
-            }
-          }
         }
       } catch {
         // Silent fallback: backend also enriches on submit

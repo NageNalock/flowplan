@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 149;
+export const SCHEMA_VERSION = 150;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -2875,15 +2875,16 @@ export function migratePulse(d: DatabaseSync) {
       name TEXT NOT NULL DEFAULT '',
       vehicle TEXT NOT NULL DEFAULT '',
       sector TEXT NOT NULL DEFAULT '',
-      kind TEXT NOT NULL DEFAULT 'buy_dip' CHECK(kind IN ('buy_dip','rotate_in','stop_loss','take_profit','custom')),
+      kind TEXT NOT NULL DEFAULT 'buy_dip' CHECK(kind IN ('buy_dip','rotate_in','sell_timing','stop_loss','take_profit','custom')),
       source TEXT NOT NULL DEFAULT 'ic' CHECK(source IN ('ic','manual')),
       status TEXT NOT NULL DEFAULT 'watching' CHECK(status IN ('watching','triggered','ignored_today','paused','executed','expired')),
       priority INTEGER NOT NULL DEFAULT 50,
       buy_low REAL,
       buy_high REAL,
-      max_gap_up_pct REAL NOT NULL DEFAULT 2.5,
+      max_gap_up_pct REAL NOT NULL DEFAULT 0,
       stop_loss REAL,
       take_profit REAL,
+      timing_config_json TEXT NOT NULL DEFAULT '{}',
       target_position_pct REAL NOT NULL DEFAULT 0,
       rotate_from_symbol TEXT NOT NULL DEFAULT '',
       rotate_from_name TEXT NOT NULL DEFAULT '',
@@ -2915,6 +2916,61 @@ export function migratePulse(d: DatabaseSync) {
   const runCols = new Set((d.prepare("PRAGMA table_info(pulse_runs)").all() as { name: string }[]).map((c) => c.name));
   if (!runCols.has("action_orders_json")) d.exec("ALTER TABLE pulse_runs ADD COLUMN action_orders_json TEXT NOT NULL DEFAULT '[]'");
   if (!runCols.has("sector_heat_json")) d.exec("ALTER TABLE pulse_runs ADD COLUMN sector_heat_json TEXT NOT NULL DEFAULT '[]'");
+  // Schema 150 upgrade: widen pulse_portfolio_watches.kind to include 'sell_timing' and add timing_config_json for AI-authored rules.
+  const watchCols = new Set((d.prepare("PRAGMA table_info(pulse_portfolio_watches)").all() as { name: string }[]).map((c) => c.name));
+  const watchDdlRow = d.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='pulse_portfolio_watches'").get() as { sql?: string } | undefined;
+  const watchDdl = String(watchDdlRow?.sql || "");
+  if (!watchCols.has("timing_config_json") || !watchDdl.includes("'sell_timing'")) {
+    const hasTimingCol = watchCols.has("timing_config_json");
+    d.exec(`BEGIN;
+      CREATE TABLE pulse_portfolio_watches_v150(
+        id TEXT PRIMARY KEY,
+        track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        symbol TEXT NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        vehicle TEXT NOT NULL DEFAULT '',
+        sector TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'buy_dip' CHECK(kind IN ('buy_dip','rotate_in','sell_timing','stop_loss','take_profit','custom')),
+        source TEXT NOT NULL DEFAULT 'ic' CHECK(source IN ('ic','manual')),
+        status TEXT NOT NULL DEFAULT 'watching' CHECK(status IN ('watching','triggered','ignored_today','paused','executed','expired')),
+        priority INTEGER NOT NULL DEFAULT 50,
+        buy_low REAL,
+        buy_high REAL,
+        max_gap_up_pct REAL NOT NULL DEFAULT 0,
+        stop_loss REAL,
+        take_profit REAL,
+        timing_config_json TEXT NOT NULL DEFAULT '{}',
+        target_position_pct REAL NOT NULL DEFAULT 0,
+        rotate_from_symbol TEXT NOT NULL DEFAULT '',
+        rotate_from_name TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        ignored_date TEXT NOT NULL DEFAULT '',
+        last_triggered_at INTEGER NOT NULL DEFAULT 0,
+        last_trigger_price REAL NOT NULL DEFAULT 0,
+        trigger_count_today INTEGER NOT NULL DEFAULT 0,
+        trigger_date TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(track_id,symbol,kind)
+      );
+      INSERT INTO pulse_portfolio_watches_v150(
+        id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
+        buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,timing_config_json,
+        target_position_pct,rotate_from_symbol,rotate_from_name,reason,ignored_date,
+        last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
+      )
+      SELECT
+        id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
+        buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,${hasTimingCol ? "COALESCE(timing_config_json,'{}')" : "'{}'"},
+        target_position_pct,rotate_from_symbol,rotate_from_name,reason,ignored_date,
+        last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
+      FROM pulse_portfolio_watches;
+      DROP TABLE pulse_portfolio_watches;
+      ALTER TABLE pulse_portfolio_watches_v150 RENAME TO pulse_portfolio_watches;
+      CREATE INDEX IF NOT EXISTS pulse_portfolio_watches_track ON pulse_portfolio_watches(track_id,status,priority);
+      COMMIT;`);
+  }
   d.exec("CREATE INDEX IF NOT EXISTS pulse_tracks_pull ON pulse_tracks(archived,muted,source_mode,pull_interval_sec,last_pull_at)");
 }
 // Schema 91 – scopes of tags, property definitions and saved templates

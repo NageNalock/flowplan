@@ -860,6 +860,10 @@ test("IC Desk v1.0.24: sectorHeat ingest & preservation, #ic hash routing, and l
       res.end(JSON.stringify({ totalItems: 420, canonicalClusters: 310, vectorCount: 280, embeddingEnabled: true }));
     } else if (req.url === "/api/internal/refresh-quotes" && req.method === "POST") {
       res.end(JSON.stringify({ updated: 2, positions: 2 }));
+    } else if (req.url === "/api/internal/reeval" && req.method === "POST") {
+      res.end(JSON.stringify({ started: true, status: { running: true, trigger: "manual", reason: "test" } }));
+    } else if (req.url === "/api/internal/reeval/status" && req.method === "GET") {
+      res.end(JSON.stringify({ running: false, trigger: "manual", autoCountToday: 0 }));
     } else {
       res.end(JSON.stringify({ ok: true }));
     }
@@ -886,6 +890,16 @@ test("IC Desk v1.0.24: sectorHeat ingest & preservation, #ic hash routing, and l
     const ref = await refreshPulsePortfolioQuotesLive(owner, { workspaceId: wid });
     assert.equal(ref.available, true);
     assert.equal(ref.updated, 2);
+
+    const { triggerPulseIntradayReeval, getPulseIntradayReevalStatus } = await import("../lib/pulse-portfolio");
+    const rv = await triggerPulseIntradayReeval(owner, { workspaceId: wid, reason: "test" });
+    assert.equal(rv.available, true);
+    assert.equal(rv.started, true);
+    assert.equal(rv.running, true);
+
+    const st = await getPulseIntradayReevalStatus(owner, { workspaceId: wid });
+    assert.equal(st.available, true);
+    assert.equal(st.running, false);
   } finally {
     mockServer.close();
     if (prevUrl === undefined) delete process.env.PHANTOM_STOCK_CONTROL_URL;
@@ -895,8 +909,8 @@ test("IC Desk v1.0.24: sectorHeat ingest & preservation, #ic hash routing, and l
   }
 });
 
-test("Minimal 3-field portfolio init auto-enriches name, sector, live quote, and default stop-loss via lookup API", async () => {
-  const { initPulsePortfolio, lookupPulseSymbols } = await import("../lib/pulse-portfolio");
+test("Minimal 3-field portfolio init auto-enriches name/sector/live quote without injecting SL/TP, and sell_timing watches persist timingConfig", async () => {
+  const { initPulsePortfolio, lookupPulseSymbols, upsertPulsePortfolioWatches } = await import("../lib/pulse-portfolio");
   const { createServer } = await import("node:http");
 
   const owner = await makeUser("ic-autofill-owner");
@@ -927,8 +941,8 @@ test("Minimal 3-field portfolio init auto-enriches name, sector, live quote, and
               lastPrice: 33.5,
               changePct: -2.25,
               highPrice: 34.66,
-              defaultStopLoss: 30.82,
-              defaultTakeProfit: 38.53,
+              vwap: 33.82,
+              volumeRatio: 1.15,
               found: true,
             },
           ],
@@ -949,8 +963,9 @@ test("Minimal 3-field portfolio init auto-enriches name, sector, live quote, and
     assert.equal(lk.available, true);
     assert.equal(lk.items[0].name, "华友钴业");
     assert.equal(lk.items[0].sector, "红利周期");
+    assert.equal(lk.items[0].vwap, 33.82);
 
-    // User submits ONLY cashBalance + symbol/quantity/avgCost!
+    // User submits ONLY cashBalance + symbol/quantity/avgCost; SL/TP must stay null by default!
     const snap = await initPulsePortfolio(
       { kind: "user", user: owner },
       {
@@ -965,8 +980,46 @@ test("Minimal 3-field portfolio init auto-enriches name, sector, live quote, and
     assert.equal(snap.positions[0].name, "华友钴业");
     assert.equal(snap.positions[0].sector, "红利周期");
     assert.equal(snap.positions[0].lastPrice, 33.5);
-    assert.equal(snap.positions[0].stopLoss, 30.82);
-    assert.equal(snap.positions[0].takeProfit, 38.53);
+    assert.equal(snap.positions[0].stopLoss, null);
+    assert.equal(snap.positions[0].takeProfit, null);
+
+    // Upsert AI sell_timing watch with structured timingConfig and verify round-trip persistence
+    const afterWatch = await upsertPulsePortfolioWatches(
+      { kind: "pulse_token", auth: pulseAuth },
+      {
+        slug: "a-share-ic",
+        replaceIcList: true,
+        watches: [
+          {
+            symbol: "603799",
+            name: "华友钴业",
+            kind: "sell_timing",
+            source: "ic",
+            buyLow: 34.5,
+            buyHigh: 35.8,
+            maxGapUpPct: 0,
+            timingConfig: {
+              watchKind: "sell_timing",
+              triggerLow: 34.5,
+              triggerHigh: 35.8,
+              confirmMode: "reversal",
+              confirmPct: 0.8,
+              requireVwap: "below",
+              fallbackTime: "10:20",
+              sellRatioPct: 100,
+              note: "反抽34.5以上回落0.8%卖，10:20仍弱于均价离场",
+            },
+            reason: "反抽卖点",
+          },
+        ],
+      },
+    );
+    assert.equal(afterWatch.watches.length, 1);
+    assert.equal(afterWatch.watches[0].kind, "sell_timing");
+    assert.equal(afterWatch.watches[0].maxGapUpPct, 0);
+    assert.equal(afterWatch.watches[0].timingConfig?.confirmMode, "reversal");
+    assert.equal(afterWatch.watches[0].timingConfig?.confirmPct, 0.8);
+    assert.equal(afterWatch.watches[0].timingConfig?.fallbackTime, "10:20");
   } finally {
     mockServer.close();
     if (prevUrl === undefined) delete process.env.PHANTOM_STOCK_CONTROL_URL;

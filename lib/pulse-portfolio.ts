@@ -12,6 +12,7 @@ import {
   PULSE_PORTFOLIO_WATCH_KINDS,
   PULSE_PORTFOLIO_WATCH_STATUSES,
   type PulseActionOrder,
+  type PulseIntradayReevalStatus,
   type PulseNewsSearchResponse,
   type PulseNewsStatsResponse,
   type PulsePortfolioAccount,
@@ -25,6 +26,7 @@ import {
   type PulseStockInspectionResponse,
   type PulseSymbolLookupResponse,
   type PulseSymbolProfile,
+  type PulseWatchTimingConfig,
 } from "./pulse-shared";
 
 const uuid = z.uuid();
@@ -121,6 +123,7 @@ type WatchRow = {
   max_gap_up_pct: number;
   stop_loss: number | null;
   take_profit: number | null;
+  timing_config_json?: string;
   target_position_pct: number;
   rotate_from_symbol: string;
   rotate_from_name: string;
@@ -244,9 +247,13 @@ function rowToWatch(row: WatchRow, todayCST: string): PulsePortfolioWatch {
     priority: Number(row.priority ?? 50),
     buyLow: row.buy_low === null || row.buy_low === undefined ? null : Number(row.buy_low),
     buyHigh: row.buy_high === null || row.buy_high === undefined ? null : Number(row.buy_high),
-    maxGapUpPct: round2(Number(row.max_gap_up_pct ?? 2.5)),
+    maxGapUpPct: round2(Number(row.max_gap_up_pct ?? 0)),
     stopLoss: row.stop_loss === null || row.stop_loss === undefined ? null : Number(row.stop_loss),
     takeProfit: row.take_profit === null || row.take_profit === undefined ? null : Number(row.take_profit),
+    timingConfig: (() => {
+      const parsed = parseJson<PulseWatchTimingConfig | null>(row.timing_config_json, null);
+      return parsed && typeof parsed === "object" && Object.keys(parsed).length > 0 ? parsed : null;
+    })(),
     targetPositionPct: round2(Number(row.target_position_pct || 0)),
     rotateFromSymbol: row.rotate_from_symbol || "",
     rotateFromName: row.rotate_from_name || "",
@@ -859,10 +866,10 @@ export async function initPulsePortfolio(
   const nowMs = Date.now();
   const todayCST = shanghaiDateString(nowMs);
 
-  // Auto-resolve missing name, 8-sector mapping, live price & default stop/take BEFORE SQLite transaction
+  // Auto-resolve missing name, 8-sector mapping & live price BEFORE SQLite transaction (never auto-inject SL/TP unless explicitly opted in)
   const symsToEnrich = input.holdings.map((h) => normalizePortfolioSymbol(h.symbol)).filter((s) => s.length === 6);
   const profiles = symsToEnrich.length > 0 ? await fetchSymbolProfilesInternal(symsToEnrich) : new Map<string, PulseSymbolProfile>();
-  const autoRisk = input.autoStopLoss ?? true;
+  const autoRisk = input.autoStopLoss ?? false;
 
   await transaction(async () => {
     await ensureAccountInTx(track.id, track.workspace_id, nowMs);
@@ -1379,6 +1386,23 @@ export async function updatePulsePortfolioPosition(
   return buildSnapshotForTrack(freshTrack);
 }
 
+const watchTimingConfigSchema = z
+  .object({
+    watchKind: z.string().trim().max(32).optional(),
+    triggerLow: z.number().finite().positive().max(1e6).nullable().optional(),
+    triggerHigh: z.number().finite().positive().max(1e6).nullable().optional(),
+    confirmMode: z.string().trim().max(32).optional(),
+    confirmPct: z.number().finite().min(0).max(50).nullable().optional(),
+    requireVwap: z.string().trim().max(16).optional(),
+    maxGapUpPct: z.number().finite().min(0).max(50).nullable().optional(),
+    maxDropBlockPct: z.number().finite().min(0).max(50).nullable().optional(),
+    fallbackTime: z.string().trim().max(10).optional(),
+    sellRatioPct: z.number().finite().min(0).max(100).nullable().optional(),
+    note: z.string().trim().max(240).optional(),
+  })
+  .nullable()
+  .optional();
+
 const watchItemSchema = z.object({
   symbol: z.string().trim().min(1).max(20),
   name: z.string().trim().max(60).optional(),
@@ -1390,9 +1414,10 @@ const watchItemSchema = z.object({
   priority: z.number().int().min(1).max(100).default(50),
   buyLow: z.number().finite().positive().max(1e6).nullable().optional(),
   buyHigh: z.number().finite().positive().max(1e6).nullable().optional(),
-  maxGapUpPct: z.number().finite().min(0.5).max(30).default(2.5),
+  maxGapUpPct: z.number().finite().min(0).max(50).default(0),
   stopLoss: z.number().finite().positive().max(1e6).nullable().optional(),
   takeProfit: z.number().finite().positive().max(1e6).nullable().optional(),
+  timingConfig: watchTimingConfigSchema,
   targetPositionPct: z.number().finite().min(0).max(100).default(0),
   rotateFromSymbol: z.string().trim().max(20).optional(),
   rotateFromName: z.string().trim().max(60).optional(),
@@ -1457,14 +1482,19 @@ export async function upsertPulsePortfolioWatches(
         ignoredDate = prev.ignored_date || "";
       }
 
+      const timingJson =
+        item.timingConfig !== undefined
+          ? JSON.stringify(item.timingConfig || {})
+          : prev?.timing_config_json || "{}";
+
       if (!prev) {
         await run(
           `INSERT INTO pulse_portfolio_watches(
              id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
-             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,target_position_pct,
+             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,timing_config_json,target_position_pct,
              rotate_from_symbol,rotate_from_name,reason,ignored_date,
              last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
-           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,'',?,?)`,
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,0,'',?,?)`,
           id(),
           track.id,
           track.workspace_id,
@@ -1481,6 +1511,7 @@ export async function upsertPulsePortfolioWatches(
           item.maxGapUpPct,
           item.stopLoss ?? null,
           item.takeProfit ?? null,
+          timingJson,
           item.targetPositionPct,
           rotSym,
           (item.rotateFromName || "").trim(),
@@ -1493,7 +1524,7 @@ export async function upsertPulsePortfolioWatches(
         await run(
           `UPDATE pulse_portfolio_watches
            SET name=?, vehicle=?, sector=?, source=?, status=?, priority=?,
-               buy_low=?, buy_high=?, max_gap_up_pct=?, stop_loss=?, take_profit=?, target_position_pct=?,
+               buy_low=?, buy_high=?, max_gap_up_pct=?, stop_loss=?, take_profit=?, timing_config_json=?, target_position_pct=?,
                rotate_from_symbol=?, rotate_from_name=?, reason=?, ignored_date=?, updated_at=?
            WHERE id=?`,
           name,
@@ -1507,6 +1538,7 @@ export async function upsertPulsePortfolioWatches(
           item.maxGapUpPct,
           item.stopLoss === undefined ? prev.stop_loss : item.stopLoss,
           item.takeProfit === undefined ? prev.take_profit : item.takeProfit,
+          timingJson,
           item.targetPositionPct,
           rotSym,
           (item.rotateFromName || "").trim(),
@@ -1573,10 +1605,10 @@ export async function actOnPulsePortfolioWatch(
         await run(
           `INSERT INTO pulse_portfolio_watches(
              id,track_id,workspace_id,symbol,name,vehicle,sector,kind,source,status,priority,
-             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,target_position_pct,
+             buy_low,buy_high,max_gap_up_pct,stop_loss,take_profit,timing_config_json,target_position_pct,
              rotate_from_symbol,rotate_from_name,reason,ignored_date,
              last_triggered_at,last_trigger_price,trigger_count_today,trigger_date,created_at,updated_at
-           ) VALUES(?,?,?,?,?,?,'','buy_dip','manual','ignored_today',50,NULL,NULL,2.5,NULL,NULL,0,'','','用户标记今日忽略',?,0,0,0,'',?,?)`,
+           ) VALUES(?,?,?,?,?,?,'','buy_dip','manual','ignored_today',50,NULL,NULL,0,NULL,NULL,'{}',0,'','','用户标记今日忽略',?,0,0,0,'',?,?)`,
           id(),
           track.id,
           track.workspace_id,
@@ -1704,6 +1736,7 @@ async function callControlApi<T>(
   method: "GET" | "POST",
   pathWithQuery: string,
   timeoutMs = 25_000,
+  jsonBody?: unknown,
 ): Promise<{ ok: true; data: T } | { ok: false; reason: string; status?: number }> {
   const cfg = controlConfig();
   if (!cfg) {
@@ -1720,9 +1753,11 @@ async function callControlApi<T>(
   try {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+    if (jsonBody !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(`${cfg.baseUrl}${pathWithQuery}`, {
       method,
       headers,
+      body: jsonBody !== undefined ? JSON.stringify(jsonBody) : undefined,
       signal: ac.signal,
       cache: "no-store",
     });
@@ -1886,4 +1921,65 @@ export async function lookupPulseSymbols(
   );
   if (!res.ok) return { available: false, reason: res.reason, items: [] };
   return { available: true, items: Array.isArray(res.data?.items) ? res.data.items : [] };
+}
+
+type RawDaemonReevalStatus = {
+  running?: boolean;
+  trigger?: string;
+  reason?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  lastError?: string;
+  autoCountToday?: number;
+  autoDate?: string;
+};
+
+export async function triggerPulseIntradayReeval(
+  user: Identity,
+  rawInput: { workspaceId: string; reason?: string },
+): Promise<PulseIntradayReevalStatus> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "editor");
+  const res = await callControlApi<{ started?: boolean; status?: RawDaemonReevalStatus }>(
+    "POST",
+    "/api/internal/reeval",
+    15_000,
+    { reason: (rawInput.reason || "").trim() },
+  );
+  if (!res.ok) return { available: false, running: false, reason: res.reason };
+  const st = res.data?.status || {};
+  return {
+    available: true,
+    started: Boolean(res.data?.started),
+    running: Boolean(st.running),
+    trigger: st.trigger,
+    reevalReason: st.reason,
+    startedAt: st.startedAt,
+    finishedAt: st.finishedAt,
+    lastError: st.lastError,
+    autoCountToday: st.autoCountToday ?? 0,
+    autoDate: st.autoDate,
+  };
+}
+
+export async function getPulseIntradayReevalStatus(
+  user: Identity,
+  rawInput: { workspaceId: string },
+): Promise<PulseIntradayReevalStatus> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const res = await callControlApi<RawDaemonReevalStatus>("GET", "/api/internal/reeval/status", 10_000);
+  if (!res.ok) return { available: false, running: false, reason: res.reason };
+  const st = res.data || {};
+  return {
+    available: true,
+    running: Boolean(st.running),
+    trigger: st.trigger,
+    reevalReason: st.reason,
+    startedAt: st.startedAt,
+    finishedAt: st.finishedAt,
+    lastError: st.lastError,
+    autoCountToday: st.autoCountToday ?? 0,
+    autoDate: st.autoDate,
+  };
 }

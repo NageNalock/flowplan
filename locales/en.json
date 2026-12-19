@@ -16240,5 +16240,18 @@
   "Sector (auto)": "Sector (auto)",
   "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)": "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)",
   "Name & sector auto-fill from 6-digit code": "Name & sector auto-fill from 6-digit code",
-  "Edit name/sector": "Edit name/sector"
+  "Edit name/sector": "Edit name/sector",
+  "Intraday AI re-eval": "Intraday AI re-eval",
+  "AI re-evaluating…": "AI re-evaluating…",
+  "Re-run AI intraday strategy & timing watches right now": "Re-run AI intraday strategy & timing watches right now",
+  "AI re-evaluation started — strategy & timing watches will refresh in ~1–2 min.": "AI re-evaluation started — strategy & timing watches will refresh in ~1–2 min.",
+  "AI re-evaluation is already running.": "AI re-evaluation is already running.",
+  "Intraday AI re-evaluation finished.": "Intraday AI re-evaluation finished.",
+  "Sell timing": "Sell timing",
+  "Sell zone": "Sell zone",
+  "Target low": "Target low",
+  "Target high": "Target high",
+  "Log sell": "Log sell",
+  "5D / 20D Return": "5D / 20D Return",
+  "Volatility (ATR14)": "Volatility (ATR14)"
 }

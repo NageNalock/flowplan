@@ -14,6 +14,7 @@ import {
   EyeSlash,
   Flame,
   GearSix,
+  Lightning,
   LockSimple,
   LockSimpleOpen,
   MagnifyingGlass,
@@ -43,6 +44,7 @@ import {
   type PulseActionOrder,
   type PulseAlertSeverity,
   type PulseEmailMode,
+  type PulseIntradayReevalStatus,
   type PulseNewsHit,
   type PulseNewsSearchResponse,
   type PulseNewsStatsResponse,
@@ -57,6 +59,7 @@ import {
   type PulseSymbolProfile,
   type PulseTrackDetailPayload,
   type PulseTrackSummary,
+  type PulseWatchTimingConfig,
 } from "@/lib/pulse-shared";
 import type { IcPlace, IcTab } from "@/lib/ic-shared";
 
@@ -142,6 +145,62 @@ function orderActionTone(o: PulseActionOrder): string {
   return "is-hold";
 }
 
+function formatTimingSummary(
+  cfg: PulseWatchTimingConfig | null | undefined,
+  symbol: string,
+  vehicle = "",
+  fallbackLow?: number | null,
+  fallbackHigh?: number | null,
+  fallbackKind?: string,
+): string {
+  const kind = cfg?.watchKind || fallbackKind || "";
+  if (kind === "none") return "";
+  const parts: string[] = [];
+  const lo = cfg?.triggerLow ?? fallbackLow ?? null;
+  const hi = cfg?.triggerHigh ?? fallbackHigh ?? null;
+  if (lo && hi) {
+    parts.push(`${fmtPx(lo, symbol, vehicle)}–${fmtPx(hi, symbol, vehicle)}`);
+  } else if (lo) {
+    parts.push(kind === "sell_timing" ? `≥${fmtPx(lo, symbol, vehicle)}` : `≥${fmtPx(lo, symbol, vehicle)}`);
+  } else if (hi) {
+    parts.push(`≤${fmtPx(hi, symbol, vehicle)}`);
+  }
+  const cp = cfg?.confirmPct ?? 0;
+  switch (cfg?.confirmMode) {
+    case "reversal":
+      if (kind === "sell_timing") {
+        parts.push(cp > 0 ? `冲高回落 ${cp}% 卖` : "冲高回落卖");
+      } else {
+        parts.push(cp > 0 ? `回踩拐头 +${cp}% 买` : "回踩拐头买");
+      }
+      break;
+    case "vwap_hold":
+      parts.push(kind === "sell_timing" ? "破分时均价卖" : "站稳分时均价买");
+      break;
+    case "breakout":
+      parts.push("突破确认买");
+      break;
+    case "touch":
+      parts.push("触价触发");
+      break;
+  }
+  if (cfg?.requireVwap === "above" && cfg.confirmMode !== "vwap_hold") {
+    parts.push("需站上均价");
+  } else if (cfg?.requireVwap === "below" && cfg.confirmMode !== "vwap_hold") {
+    parts.push("需低于均价");
+  }
+  if (cfg?.maxGapUpPct && cfg.maxGapUpPct > 0) {
+    parts.push(`高开≥+${cfg.maxGapUpPct}%放弃`);
+  }
+  if (cfg?.fallbackTime) {
+    parts.push(`${cfg.fallbackTime} 兜底`);
+  }
+  if (cfg?.sellRatioPct && cfg.sellRatioPct > 0 && cfg.sellRatioPct < 100 && kind === "sell_timing") {
+    parts.push(`卖${cfg.sellRatioPct}%`);
+  }
+  return parts.join(" · ");
+}
+
 function csvEscape(v: string | number | null | undefined): string {
   const s = v === null || v === undefined ? "" : String(v);
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
@@ -213,8 +272,9 @@ export function IcWorkspace({
   const [wBuyHigh, setWBuyHigh] = useState("");
   const [wStopLoss, setWStopLoss] = useState("");
   const [wTakeProfit, setWTakeProfit] = useState("");
-  const [wMaxGap, setWMaxGap] = useState("2");
+  const [wMaxGap, setWMaxGap] = useState("");
   const [wReason, setWReason] = useState("");
+  const [reevalStatus, setReevalStatus] = useState<PulseIntradayReevalStatus | null>(null);
 
   // Permanent News Memory search
   const [newsQuery, setNewsQuery] = useState("");
@@ -248,7 +308,6 @@ export function IcWorkspace({
 
   // Settings tab: Batch init
   const [initCash, setInitCash] = useState("");
-  const [initAutoStopLoss, setInitAutoStopLoss] = useState(true);
   const [showInitAdvanced, setShowInitAdvanced] = useState(false);
   const [initDirty, setInitDirty] = useState(false);
   const [initRows, setInitRows] = useState<InitHoldingRow[]>([
@@ -424,14 +483,13 @@ export function IcWorkspace({
     if (cached) {
       if (!wName.trim() && cached.name) setWName(cached.name);
       if (!wSector.trim() && cached.sector) setWSector(cached.sector);
-      if (!wStopLoss.trim() && cached.defaultStopLoss) setWStopLoss(String(cached.defaultStopLoss));
       return;
     }
     const timer = window.setTimeout(() => {
       void lookupSymbols([clean]);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [wSymbol, wName, wSector, wStopLoss, profileCache, lookupSymbols]);
+  }, [wSymbol, wName, wSector, profileCache, lookupSymbols]);
 
   useEffect(() => {
     if (detail?.track?.email) {
@@ -680,9 +738,18 @@ export function IcWorkspace({
             source: "manual",
             buyLow: wBuyLow.trim() ? Number(wBuyLow) : null,
             buyHigh: wBuyHigh.trim() ? Number(wBuyHigh) : null,
-            maxGapUpPct: wMaxGap.trim() ? Number(wMaxGap) : 2,
+            maxGapUpPct: wMaxGap.trim() ? Number(wMaxGap) : 0,
             stopLoss: wStopLoss.trim() ? Number(wStopLoss) : null,
             takeProfit: wTakeProfit.trim() ? Number(wTakeProfit) : null,
+            timingConfig: {
+              watchKind: wKind,
+              triggerLow: wBuyLow.trim() ? Number(wBuyLow) : null,
+              triggerHigh: wBuyHigh.trim() ? Number(wBuyHigh) : null,
+              confirmMode: "touch",
+              requireVwap: "none",
+              maxGapUpPct: wMaxGap.trim() ? Number(wMaxGap) : null,
+              note: wReason.trim(),
+            },
             reason: wReason.trim(),
           },
         ],
@@ -719,10 +786,10 @@ export function IcWorkspace({
             sector: inspection.sector || "",
             kind: "buy_dip",
             source: "manual",
-            buyLow: inspection.suggestedBuyLow || null,
-            buyHigh: inspection.suggestedBuyHigh || null,
-            maxGapUpPct: 2,
-            stopLoss: inspection.suggestedStopLoss || null,
+            buyLow: null,
+            buyHigh: inspection.report?.valuation?.lastPrice || inspection.report?.close || null,
+            maxGapUpPct: 0,
+            stopLoss: null,
             reason: `即查加入（250D分位 ${(inspection.report?.pricePos250Pct ?? 0).toFixed(0)}%）`,
           },
         ],
@@ -939,7 +1006,7 @@ export function IcWorkspace({
         trackId: activeTrack.id,
         cashBalance: cashVal,
         holdings,
-        autoStopLoss: initAutoStopLoss,
+        autoStopLoss: false,
       });
       setSnapshot(next);
       setInitDirty(false);
@@ -958,6 +1025,59 @@ export function IcWorkspace({
       await api("/api/pulse/track/update", { workspaceId, trackId, portfolioEnabled: true });
       await loadAll();
       notify(t("Portfolio-Verfolgung aktiviert.", "Real portfolio tracking enabled."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // Poll intraday AI re-evaluation status while active
+  useEffect(() => {
+    if (!reevalStatus?.running) return;
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const st = await api<PulseIntradayReevalStatus>(
+          `/api/pulse/portfolio/reeval-status?workspaceId=${encodeURIComponent(workspaceId)}`,
+        );
+        if (!alive) return;
+        setReevalStatus(st);
+        if (!st.running) {
+          if (st.lastError) {
+            notifyError(new Error(st.lastError));
+          } else {
+            notify(t("Intraday AI-Neubewertung abgeschlossen.", "Intraday AI re-evaluation finished."));
+          }
+          void loadAll();
+        }
+      } catch {
+        // Keep polling transiently
+      }
+    }, 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [reevalStatus?.running, workspaceId, loadAll, notify, notifyError, t]);
+
+  const handleTriggerIntradayReeval = async () => {
+    setBusyKey("reeval:start");
+    try {
+      const res = await api<PulseIntradayReevalStatus>("/api/pulse/portfolio/reeval", {
+        workspaceId,
+        reason: "用户在投委会实盘台手动点击盘中即时重评",
+      });
+      if (!res.available) {
+        notifyError(new Error(res.reason || "Control API unavailable"));
+        return;
+      }
+      setReevalStatus(res);
+      notify(
+        res.started
+          ? t("AI-Neubewertung gestartet – Strategie & Watchlist werden in ca. 1–2 Min aktualisiert.", "AI re-evaluation started — strategy & timing watches will refresh in ~1–2 min.")
+          : t("AI-Neubewertung läuft bereits.", "AI re-evaluation is already running."),
+      );
     } catch (err) {
       notifyError(err);
     } finally {
@@ -1062,6 +1182,20 @@ export function IcWorkspace({
               <button
                 type="button"
                 className="ic-btn-ghost"
+                disabled={busyKey === "reeval:start" || Boolean(reevalStatus?.running)}
+                onClick={() => void handleTriggerIntradayReeval()}
+                title={t("AI-Strategie & Timing-Regeln jetzt sofort neu bewerten", "Re-run AI intraday strategy & timing watches right now")}
+              >
+                <Lightning size={15} weight={reevalStatus?.running ? "fill" : "regular"} className={reevalStatus?.running ? "spin" : ""} />
+                <span>
+                  {reevalStatus?.running
+                    ? t("AI bewertet neu…", "AI re-evaluating…")
+                    : t("AI-Sofortprüfung", "Intraday AI re-eval")}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ic-btn-ghost"
                 disabled={busyKey === "quotes:refresh"}
                 onClick={() => void handleRefreshLiveQuotes()}
                 title={t("Live-Kurse sofort abrufen", "Refresh live quotes immediately")}
@@ -1116,13 +1250,6 @@ export function IcWorkspace({
                   : t("Live-Inspektion nicht verfügbar", "Live inspection unavailable")}
               </strong>
               {inspection.available && inspection.sector && <span className="ic-chip">{inspection.sector}</span>}
-              {inspection.available && inspection.report?.gateStatus && (
-                <span
-                  className={`ic-chip ${inspection.report.gateStatus === "PASS" ? "is-ok" : "is-danger"}`}
-                >
-                  {inspection.report.gateStatus === "PASS" ? t("Windkontrolle OK", "Risk Gate PASS") : inspection.report.gateStatus}
-                </span>
-              )}
               {inspection.available && inspection.report?.highVolumeStall && (
                 <span className="ic-chip is-danger">{t("Hohes Volumen / Stagnation", "High-Vol Stall")}</span>
               )}
@@ -1147,10 +1274,9 @@ export function IcWorkspace({
                         side: "buy",
                         symbol: inspection.symbol,
                         name: inspection.name,
-                        vehicle: inspection.instrumentType === "etf" ? "行业ETF" : "主板个股",
+                        vehicle: inspection.instrumentType === "etf" || inspection.instrumentType === "exchange_fund" ? "行业ETF" : "主板个股",
                         sector: inspection.sector,
                         price: inspection.report?.valuation?.lastPrice || inspection.report?.close,
-                        stopLoss: inspection.suggestedStopLoss ?? null,
                       });
                       setTradeModalOpen(true);
                     }}
@@ -1215,17 +1341,14 @@ export function IcWorkspace({
                   </strong>
                 </div>
                 <div className="ic-mini-kv">
-                  <span>{t("Empfohlene Kaufzone", "Suggested Buy Zone")}</span>
-                  <strong>
-                    {fmtPx(inspection.suggestedBuyLow, inspection.symbol || "", inspection.instrumentType)} –{" "}
-                    {fmtPx(inspection.suggestedBuyHigh, inspection.symbol || "", inspection.instrumentType)}
+                  <span>{t("5T / 20T Momentum", "5D / 20D Return")}</span>
+                  <strong className={(inspection.report?.ret5Pct ?? 0) >= 0 ? "is-up" : "is-down"}>
+                    {fmtPct(inspection.report?.ret5Pct ?? 0)} / {fmtPct(inspection.report?.ret20Pct ?? 0)}
                   </strong>
                 </div>
                 <div className="ic-mini-kv">
-                  <span>{t("Empfohlener Stop-Loss", "Suggested Stop-Loss")}</span>
-                  <strong className="is-down">
-                    {fmtPx(inspection.suggestedStopLoss, inspection.symbol || "", inspection.instrumentType)}
-                  </strong>
+                  <span>{t("Volatilität (ATR14)", "Volatility (ATR14)")}</span>
+                  <strong>{(inspection.report?.atr14Pct ?? 0).toFixed(2)}%</strong>
                 </div>
               </div>
 
@@ -1740,13 +1863,14 @@ export function IcWorkspace({
                   <select value={wKind} onChange={(e) => setWKind(e.target.value as PulsePortfolioWatchKind)}>
                     <option value="buy_dip">{t("Rücksetzer-Kauf", "Buy dip")}</option>
                     <option value="rotate_in">{t("Sektor-Rotation", "Rotate in")}</option>
+                    <option value="sell_timing">{t("Verkaufs-Timing", "Sell timing")}</option>
                     <option value="custom">{t("Benutzerdefiniert", "Custom")}</option>
                   </select>
-                  <input value={wBuyLow} onChange={(e) => setWBuyLow(e.target.value)} placeholder={t("Kauf min", "Buy low")} />
-                  <input value={wBuyHigh} onChange={(e) => setWBuyHigh(e.target.value)} placeholder={t("Kauf max", "Buy high")} />
-                  <input value={wStopLoss} onChange={(e) => setWStopLoss(e.target.value)} placeholder="Stop-Loss" />
-                  <input value={wTakeProfit} onChange={(e) => setWTakeProfit(e.target.value)} placeholder="Take-Profit" />
-                  <input value={wMaxGap} onChange={(e) => setWMaxGap(e.target.value)} placeholder="Max Gap %" />
+                  <input value={wBuyLow} onChange={(e) => setWBuyLow(e.target.value)} placeholder={wKind === "sell_timing" ? t("Ziel min", "Target low") : t("Kauf min", "Buy low")} />
+                  <input value={wBuyHigh} onChange={(e) => setWBuyHigh(e.target.value)} placeholder={wKind === "sell_timing" ? t("Ziel max", "Target high") : t("Kauf max", "Buy high")} />
+                  <input value={wStopLoss} onChange={(e) => setWStopLoss(e.target.value)} placeholder="Stop-Loss (opt.)" />
+                  <input value={wTakeProfit} onChange={(e) => setWTakeProfit(e.target.value)} placeholder="Take-Profit (opt.)" />
+                  <input value={wMaxGap} onChange={(e) => setWMaxGap(e.target.value)} placeholder="Max Gap % (opt.)" />
                   <input value={wReason} onChange={(e) => setWReason(e.target.value)} placeholder={t("Begründung", "Reason")} className="span-2" />
                   <button type="submit" className="ic-btn-primary" disabled={busyKey === "watch:add"}>
                     {t("Speichern", "Save")}
@@ -1760,7 +1884,18 @@ export function IcWorkspace({
                 </div>
               ) : (
                 <div className="ic-watch-list">
-                  {watches.map((w) => (
+                  {watches.map((w) => {
+                    const isSellWatch = w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit";
+                    const timingLabel = formatTimingSummary(w.timingConfig, w.symbol, w.vehicle, w.buyLow, w.buyHigh, w.kind);
+                    const kindLabel =
+                      w.kind === "sell_timing"
+                        ? t("Verkaufs-Timing", "Sell timing")
+                        : w.kind === "rotate_in"
+                          ? t("Sektor-Rotation", "Rotate in")
+                          : w.kind === "buy_dip"
+                            ? t("Rücksetzer-Kauf", "Buy dip")
+                            : w.kind;
+                    return (
                     <div key={w.id} className={`ic-watch-row is-${w.status}`}>
                       <div className="ic-watch-main">
                         <div className="ic-watch-title">
@@ -1768,8 +1903,9 @@ export function IcWorkspace({
                             <strong>{w.name || w.symbol}</strong>
                             <span>{w.symbol}</span>
                           </button>
+                          <span className={`ic-tag ${isSellWatch ? "is-warn" : "is-resonance"}`}>{kindLabel}</span>
                           <span className={`ic-status-chip is-${w.status}`}>{w.status}</span>
-                          <span className="ic-tag">{w.source === "ic" ? "IC" : t("Manual", "Manual")}</span>
+                          <span className="ic-tag">{w.source === "ic" ? "AI" : t("Manual", "Manual")}</span>
                           {w.sector && <span className="ic-tag">{w.sector}</span>}
                           {w.rotateFromSymbol && (
                             <span className="ic-tag is-rotate">
@@ -1778,26 +1914,30 @@ export function IcWorkspace({
                           )}
                         </div>
                         <div className="ic-watch-meta">
-                          <span>
-                            {t("Buy zone", "Buy zone")}: {fmtPx(w.buyLow, w.symbol, w.vehicle)} –{" "}
-                            {fmtPx(w.buyHigh, w.symbol, w.vehicle)}
-                          </span>
+                          {timingLabel ? (
+                            <span className="ic-timing-pill">{timingLabel}</span>
+                          ) : (
+                            <span>
+                              {isSellWatch ? t("Verkaufszone", "Sell zone") : t("Buy zone", "Buy zone")}:{" "}
+                              {fmtPx(w.buyLow, w.symbol, w.vehicle)} – {fmtPx(w.buyHigh, w.symbol, w.vehicle)}
+                            </span>
+                          )}
                           {w.stopLoss ? <span>SL {fmtPx(w.stopLoss, w.symbol, w.vehicle)}</span> : null}
-                          {w.maxGapUpPct > 0 ? <span>Gap≤+{w.maxGapUpPct}%</span> : null}
-                          {w.reason && <span className="ic-muted">{w.reason}</span>}
+                          {!w.timingConfig?.maxGapUpPct && w.maxGapUpPct > 0 ? <span>Gap≤+{w.maxGapUpPct}%</span> : null}
+                          {(w.timingConfig?.note || w.reason) && <span className="ic-muted">{w.timingConfig?.note || w.reason}</span>}
                         </div>
                       </div>
                       {canEdit && (
                         <div className="ic-row-actions">
                           <button
                             type="button"
-                            className="ic-mini-btn is-buy"
+                            className={`ic-mini-btn ${isSellWatch ? "is-sell" : "is-buy"}`}
                             onClick={() => {
                               setTradePreset(presetFromWatch(w, snapshot));
                               setTradeModalOpen(true);
                             }}
                           >
-                            {t("Log buy", "Log buy")}
+                            {isSellWatch ? t("Verkauf buchen", "Log sell") : t("Log buy", "Log buy")}
                           </button>
                           {w.status === "watching" || w.status === "triggered" ? (
                             <button
@@ -1829,7 +1969,8 @@ export function IcWorkspace({
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1904,6 +2045,13 @@ export function IcWorkspace({
                             </span>
                           ) : null}
                         </div>
+                        {o.timingRule && o.timingRule.watchKind !== "none" && (
+                          <div className="ic-order-timing-line">
+                            <span className="ic-timing-pill">
+                              {formatTimingSummary(o.timingRule, o.symbol, o.vehicle) || o.timingRule.note}
+                            </span>
+                          </div>
+                        )}
                         {o.plainReason && <p className="ic-order-reason">{o.plainReason}</p>}
                         {o.todayLockedQty && o.todayLockedQty > 0 && o.sellableQty === 0 ? (
                           <div className="ic-order-t1-warn">
@@ -2442,11 +2590,7 @@ export function IcWorkspace({
                               setInitDirty(true);
                               setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, stopLoss: e.target.value } : r)));
                             }}
-                            placeholder={
-                              prof?.defaultStopLoss
-                                ? `SL auto ${fmtPx(prof.defaultStopLoss, prof.symbol, prof.vehicle)}`
-                                : "Stop-Loss (auto)"
-                            }
+                            placeholder="Stop-Loss (optional)"
                           />
                           <input
                             type="number"
@@ -2456,11 +2600,7 @@ export function IcWorkspace({
                               setInitDirty(true);
                               setInitRows((prev) => prev.map((r, i) => (i === idx ? { ...r, takeProfit: e.target.value } : r)));
                             }}
-                            placeholder={
-                              prof?.defaultTakeProfit
-                                ? `TP auto ${fmtPx(prof.defaultTakeProfit, prof.symbol, prof.vehicle)}`
-                                : "Take-Profit (auto)"
-                            }
+                            placeholder="Take-Profit (optional)"
                           />
                         </div>
                       )}
@@ -2468,19 +2608,6 @@ export function IcWorkspace({
                   );
                 })}
               </div>
-              <label className="ic-check-inline">
-                <input
-                  type="checkbox"
-                  checked={initAutoStopLoss}
-                  onChange={(e) => setInitAutoStopLoss(e.target.checked)}
-                />
-                <span>
-                  {t(
-                    "Initialen Stop-Loss / Take-Profit automatisch aus aktuellem Kurs berechnen (Aktien -8%/+15%, ETF -6%/+10%)",
-                    "Auto-set initial stop-loss / take-profit from live price (Stocks -8%/+15%, ETFs -6%/+10%)",
-                  )}
-                </span>
-              </label>
               <div className="ic-btn-row">
                 <button
                   type="button"
