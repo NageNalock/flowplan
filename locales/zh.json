@@ -16253,5 +16253,13 @@
   "Target high": "目标上沿",
   "Log sell": "记卖出",
   "5D / 20D Return": "5日 / 20日涨跌幅",
-  "Volatility (ATR14)": "14日波动率 (ATR14)"
+  "Volatility (ATR14)": "14日波动率 (ATR14)",
+  "Action Needed Now — Intraday Timing Triggered": "⚡ 盘中已触发 — 现在需要执行",
+  "No immediate action needed — wait for Sentinel trigger": "✅ 当前暂无待执行操作 — 等待哨兵实时监控即可",
+  "Actively monitoring": "正在监测",
+  "sell rules": "条卖点",
+  "buy rules": "条买点",
+  "Live": "现价",
+  "sh": "股",
+  "Triggered": "触发价"
 }

@@ -16253,5 +16253,13 @@
   "Target high": "Target high",
   "Log sell": "Log sell",
   "5D / 20D Return": "5D / 20D Return",
-  "Volatility (ATR14)": "Volatility (ATR14)"
+  "Volatility (ATR14)": "Volatility (ATR14)",
+  "Action Needed Now — Intraday Timing Triggered": "Action Needed Now — Intraday Timing Triggered",
+  "No immediate action needed — wait for Sentinel trigger": "No immediate action needed — wait for Sentinel trigger",
+  "Actively monitoring": "Actively monitoring",
+  "sell rules": "sell rules",
+  "buy rules": "buy rules",
+  "Live": "Live",
+  "sh": "sh",
+  "Triggered": "Triggered"
 }

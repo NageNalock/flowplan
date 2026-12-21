@@ -1230,7 +1230,8 @@ export async function recordPulsePortfolioTrade(
       }
     }
 
-    // Auto-mark matching watchlist entry as executed when a buy is recorded.
+    // Auto-mark matching watchlist entry as executed when a buy is recorded,
+    // or when a sell closes out a holding (total_qty <= 0) for sell_timing watches.
     if (sym && input.side === "buy") {
       await run(
         `UPDATE pulse_portfolio_watches
@@ -1240,6 +1241,22 @@ export async function recordPulsePortfolioTrade(
         track.id,
         sym,
       );
+    } else if (sym && input.side === "sell") {
+      const posAfter = await one<{ total_qty: number }>(
+        "SELECT total_qty FROM pulse_portfolio_positions WHERE track_id=? AND symbol=?",
+        track.id,
+        sym,
+      );
+      if (!posAfter || Number(posAfter.total_qty || 0) <= 0.0001) {
+        await run(
+          `UPDATE pulse_portfolio_watches
+           SET status='executed', updated_at=?
+           WHERE track_id=? AND symbol=? AND kind IN ('sell_timing','stop_loss','take_profit') AND status IN ('watching','triggered')`,
+          nowMs,
+          track.id,
+          sym,
+        );
+      }
     }
   });
 

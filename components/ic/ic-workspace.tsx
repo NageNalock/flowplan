@@ -1119,6 +1119,38 @@ export function IcWorkspace({
   const actionOrders = detail?.actionOrders || snapshot?.actionOrders || [];
   const activeAlerts = detail?.allAlerts?.filter((a) => a.state === "active") || [];
 
+  // Live intraday triggers that have actually fired and have NOT been recorded as filled yet
+  const watchStatusBySym = new Map<string, string>();
+  for (const w of watches) {
+    watchStatusBySym.set(`${w.symbol}|${w.kind}`, w.status);
+  }
+  const livePendingOrders = actionOrders.filter((o) => {
+    if (!o.key.startsWith("watch:")) return false;
+    if (executedTodaySet.has(o.key)) return false;
+    const isBuyOrRot = o.side === "buy" || o.side === "rotate";
+    if (isBuyOrRot) {
+      const buySt = watchStatusBySym.get(`${o.symbol}|buy_dip`) || watchStatusBySym.get(`${o.symbol}|rotate_in`);
+      if (buySt === "executed" || buySt === "ignored_today" || buySt === "expired") return false;
+    } else if (o.side === "sell") {
+      const sellSt = watchStatusBySym.get(`${o.symbol}|sell_timing`);
+      if (sellSt === "executed" || sellSt === "ignored_today") return false;
+      const held = positions.find((p) => p.symbol === o.symbol);
+      if (!held || held.totalQty <= 0) return false;
+    }
+    return true;
+  });
+  const livePendingSymSet = new Set(livePendingOrders.map((o) => o.symbol));
+  const liveTriggeredWatches = watches.filter(
+    (w) => w.status === "triggered" && !livePendingSymSet.has(w.symbol),
+  );
+  const activeSellWatchesCount = watches.filter(
+    (w) => w.status === "watching" && (w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit"),
+  ).length;
+  const activeBuyWatchesCount = watches.filter(
+    (w) => w.status === "watching" && (w.kind === "buy_dip" || w.kind === "rotate_in" || w.kind === "custom"),
+  ).length;
+  const hasLiveActionNow = livePendingOrders.length > 0 || liveTriggeredWatches.length > 0;
+
   return (
     <div className="ic-shell">
       {/* Top Command Bar */}
@@ -1417,6 +1449,129 @@ export function IcWorkspace({
                 )}
               </div>
             </div>
+          )}
+        </section>
+      )}
+
+      {/* Live Intraday Execution Status Banner: answers "act now vs wait" in 1 second */}
+      {activeTrack.portfolioEnabled && (
+        <section className={`ic-live-banner ${hasLiveActionNow ? "is-active" : "is-waiting"}`}>
+          {hasLiveActionNow ? (
+            <>
+              <div className="ic-live-banner-head">
+                <Lightning size={16} weight="fill" />
+                <span>
+                  {t(
+                    "Jetzt ausführen – Intraday-Signal ausgelöst",
+                    "Action Needed Now — Intraday Timing Triggered",
+                  )}{" "}
+                  ({livePendingOrders.length + liveTriggeredWatches.length})
+                </span>
+              </div>
+              <div className="ic-live-cards">
+                {livePendingOrders.map((o) => {
+                  const tone = orderActionTone(o);
+                  return (
+                    <div key={o.key} className="ic-live-card">
+                      <div className="ic-live-card-main">
+                        <div className="ic-live-card-top">
+                          <span className={`ic-order-badge ${tone}`}>{o.action}</span>
+                          <button type="button" className="ic-sym-link" onClick={() => void runInspect(o.symbol, 90)}>
+                            <strong>{o.name}</strong>
+                            <span>{o.symbol}</span>
+                          </button>
+                          {o.currentPrice ? (
+                            <span className="ic-tag">
+                              {t("Kurs", "Live")} {fmtPx(o.currentPrice, o.symbol, o.vehicle)}
+                            </span>
+                          ) : null}
+                          {o.suggestedQty ? (
+                            <span className="ic-tag is-resonance">
+                              {o.suggestedQty} {t("Stk.", "sh")}
+                              {o.suggestedAmount ? ` · ≈${fmtMoney(o.suggestedAmount)}` : ""}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="ic-live-cmd">{o.orderPrice || o.plainReason}</div>
+                        {o.plainReason && o.orderPrice && o.plainReason !== o.orderPrice && (
+                          <div className="ic-live-reason">{o.plainReason}</div>
+                        )}
+                      </div>
+                      {canEdit && (
+                        <div className="ic-live-card-actions">
+                          <button
+                            type="button"
+                            className="ic-btn-primary"
+                            onClick={() => {
+                              setTradePreset(presetFromActionOrder(o, snapshot));
+                              setTradeModalOpen(true);
+                            }}
+                          >
+                            {o.side === "rotate" || o.action.includes("换仓")
+                              ? t("2-Schritt-Rotation buchen", "Log 2-step rotation")
+                              : t("Ausführung buchen", "Log execution")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {liveTriggeredWatches.map((w) => {
+                  const isSellWatch = w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit";
+                  return (
+                    <div key={w.id} className="ic-live-card">
+                      <div className="ic-live-card-main">
+                        <div className="ic-live-card-top">
+                          <span className={`ic-order-badge ${isSellWatch ? "is-sell" : "is-buy"}`}>
+                            {isSellWatch ? t("Verkaufs-Timing", "Sell timing") : t("Rücksetzer-Kauf", "Buy dip")}
+                          </span>
+                          <strong>{w.name || w.symbol}</strong>
+                          <span className="ic-muted">{w.symbol}</span>
+                          {w.lastTriggerPrice > 0 && (
+                            <span className="ic-tag is-resonance">
+                              {t("Trigger", "Triggered")} {fmtPx(w.lastTriggerPrice, w.symbol, w.vehicle)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="ic-live-cmd">
+                          {formatTimingSummary(w.timingConfig, w.symbol, w.vehicle, w.buyLow, w.buyHigh, w.kind) || w.reason}
+                        </div>
+                      </div>
+                      {canEdit && (
+                        <div className="ic-live-card-actions">
+                          <button
+                            type="button"
+                            className="ic-btn-primary"
+                            onClick={() => {
+                              setTradePreset(presetFromWatch(w, snapshot));
+                              setTradeModalOpen(true);
+                            }}
+                          >
+                            {isSellWatch ? t("Verkauf buchen", "Log sell") : t("Log buy", "Log buy")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ic-live-banner-head">
+                <CheckCircle size={16} weight="fill" />
+                <span>
+                  {t(
+                    "Aktuell kein sofortiger Handlungsbedarf – Sentinel überwacht laufend",
+                    "No immediate action needed — wait for Sentinel trigger",
+                  )}
+                </span>
+              </div>
+              <div className="ic-live-banner-sub">
+                {t("Überwacht aktiv", "Actively monitoring")}: {activeSellWatchesCount} {t("Verkaufs-Regeln", "sell rules")} ·{" "}
+                {activeBuyWatchesCount} {t("Kauf-Regeln", "buy rules")}
+              </div>
+            </>
           )}
         </section>
       )}

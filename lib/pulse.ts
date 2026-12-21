@@ -114,6 +114,22 @@ const actionOrderSchema = z.object({
   todayLockedQty: z.number().finite().min(0).max(1e9).optional(),
   stopLoss: z.number().finite().min(0).max(1e6).optional(),
   takeProfit: z.number().finite().min(0).max(1e6).optional(),
+  timingRule: z
+    .object({
+      watchKind: z.string().trim().max(32).optional(),
+      triggerLow: z.number().finite().positive().max(1e6).nullable().optional(),
+      triggerHigh: z.number().finite().positive().max(1e6).nullable().optional(),
+      confirmMode: z.string().trim().max(32).optional(),
+      confirmPct: z.number().finite().min(0).max(50).nullable().optional(),
+      requireVwap: z.string().trim().max(16).optional(),
+      maxGapUpPct: z.number().finite().min(0).max(50).nullable().optional(),
+      maxDropBlockPct: z.number().finite().min(0).max(50).nullable().optional(),
+      fallbackTime: z.string().trim().max(10).optional(),
+      sellRatioPct: z.number().finite().min(0).max(100).nullable().optional(),
+      note: z.string().trim().max(240).optional(),
+    })
+    .nullable()
+    .optional(),
   rotateFromSymbol: z.string().trim().max(20).optional(),
   rotateFromName: z.string().trim().max(60).optional(),
   rotateFromQty: z.number().finite().min(0).max(1e9).optional(),
