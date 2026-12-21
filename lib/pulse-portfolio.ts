@@ -11,8 +11,10 @@ import {
   PULSE_PORTFOLIO_TRADE_SIDES,
   PULSE_PORTFOLIO_WATCH_KINDS,
   PULSE_PORTFOLIO_WATCH_STATUSES,
+  PULSE_REVIEW_KINDS,
   type PulseActionOrder,
   type PulseIntradayReevalStatus,
+  type PulseMetric,
   type PulseNewsSearchResponse,
   type PulseNewsStatsResponse,
   type PulsePortfolioAccount,
@@ -23,6 +25,11 @@ import {
   type PulsePortfolioWatch,
   type PulsePortfolioWatchKind,
   type PulsePortfolioWatchStatus,
+  type PulseReviewDetail,
+  type PulseReviewKind,
+  type PulseReviewListResponse,
+  type PulseReviewSummary,
+  type PulseReviewTriggerStatus,
   type PulseStockInspectionResponse,
   type PulseSymbolLookupResponse,
   type PulseSymbolProfile,
@@ -1998,5 +2005,309 @@ export async function getPulseIntradayReevalStatus(
     lastError: st.lastError,
     autoCountToday: st.autoCountToday ?? 0,
     autoDate: st.autoDate,
+  };
+}
+
+type ReviewRow = {
+  id: string;
+  track_id: string;
+  workspace_id: string;
+  kind: string;
+  review_date: string;
+  period: string;
+  title: string;
+  summary: string;
+  market_tone: string;
+  execution_score: number | null;
+  total_equity: number;
+  day_pnl: number;
+  position_pct: number;
+  tags_json: string;
+  metrics_json: string;
+  details_json: string;
+  report_markdown: string;
+  created_at: number;
+  updated_at: number;
+};
+
+function rowToReviewSummary(row: ReviewRow): PulseReviewSummary {
+  const kind: PulseReviewKind = row.kind === "weekly" ? "weekly" : "daily";
+  return {
+    id: row.id,
+    trackId: row.track_id,
+    kind,
+    reviewDate: row.review_date,
+    period: row.period || row.review_date,
+    title: row.title || "",
+    summary: row.summary || "",
+    marketTone: row.market_tone || "",
+    executionScore:
+      row.execution_score === null || row.execution_score === undefined ? null : Number(row.execution_score),
+    totalEquity: round2(Number(row.total_equity || 0)),
+    dayPnl: round2(Number(row.day_pnl || 0)),
+    positionPct: round2(Number(row.position_pct || 0)),
+    tags: parseJson<string[]>(row.tags_json, []),
+    metrics: parseJson<PulseMetric[]>(row.metrics_json, []),
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0),
+  };
+}
+
+function rowToReviewDetail(row: ReviewRow): PulseReviewDetail {
+  return {
+    ...rowToReviewSummary(row),
+    details: parseJson<Record<string, unknown>>(row.details_json, {}),
+    reportMarkdown: row.report_markdown || "",
+  };
+}
+
+const reviewUpsertSchema = z.object({
+  workspaceId: z.string().optional(),
+  trackId: z.string().optional(),
+  slug: z.string().optional(),
+  kind: z.enum(PULSE_REVIEW_KINDS).default("daily"),
+  reviewDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+  period: z.string().trim().max(80).optional().default(""),
+  title: z.string().trim().min(1).max(240),
+  summary: z.string().trim().max(1200).optional().default(""),
+  marketTone: z.string().trim().max(60).optional().default(""),
+  executionScore: z.number().int().min(1).max(10).nullable().optional(),
+  totalEquity: z.number().finite().optional().default(0),
+  dayPnl: z.number().finite().optional().default(0),
+  positionPct: z.number().finite().optional().default(0),
+  tags: z.array(z.string().trim().min(1).max(40)).max(12).optional().default([]),
+  metrics: z
+    .array(
+      z.object({
+        key: z.string().max(60).optional(),
+        label: z.string().max(60),
+        value: z.string().max(80),
+        delta: z.string().max(60).optional(),
+        numeric: z.number().finite().nullable().optional(),
+        tone: z.enum(["neutral", "ok", "warn", "error", "accent"]).optional(),
+        sparkline: z.boolean().optional(),
+      }),
+    )
+    .max(8)
+    .optional()
+    .default([]),
+  details: z.record(z.string(), z.unknown()).optional().default({}),
+  reportMarkdown: z.string().max(180_000).optional().default(""),
+});
+
+export async function upsertPulsePortfolioReview(
+  auth: PulsePortfolioAuth,
+  rawBody: unknown,
+): Promise<PulseReviewDetail> {
+  const input = reviewUpsertSchema.parse(rawBody);
+  const { track } = await resolveTrackForAuth(
+    auth,
+    { workspaceId: input.workspaceId, trackId: input.trackId, slug: input.slug },
+    "editor",
+  );
+  const nowMs = Date.now();
+  const tagsJson = JSON.stringify(input.tags);
+  const metricsJson = JSON.stringify(input.metrics);
+  const detailsJson = JSON.stringify(input.details || {});
+  const scoreVal =
+    input.executionScore === undefined || input.executionScore === null ? null : Math.round(input.executionScore);
+
+  const saved = await transaction(async () => {
+    const existing = await one<ReviewRow>(
+      "SELECT * FROM pulse_portfolio_reviews WHERE track_id=? AND kind=? AND review_date=?",
+      track.id,
+      input.kind,
+      input.reviewDate,
+    );
+    if (existing) {
+      await run(
+        `UPDATE pulse_portfolio_reviews
+         SET period=?, title=?, summary=?, market_tone=?, execution_score=?,
+             total_equity=?, day_pnl=?, position_pct=?, tags_json=?, metrics_json=?,
+             details_json=?, report_markdown=?, updated_at=?
+         WHERE id=?`,
+        input.period || input.reviewDate,
+        input.title,
+        input.summary,
+        input.marketTone,
+        scoreVal,
+        round2(input.totalEquity),
+        round2(input.dayPnl),
+        round2(input.positionPct),
+        tagsJson,
+        metricsJson,
+        detailsJson,
+        input.reportMarkdown,
+        nowMs,
+        existing.id,
+      );
+      return (await one<ReviewRow>("SELECT * FROM pulse_portfolio_reviews WHERE id=?", existing.id))!;
+    }
+    const reviewId = id();
+    await run(
+      `INSERT INTO pulse_portfolio_reviews(
+         id,track_id,workspace_id,kind,review_date,period,title,summary,market_tone,
+         execution_score,total_equity,day_pnl,position_pct,tags_json,metrics_json,
+         details_json,report_markdown,created_at,updated_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      reviewId,
+      track.id,
+      track.workspace_id,
+      input.kind,
+      input.reviewDate,
+      input.period || input.reviewDate,
+      input.title,
+      input.summary,
+      input.marketTone,
+      scoreVal,
+      round2(input.totalEquity),
+      round2(input.dayPnl),
+      round2(input.positionPct),
+      tagsJson,
+      metricsJson,
+      detailsJson,
+      input.reportMarkdown,
+      nowMs,
+      nowMs,
+    );
+    return (await one<ReviewRow>("SELECT * FROM pulse_portfolio_reviews WHERE id=?", reviewId))!;
+  });
+
+  return rowToReviewDetail(saved);
+}
+
+export async function listPulsePortfolioReviews(
+  user: Identity,
+  params: {
+    workspaceId: string;
+    trackId?: string;
+    slug?: string;
+    kind?: string;
+    q?: string;
+    limit?: number;
+  },
+): Promise<PulseReviewListResponse> {
+  const { track } = await resolveTrackForAuth(
+    { kind: "user", user },
+    { workspaceId: params.workspaceId, trackId: params.trackId, slug: params.slug },
+    "viewer",
+  );
+  const limit = Math.max(1, Math.min(200, Math.round(Number(params.limit || 60))));
+  const kindFilter = params.kind === "daily" || params.kind === "weekly" ? params.kind : "";
+  const q = (params.q || "").trim();
+
+  const whereParts = ["track_id=?"];
+  const args: (string | number)[] = [track.id];
+  if (kindFilter) {
+    whereParts.push("kind=?");
+    args.push(kindFilter);
+  }
+  if (q) {
+    const like = `%${q}%`;
+    whereParts.push("(review_date LIKE ? OR period LIKE ? OR title LIKE ? OR summary LIKE ? OR tags_json LIKE ? OR report_markdown LIKE ?)");
+    args.push(like, like, like, like, like, like);
+  }
+
+  const rows = await all<ReviewRow>(
+    `SELECT id,track_id,workspace_id,kind,review_date,period,title,summary,market_tone,
+            execution_score,total_equity,day_pnl,position_pct,tags_json,metrics_json,
+            '{}' AS details_json,'' AS report_markdown,created_at,updated_at
+     FROM pulse_portfolio_reviews
+     WHERE ${whereParts.join(" AND ")}
+     ORDER BY review_date DESC, created_at DESC
+     LIMIT ?`,
+    ...args,
+    limit,
+  );
+  const totalRow = await one<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt FROM pulse_portfolio_reviews WHERE ${whereParts.join(" AND ")}`,
+    ...args,
+  );
+  return {
+    trackId: track.id,
+    total: Number(totalRow?.cnt ?? rows.length),
+    items: rows.map(rowToReviewSummary),
+  };
+}
+
+export async function getPulsePortfolioReviewDetail(
+  user: Identity,
+  params: { workspaceId: string; reviewId: string },
+): Promise<PulseReviewDetail> {
+  const wid = uuid.parse(params.workspaceId);
+  const rid = uuid.parse(params.reviewId);
+  await requireMember(user, wid, "viewer");
+  const row = await one<ReviewRow>(
+    "SELECT * FROM pulse_portfolio_reviews WHERE id=? AND workspace_id=?",
+    rid,
+    wid,
+  );
+  if (!row) throw new HttpError(404, ct("Rückblick nicht gefunden.", "Review not found."));
+  return rowToReviewDetail(row);
+}
+
+export async function deletePulsePortfolioReview(
+  auth: PulsePortfolioAuth,
+  rawBody: unknown,
+): Promise<{ deleted: boolean; id: string }> {
+  const schema = z.object({
+    workspaceId: z.string(),
+    reviewId: z.string(),
+  });
+  const input = schema.parse(rawBody);
+  const wid = uuid.parse(input.workspaceId);
+  const rid = uuid.parse(input.reviewId);
+  if (auth.kind === "pulse_token") {
+    if (auth.auth.workspaceId !== wid) throw new HttpError(403, "Forbidden");
+  } else {
+    await requireMember(auth.user, wid, "editor");
+  }
+  await run("DELETE FROM pulse_portfolio_reviews WHERE id=? AND workspace_id=?", rid, wid);
+  return { deleted: true, id: rid };
+}
+
+export async function triggerPulseDailyReview(
+  user: Identity,
+  rawInput: { workspaceId: string; reason?: string },
+): Promise<PulseReviewTriggerStatus> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "editor");
+  const res = await callControlApi<{ started?: boolean; status?: RawDaemonReevalStatus }>(
+    "POST",
+    "/api/internal/review",
+    15_000,
+    { reason: (rawInput.reason || "").trim() },
+  );
+  if (!res.ok) return { available: false, running: false, reason: res.reason };
+  const st = res.data?.status || {};
+  return {
+    available: true,
+    started: Boolean(res.data?.started),
+    running: Boolean(st.running),
+    trigger: st.trigger,
+    reevalReason: st.reason,
+    startedAt: st.startedAt,
+    finishedAt: st.finishedAt,
+    lastError: st.lastError,
+  };
+}
+
+export async function getPulseDailyReviewStatus(
+  user: Identity,
+  rawInput: { workspaceId: string },
+): Promise<PulseReviewTriggerStatus> {
+  const wid = uuid.parse(rawInput.workspaceId);
+  await requireMember(user, wid, "viewer");
+  const res = await callControlApi<RawDaemonReevalStatus>("GET", "/api/internal/review/status", 10_000);
+  if (!res.ok) return { available: false, running: false, reason: res.reason };
+  const st = res.data || {};
+  return {
+    available: true,
+    running: Boolean(st.running),
+    trigger: st.trigger,
+    reevalReason: st.reason,
+    startedAt: st.startedAt,
+    finishedAt: st.finishedAt,
+    lastError: st.lastError,
   };
 }

@@ -233,12 +233,18 @@ import {
   inspectPulseStock,
   lookupPulseSymbols,
   recordPulsePortfolioTrade,
+  deletePulsePortfolioReview,
+  getPulseDailyReviewStatus,
+  getPulsePortfolioReviewDetail,
+  listPulsePortfolioReviews,
   refreshPulsePortfolioQuotesLive,
   searchPulseNews,
   syncPulsePortfolioQuotes,
+  triggerPulseDailyReview,
   triggerPulseIntradayReeval,
   updatePulsePortfolioAccount,
   updatePulsePortfolioPosition,
+  upsertPulsePortfolioReview,
   upsertPulsePortfolioWatches,
   type PulsePortfolioAuth,
 } from "@/lib/pulse-portfolio";
@@ -476,6 +482,32 @@ async function handleGET(
       }
       if (path[2] === "reeval-status") {
         return NextResponse.json(await getPulseIntradayReevalStatus(pUser, { workspaceId }), noStore);
+      }
+      if (path[2] === "reviews") {
+        const rawLimit = url.searchParams.get("limit");
+        return NextResponse.json(
+          await listPulsePortfolioReviews(pUser, {
+            workspaceId,
+            trackId: url.searchParams.get("trackId") || undefined,
+            slug: url.searchParams.get("slug") || undefined,
+            kind: url.searchParams.get("kind") || undefined,
+            q: url.searchParams.get("q") || undefined,
+            limit: rawLimit ? Number(rawLimit) : 60,
+          }),
+          noStore,
+        );
+      }
+      if (path[2] === "review") {
+        return NextResponse.json(
+          await getPulsePortfolioReviewDetail(pUser, {
+            workspaceId,
+            reviewId: url.searchParams.get("reviewId") || "",
+          }),
+          noStore,
+        );
+      }
+      if (path[2] === "review-status") {
+        return NextResponse.json(await getPulseDailyReviewStatus(pUser, { workspaceId }), noStore);
       }
     }
     const user = await requireUser();
@@ -2037,6 +2069,20 @@ async function handlePOST(
         if (pAuth.kind !== "user") throw new HttpError(403, "User session required.");
         return NextResponse.json(
           await triggerPulseIntradayReeval(pAuth.user, {
+            workspaceId: String((body as { workspaceId?: unknown })?.workspaceId || ""),
+            reason: typeof (body as { reason?: unknown })?.reason === "string" ? String((body as { reason: string }).reason) : undefined,
+          }),
+          noStore,
+        );
+      }
+      if (path.length === 3 && path[2] === "reviews")
+        return NextResponse.json(await upsertPulsePortfolioReview(pAuth, body), noStore);
+      if (path.length === 4 && path[2] === "reviews" && path[3] === "delete")
+        return NextResponse.json(await deletePulsePortfolioReview(pAuth, body), noStore);
+      if (path.length === 3 && path[2] === "review-trigger") {
+        if (pAuth.kind !== "user") throw new HttpError(403, "User session required.");
+        return NextResponse.json(
+          await triggerPulseDailyReview(pAuth.user, {
             workspaceId: String((body as { workspaceId?: unknown })?.workspaceId || ""),
             reason: typeof (body as { reason?: unknown })?.reason === "string" ? String((body as { reason: string }).reason) : undefined,
           }),

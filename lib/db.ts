@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 150;
+export const SCHEMA_VERSION = 151;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -2898,7 +2898,30 @@ export function migratePulse(d: DatabaseSync) {
       updated_at INTEGER NOT NULL,
       UNIQUE(track_id,symbol,kind)
     );
-    CREATE INDEX IF NOT EXISTS pulse_portfolio_watches_track ON pulse_portfolio_watches(track_id,status,priority);`);
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_watches_track ON pulse_portfolio_watches(track_id,status,priority);
+    CREATE TABLE IF NOT EXISTS pulse_portfolio_reviews(
+      id TEXT PRIMARY KEY,
+      track_id TEXT NOT NULL REFERENCES pulse_tracks(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'daily' CHECK(kind IN ('daily','weekly')),
+      review_date TEXT NOT NULL,
+      period TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL DEFAULT '',
+      market_tone TEXT NOT NULL DEFAULT '',
+      execution_score INTEGER,
+      total_equity REAL NOT NULL DEFAULT 0,
+      day_pnl REAL NOT NULL DEFAULT 0,
+      position_pct REAL NOT NULL DEFAULT 0,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      metrics_json TEXT NOT NULL DEFAULT '[]',
+      details_json TEXT NOT NULL DEFAULT '{}',
+      report_markdown TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(track_id,kind,review_date)
+    );
+    CREATE INDEX IF NOT EXISTS pulse_portfolio_reviews_track ON pulse_portfolio_reviews(track_id,review_date,created_at);`);
   // Schema 146 upgrade for existing 145 databases: add Pull source columns safely.
   const cols = new Set((d.prepare("PRAGMA table_info(pulse_tracks)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("source_mode")) d.exec("ALTER TABLE pulse_tracks ADD COLUMN source_mode TEXT NOT NULL DEFAULT 'push'");

@@ -5,6 +5,7 @@ import {
   ArrowSquareOut,
   Bell,
   BellSlash,
+  BookOpenText,
   ChartLineUp,
   Check,
   CheckCircle,
@@ -31,6 +32,7 @@ import {
 import { useT } from "../i18n";
 import { api } from "../ui";
 import { AgentMarkdown } from "../agents/agent-markdown";
+import { IcReviewsView } from "./ic-reviews-view";
 import {
   PulseTradeModal,
   presetFromActionOrder,
@@ -1698,6 +1700,16 @@ export function IcWorkspace({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "reviews"}
+          className={tab === "reviews" ? "is-active" : ""}
+          onClick={() => switchTab("reviews")}
+        >
+          <BookOpenText size={15} />
+          <span>{t("Rückblicke", "Reviews")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "briefings"}
           className={tab === "briefings" ? "is-active" : ""}
           onClick={() => switchTab("briefings")}
@@ -2270,7 +2282,23 @@ export function IcWorkspace({
         </div>
       )}
 
-      {/* TAB 2: BRIEFINGS & LEDGER */}
+      {/* TAB 2: REVIEWS ARCHIVE (DAILY CLOSE & WEEKLY) */}
+      {tab === "reviews" && (
+        <IcReviewsView
+          workspaceId={workspaceId}
+          trackId={activeTrack.id}
+          canEdit={canEdit}
+          initialReviewId={initialPlace?.review}
+          onReviewSelect={(reviewId) =>
+            onNavigateHash?.({ track: activeTrack.slug, tab: "reviews", review: reviewId })
+          }
+          onInspectSymbol={(sym) => void runInspect(sym, 90)}
+          notify={notify}
+          notifyError={notifyError}
+        />
+      )}
+
+      {/* TAB 3: BRIEFINGS & LEDGER */}
       {tab === "briefings" && (
         <div className="ic-briefings-wrap">
           <div className="ic-briefings-split">

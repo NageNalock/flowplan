@@ -139,6 +139,42 @@ export type PulseIntradayReevalStatus = {
   autoDate?: string;
 };
 
+export type PulseReviewKind = "daily" | "weekly";
+
+export const PULSE_REVIEW_KINDS: readonly PulseReviewKind[] = ["daily", "weekly"] as const;
+
+export type PulseReviewSummary = {
+  id: string;
+  trackId: string;
+  kind: PulseReviewKind;
+  reviewDate: string;
+  period: string;
+  title: string;
+  summary: string;
+  marketTone: string;
+  executionScore: number | null;
+  totalEquity: number;
+  dayPnl: number;
+  positionPct: number;
+  tags: string[];
+  metrics: PulseMetric[];
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type PulseReviewDetail = PulseReviewSummary & {
+  details: Record<string, unknown>;
+  reportMarkdown: string;
+};
+
+export type PulseReviewListResponse = {
+  trackId: string;
+  total: number;
+  items: PulseReviewSummary[];
+};
+
+export type PulseReviewTriggerStatus = PulseIntradayReevalStatus;
+
 export type PulseActionOrder = {
   key: string;
   action: string;

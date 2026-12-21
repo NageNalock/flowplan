@@ -24,14 +24,18 @@ const {
 
 const {
   actOnPulsePortfolioWatch,
+  deletePulsePortfolioReview,
   deletePulsePortfolioTrade,
+  getPulsePortfolioReviewDetail,
   getPulsePortfolioSnapshot,
   initPulsePortfolio,
+  listPulsePortfolioReviews,
   recordPulsePortfolioTrade,
   shanghaiDateString,
   syncPulsePortfolioQuotes,
   updatePulsePortfolioAccount,
   updatePulsePortfolioPosition,
+  upsertPulsePortfolioReview,
   upsertPulsePortfolioWatches,
 } = await import("../lib/pulse-portfolio");
 
@@ -908,7 +912,6 @@ test("IC Desk v1.0.24: sectorHeat ingest & preservation, #ic hash routing, and l
     else process.env.PHANTOM_STOCK_CONTROL_TOKEN = prevTok;
   }
 });
-
 test("Minimal 3-field portfolio init auto-enriches name/sector/live quote without injecting SL/TP, and sell_timing watches persist timingConfig", async () => {
   const { initPulsePortfolio, lookupPulseSymbols, upsertPulsePortfolioWatches } = await import("../lib/pulse-portfolio");
   const { createServer } = await import("node:http");
@@ -1027,4 +1030,103 @@ test("Minimal 3-field portfolio init auto-enriches name/sector/live quote withou
     if (prevTok === undefined) delete process.env.PHANTOM_STOCK_CONTROL_TOKEN;
     else process.env.PHANTOM_STOCK_CONTROL_TOKEN = prevTok;
   }
+});
+
+test("Pulse Portfolio Reviews archive: idempotent upsert by date+kind, compact list, click-to-load detail, filter/search, and delete", async () => {
+  const owner = await makeUser("reviews-owner");
+  const wid = await createWorkspace(owner.id, "Reviews Workspace");
+  const { token } = await createPulseToken(owner, { workspaceId: wid, name: "reviews-bot", days: 30 });
+  const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+
+  const r = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    { slug: "a-share-ic", name: "A股投委会", status: "ok", headline: "早盘策略", portfolioEnabled: true },
+  );
+
+  // 1. Create daily review via fpp_ token
+  const daily1 = await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "daily",
+      reviewDate: "2026-12-21",
+      period: "2026-12-21 收盘",
+      title: "震荡调仓见效",
+      summary: "清理弱势旧仓，留足现金待通信与芯片低吸。",
+      marketTone: "震荡",
+      executionScore: 8,
+      totalEquity: 33591.63,
+      dayPnl: -812.0,
+      positionPct: 44.7,
+      tags: ["科技芯片", "航运能源"],
+      metrics: [{ key: "equity", label: "收盘净值", value: "¥33592", tone: "neutral" }],
+      details: { marketWrap: "三大指数窄幅震荡", tomorrowFocus: ["盯紧通信ETF低吸"] },
+      reportMarkdown: "# 2026-12-21 收盘复盘\n详细内容",
+    },
+  );
+  assert.equal(daily1.kind, "daily");
+  assert.equal(daily1.executionScore, 8);
+  assert.equal(daily1.reportMarkdown.includes("详细内容"), true);
+
+  // 2. Idempotent update on same (track, kind, reviewDate) updates in place
+  const daily1Updated = await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "daily",
+      reviewDate: "2026-12-21",
+      period: "2026-12-21 收盘",
+      title: "震荡调仓见效（修正）",
+      summary: "更新后的收盘摘要。",
+      marketTone: "偏强",
+      executionScore: 9,
+      totalEquity: 33650.0,
+      dayPnl: -750.0,
+      positionPct: 45.0,
+      tags: ["科技芯片", "通信"],
+      reportMarkdown: "# 更新后的全文",
+    },
+  );
+  assert.equal(daily1Updated.id, daily1.id);
+  assert.equal(daily1Updated.executionScore, 9);
+
+  // 3. Add a weekly review on 2026-12-20
+  const weekly = await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "weekly",
+      reviewDate: "2026-12-20",
+      period: "2026-W51",
+      title: "本周胜率与归因复盘",
+      summary: "轮动底仓叠加高弹龙头表现稳健。",
+      tags: ["周度复盘"],
+      reportMarkdown: "# 周度复盘全文",
+    },
+  );
+  assert.equal(weekly.kind, "weekly");
+
+  // 4. List returns newest-first compact items + supports kind & keyword filtering
+  const allList = await listPulsePortfolioReviews(owner, { workspaceId: wid, trackId: r.track.id });
+  assert.equal(allList.total, 2);
+  assert.equal(allList.items[0].id, daily1.id);
+  assert.equal(allList.items[1].id, weekly.id);
+
+  const weeklyOnly = await listPulsePortfolioReviews(owner, { workspaceId: wid, trackId: r.track.id, kind: "weekly" });
+  assert.equal(weeklyOnly.total, 1);
+  assert.equal(weeklyOnly.items[0].id, weekly.id);
+
+  const searchRes = await listPulsePortfolioReviews(owner, { workspaceId: wid, trackId: r.track.id, q: "通信" });
+  assert.equal(searchRes.total, 1);
+  assert.equal(searchRes.items[0].id, daily1.id);
+
+  // 5. Click-to-load detail returns full structured details + Markdown
+  const loadedDetail = await getPulsePortfolioReviewDetail(owner, { workspaceId: wid, reviewId: daily1.id });
+  assert.equal(loadedDetail.title, "震荡调仓见效（修正）");
+  assert.equal(loadedDetail.reportMarkdown, "# 更新后的全文");
+
+  // 6. Delete works cleanly
+  await deletePulsePortfolioReview({ kind: "user", user: owner }, { workspaceId: wid, reviewId: weekly.id });
+  const afterDel = await listPulsePortfolioReviews(owner, { workspaceId: wid, trackId: r.track.id });
+  assert.equal(afterDel.total, 1);
 });
