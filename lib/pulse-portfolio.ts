@@ -1420,6 +1420,7 @@ const watchTimingConfigSchema = z
     requireVwap: z.string().trim().max(16).optional(),
     maxGapUpPct: z.number().finite().min(0).max(50).nullable().optional(),
     maxDropBlockPct: z.number().finite().min(0).max(50).nullable().optional(),
+    notBeforeTime: z.string().trim().max(10).optional(),
     fallbackTime: z.string().trim().max(10).optional(),
     sellRatioPct: z.number().finite().min(0).max(100).nullable().optional(),
     note: z.string().trim().max(240).optional(),

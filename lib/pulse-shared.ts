@@ -120,6 +120,7 @@ export type PulseWatchTimingConfig = {
   requireVwap?: "above" | "below" | "none" | string;
   maxGapUpPct?: number | null;
   maxDropBlockPct?: number | null;
+  notBeforeTime?: string;
   fallbackTime?: string;
   sellRatioPct?: number | null;
   note?: string;

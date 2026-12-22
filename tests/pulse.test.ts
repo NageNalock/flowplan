@@ -1008,6 +1008,7 @@ test("Minimal 3-field portfolio init auto-enriches name/sector/live quote withou
               confirmMode: "reversal",
               confirmPct: 0.8,
               requireVwap: "below",
+              notBeforeTime: "10:15",
               fallbackTime: "10:20",
               sellRatioPct: 100,
               note: "反抽34.5以上回落0.8%卖，10:20仍弱于均价离场",
@@ -1022,6 +1023,7 @@ test("Minimal 3-field portfolio init auto-enriches name/sector/live quote withou
     assert.equal(afterWatch.watches[0].maxGapUpPct, 0);
     assert.equal(afterWatch.watches[0].timingConfig?.confirmMode, "reversal");
     assert.equal(afterWatch.watches[0].timingConfig?.confirmPct, 0.8);
+    assert.equal(afterWatch.watches[0].timingConfig?.notBeforeTime, "10:15");
     assert.equal(afterWatch.watches[0].timingConfig?.fallbackTime, "10:20");
   } finally {
     mockServer.close();

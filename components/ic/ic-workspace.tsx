@@ -194,6 +194,9 @@ function formatTimingSummary(
   if (cfg?.maxGapUpPct && cfg.maxGapUpPct > 0) {
     parts.push(`高开≥+${cfg.maxGapUpPct}%放弃`);
   }
+  if (cfg?.notBeforeTime) {
+    parts.push(`${cfg.notBeforeTime} 后生效`);
+  }
   if (cfg?.fallbackTime) {
     parts.push(`${cfg.fallbackTime} 兜底`);
   }
