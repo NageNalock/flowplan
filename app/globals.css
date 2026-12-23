@@ -54919,15 +54919,17 @@ td > span > .required-missing:only-child {
 
 .schwab-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
 }
 
 .schwab-card-head h2 {
   margin: 0;
   font-size: 14.5px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .schwab-tag {

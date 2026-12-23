@@ -326,8 +326,8 @@ export function SchwabWorkspace({
       setActionBusy(busyKey);
       try {
         const res = await api<{ overview?: SchwabOverview; ok?: boolean }>(endpoint, {
-          method: "POST",
-          body: JSON.stringify({ workspaceId, ...payload }),
+          workspaceId,
+          ...payload,
         });
         if (res?.overview) {
           setOverview(res.overview);
