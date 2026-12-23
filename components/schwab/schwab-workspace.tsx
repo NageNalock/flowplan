@@ -191,6 +191,7 @@ export function SchwabWorkspace({
     max_option_spread: "0.20",
     entry_order_timeout_sec: "15",
     max_daily_loss_pct: "15.0",
+    exit_time_et: "15:40",
     alerts_enabled: true,
     alert_email: "",
   });
@@ -228,6 +229,7 @@ export function SchwabWorkspace({
             max_option_spread: String(r.max_option_spread ?? "0.20"),
             entry_order_timeout_sec: String(r.entry_order_timeout_sec ?? 15),
             max_daily_loss_pct: String(r.max_daily_loss_pct ?? "15.0"),
+            exit_time_et: String(r.exit_time_et ?? "15:40"),
             alerts_enabled: Boolean(r.alerts_enabled),
             alert_email: String(r.alert_email ?? ""),
           });
@@ -409,6 +411,7 @@ export function SchwabWorkspace({
         max_option_spread: riskForm.max_option_spread,
         entry_order_timeout_sec: Number(riskForm.entry_order_timeout_sec),
         max_daily_loss_pct: riskForm.max_daily_loss_pct,
+        exit_time_et: riskForm.exit_time_et,
         alerts_enabled: riskForm.alerts_enabled,
         alert_email: riskForm.alert_email,
       },
@@ -983,6 +986,7 @@ export function SchwabWorkspace({
                   <span>保底: 买不起1张时放宽至 min(10%, $500√E/5k)</span>
                   <span>风控: 50% 止损 + 15:40 ET 三级递增平仓</span>
                   <span>过滤: 跳过 CPI 宏观日与提前收盘半日</span>
+                  <span>嘉信 0DTE 护栏: 平仓前实时核对实际持仓，识别券商风控提前强平，绝不重复卖空</span>
                 </div>
               </section>
             </div>
@@ -1343,7 +1347,23 @@ export function SchwabWorkspace({
                       }}
                     />
                   </label>
+                  <label>
+                    <span>尾盘自动强平时间 (美东 ET, 14:30–15:45)</span>
+                    <input
+                      type="text"
+                      placeholder="15:40"
+                      value={riskForm.exit_time_et}
+                      disabled={!canEdit}
+                      onChange={(e) => {
+                        riskDirtyRef.current = true;
+                        setRiskForm((f) => ({ ...f, exit_time_et: e.target.value }));
+                      }}
+                    />
+                  </label>
                 </div>
+                <p className="schwab-muted" style={{ margin: 0 }}>
+                  嘉信客服 2026-10-30 规则提醒：价内 0DTE 期权资金不足行权时，嘉信可能未经通知提前强平，也可能不平而到期自动行权（需在 16:00 前主动平仓；若极端卖不出，需美东 17:00 前致电 +1-415-667-8400 提交 DNE 不行权）。
+                </p>
 
                 <label className="schwab-form-full">
                   <span>告警收件邮箱（Resend）</span>

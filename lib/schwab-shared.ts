@@ -35,6 +35,7 @@ export interface SchwabRiskConfig {
   max_option_spread: string;
   entry_order_timeout_sec: number;
   max_daily_loss_pct: string;
+  exit_time_et?: string;
   alerts_enabled: boolean;
   alert_email: string;
 }

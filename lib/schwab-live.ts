@@ -17,12 +17,19 @@ function schwabConfig(): { baseUrl: string; token: string } {
   return { baseUrl, token };
 }
 
-async function authorize(user: Identity, workspaceId: string | null | undefined, minRole: "viewer" | "editor") {
+async function authorize(user: Identity, workspaceId: string | null | undefined) {
+  if (user.demo) {
+    throw new HttpError(403, "演示账户禁止访问嘉信实盘控制接口。");
+  }
+  if (user.apiScope) {
+    throw new HttpError(403, "个人 API Token 禁止访问嘉信实盘交易接口，请使用网页或客户端登录会话操作。");
+  }
   const wid = (workspaceId || "").trim();
   if (!wid) {
     throw new HttpError(400, "缺少 workspaceId 参数。");
   }
-  await requireMember(user, uuid.parse(wid), minRole);
+  // Strict owner-only access: invited viewers/editors/guests cannot view or operate live Schwab money.
+  await requireMember(user, uuid.parse(wid), "owner");
 }
 
 function actorOf(user: Identity): string {
@@ -77,12 +84,12 @@ async function proxySchwab<T = Record<string, unknown>>(
 }
 
 export async function getSchwabOverview(user: Identity, workspaceId: string) {
-  await authorize(user, workspaceId, "viewer");
+  await authorize(user, workspaceId);
   return await proxySchwab("GET", "/api/overview");
 }
 
 export async function getSchwabOrders(user: Identity, params: { workspaceId: string; day?: string; limit?: number }) {
-  await authorize(user, params.workspaceId, "viewer");
+  await authorize(user, params.workspaceId);
   const qs = new URLSearchParams();
   if (params.day) qs.set("day", params.day);
   if (params.limit) qs.set("limit", String(params.limit));
@@ -91,7 +98,7 @@ export async function getSchwabOrders(user: Identity, params: { workspaceId: str
 }
 
 export async function getSchwabReviews(user: Identity, params: { workspaceId: string; limit?: number }) {
-  await authorize(user, params.workspaceId, "viewer");
+  await authorize(user, params.workspaceId);
   const qs = params.limit ? `?limit=${encodeURIComponent(String(params.limit))}` : "";
   return await proxySchwab("GET", `/api/reviews${qs}`);
 }
@@ -100,7 +107,7 @@ export async function getSchwabEvents(
   user: Identity,
   params: { workspaceId: string; limit?: number; day?: string; level?: string },
 ) {
-  await authorize(user, params.workspaceId, "viewer");
+  await authorize(user, params.workspaceId);
   const qs = new URLSearchParams();
   if (params.limit) qs.set("limit", String(params.limit));
   if (params.day) qs.set("day", params.day);
@@ -123,7 +130,7 @@ export async function postSchwabAction(
   body: Record<string, unknown>,
 ) {
   const workspaceId = typeof body?.workspaceId === "string" ? body.workspaceId : "";
-  await authorize(user, workspaceId, "editor");
+  await authorize(user, workspaceId);
   const { workspaceId: _wid, ...rest } = body || {};
   const timeoutMs = action === "emergency-flatten" || action === "close-position" ? 60_000 : 25_000;
   return await proxySchwab("POST", `/api/${action}`, { ...rest, actor: actorOf(user) }, timeoutMs);
@@ -131,7 +138,7 @@ export async function postSchwabAction(
 
 export async function updateSchwabRisk(user: Identity, body: Record<string, unknown>) {
   const workspaceId = typeof body?.workspaceId === "string" ? body.workspaceId : "";
-  await authorize(user, workspaceId, "editor");
+  await authorize(user, workspaceId);
   const { workspaceId: _wid, ...rest } = body || {};
   return await proxySchwab("PATCH", "/api/risk", { ...rest, actor: actorOf(user) });
 }
