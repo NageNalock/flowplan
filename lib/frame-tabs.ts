@@ -10,6 +10,7 @@ import { stepOf } from "./history-nav";
 import { parseAgentsHash } from "./agents-shared";
 import { parseDriveHash } from "./drive-shared";
 import { parseIcHash } from "./ic-shared";
+import { parseSchwabHash } from "./schwab-shared";
 import { parsePageLocation } from "./page-location";
 
 export type Tab = {
@@ -179,6 +180,7 @@ const placeIdentity = (place: string) => {
   if (location) return `page=${location.pageId}${location.rowId ? `&row=${location.rowId}` : ""}`;
   const ic = parseIcHash(place);
   if (ic) return ic.track ? `ic?track=${encodeURIComponent(ic.track)}` : "ic";
+  if (parseSchwabHash(place)) return "schwab";
   if (parseAgentsHash(place)) return "agents";
   if (parseDriveHash(place)) return "drive";
   return place;

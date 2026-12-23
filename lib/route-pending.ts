@@ -20,13 +20,13 @@ export type RoutePending = "page" | "settings" | "list";
 export function routePendingFor(fragment: string): RoutePending | null {
   if (/^page=/.test(fragment)) return "page";
   if (/^(settings|admin)(\/|$)/.test(fragment)) return "settings";
-  if (/^(inbox|tasks|graph|trash|media|tags|collection|library|ic|agents|drive)(\/|\?|$)/.test(fragment)) return "list";
+  if (/^(inbox|tasks|graph|trash|media|tags|collection|library|ic|schwab|agents|drive)(\/|\?|$)/.test(fragment)) return "list";
   return null;
 }
 
 // The same rule as routePendingFor(), written out (tests/route-pending.test.ts
 // checks both agree).
-export const ROUTE_PENDING_SCRIPT = `(function(){try{var f=location.hash.slice(1),k=/^page=/.test(f)?"page":/^(settings|admin)(\\/|$)/.test(f)?"settings":/^(inbox|tasks|graph|trash|media|tags|collection|library|ic|agents|drive)(\\/|\\?|$)/.test(f)?"list":null;if(k)document.documentElement.setAttribute(${JSON.stringify(ROUTE_PENDING_ATTRIBUTE)},k)}catch(e){}})()`;
+export const ROUTE_PENDING_SCRIPT = `(function(){try{var f=location.hash.slice(1),k=/^page=/.test(f)?"page":/^(settings|admin)(\\/|$)/.test(f)?"settings":/^(inbox|tasks|graph|trash|media|tags|collection|library|ic|schwab|agents|drive)(\\/|\\?|$)/.test(f)?"list":null;if(k)document.documentElement.setAttribute(${JSON.stringify(ROUTE_PENDING_ATTRIBUTE)},k)}catch(e){}})()`;
 
 /** The workspace shows the place in the address: the placeholder goes. */
 export function routePendingDone() {

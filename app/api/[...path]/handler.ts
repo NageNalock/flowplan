@@ -248,6 +248,14 @@ import {
   upsertPulsePortfolioWatches,
   type PulsePortfolioAuth,
 } from "@/lib/pulse-portfolio";
+import {
+  getSchwabEvents,
+  getSchwabOrders,
+  getSchwabOverview,
+  getSchwabReviews,
+  postSchwabAction,
+  updateSchwabRisk,
+} from "@/lib/schwab-live";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -665,6 +673,44 @@ async function handleGET(
       }
       if (path[1] === "collectors") {
         return NextResponse.json(listPulseCollectors(user), noStore);
+      }
+    }
+    // Isolated Schwab Live Options Trading Desk (#schwab) read endpoints.
+    if (path.length === 2 && path[0] === "schwab") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const wid = url.searchParams.get("workspaceId") || "";
+      if (path[1] === "overview") {
+        return NextResponse.json(await getSchwabOverview(user, wid), noStore);
+      }
+      if (path[1] === "orders") {
+        return NextResponse.json(
+          await getSchwabOrders(user, {
+            workspaceId: wid,
+            day: url.searchParams.get("day") || undefined,
+            limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
+          }),
+          noStore,
+        );
+      }
+      if (path[1] === "reviews") {
+        return NextResponse.json(
+          await getSchwabReviews(user, {
+            workspaceId: wid,
+            limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
+          }),
+          noStore,
+        );
+      }
+      if (path[1] === "events") {
+        return NextResponse.json(
+          await getSchwabEvents(user, {
+            workspaceId: wid,
+            day: url.searchParams.get("day") || undefined,
+            level: url.searchParams.get("level") || undefined,
+            limit: url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined,
+          }),
+          noStore,
+        );
       }
     }
     // Block extensions of a workspace (settings) or of a page's workspace (editor).
@@ -2296,6 +2342,26 @@ async function handlePOST(
         return NextResponse.json(await createPulseToken(user, await req.json()), noStore);
       if (path.length === 3 && path[1] === "tokens" && path[2] === "revoke")
         return NextResponse.json(await revokePulseToken(user, await req.json()), noStore);
+    }
+    // Isolated Schwab Live Options Trading Desk (#schwab) control mutations.
+    if (path.length === 2 && path[0] === "schwab") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      const body = await req.json();
+      if (path[1] === "risk") {
+        return NextResponse.json(await updateSchwabRisk(user, body), noStore);
+      }
+      if (
+        path[1] === "pause" ||
+        path[1] === "arm" ||
+        path[1] === "emergency-flatten" ||
+        path[1] === "close-position" ||
+        path[1] === "reset-halt" ||
+        path[1] === "refresh-broker" ||
+        path[1] === "trigger-login" ||
+        path[1] === "test-alert"
+      ) {
+        return NextResponse.json(await postSchwabAction(user, path[1], body), noStore);
+      }
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

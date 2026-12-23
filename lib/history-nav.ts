@@ -26,6 +26,7 @@ import { parseSettingsHash, settingsHash } from "./settings-sections";
 import { agentsHashUrl, parseAgentsHash } from "./agents-shared";
 import { parseDriveHash } from "./drive-shared";
 import { icHashUrl, parseIcHash } from "./ic-shared";
+import { parseSchwabHash, schwabHashUrl } from "./schwab-shared";
 import { HISTORY_TITLES_KEY, RECENT_PLACES_KEY } from "./tab-storage";
 
 // At most this many places in the list of a long press or right click.
@@ -55,6 +56,8 @@ export function stepOf(fragment: string): string | null {
   if (settings) return settingsHash(settings).slice(1);
   const ic = parseIcHash(hash);
   if (ic) return icHashUrl(ic);
+  const schwab = parseSchwabHash(hash);
+  if (schwab) return schwabHashUrl(schwab);
   const agents = parseAgentsHash(hash);
   if (agents) return agentsHashUrl(agents);
   const drive = parseDriveHash(hash);

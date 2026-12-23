@@ -335,10 +335,11 @@ import { templateCategories } from "@/lib/template-categories";
 import { E2eeSetupDialog, E2eeUnlockDialog, EncryptedPage, EncryptedSpaceMembers, EncryptedTitleInput, useDecryptedTitles } from "./e2ee";
 import { createEncryptedSpace, encryptTitle, loadIdentity, openSpace, useE2ee } from "./e2ee-store";
 import { ENCRYPTED_TITLE } from "@/lib/e2ee";
-import { Books, ChartLineUp, Cloud, CloudCheck, Compass, ListChecks, LockKey, Robot, Storefront } from "@phosphor-icons/react";
+import { Books, ChartLineUp, Cloud, CloudCheck, Compass, Lightning, ListChecks, LockKey, Robot, Storefront } from "@phosphor-icons/react";
 import { parseDriveHash, type DriveViewMode } from "@/lib/drive-shared";
 import { agentsHashUrl, parseAgentsHash, type AgentsPlace } from "@/lib/agents-shared";
 import { icHashUrl, parseIcHash, type IcPlace } from "@/lib/ic-shared";
+import { parseSchwabHash, schwabHashUrl, type SchwabPlace } from "@/lib/schwab-shared";
 import { queueDrawioOpen, setDrawioEditor } from "@/lib/drawio-prefs";
 import { PersonalFontStyle } from "./personal-font-style";
 import { WorkspaceThemeStyle } from "./workspace-theme-style";
@@ -451,6 +452,7 @@ const MyTasks = dynamic(() => loadView(() => import("./my-tasks").then((m) => ({
 const DriveWorkspace = dynamic(() => loadView(() => import("./drive/drive-workspace").then((m) => ({ default: m.DriveWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const AgentsWorkspace = dynamic(() => loadView(() => import("./agents/agents-workspace").then((m) => ({ default: m.AgentsWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").then((m) => ({ default: m.IcWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
+const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 type PageData = DatabaseData & {
   whiteboard?: { state: string; generation: string };
   workflow?: import("./workflow/model").WorkflowState;
@@ -542,7 +544,9 @@ type Screen =
   // Remote Agent Dispatch (components/agents/agents-workspace.tsx): #agents, #agents?task=<id>.
   | "agents"
   // Standalone Investment Committee & Real Portfolio Desk (components/ic/ic-workspace.tsx): #ic.
-  | "ic";
+  | "ic"
+  // Standalone Schwab Live SPY 0DTE Options Desk (components/schwab/schwab-workspace.tsx): #schwab.
+  | "schwab";
 export default function WorkspaceApp({
   initial,
   useTemplate,
@@ -621,6 +625,7 @@ export default function WorkspaceApp({
     [drivePlace, setDrivePlace] = useState<{ folderId?: string; fileId?: string; view?: DriveViewMode } | null>(null),
     [agentsPlace, setAgentsPlace] = useState<AgentsPlace | null>(null),
     [icPlace, setIcPlace] = useState<IcPlace | null>(null),
+    [schwabPlace, setSchwabPlace] = useState<SchwabPlace | null>(null),
     // The placeholder drawn with the server's start page for a reload on
     // another place (lib/route-pending.ts): gone once the app shows the
     // place in the address.
@@ -2201,6 +2206,19 @@ export default function WorkspaceApp({
             { kind: "page" },
           );
         } else if (!keepNav) setMobile(false);
+      } else if (parseSchwabHash(fragment)) {
+        const parsedSchwab = parseSchwabHash(fragment)!;
+        setSchwabPlace(parsedSchwab);
+        if (screenRef.current !== "schwab") {
+          screenRef.current = "schwab";
+          transitionView(
+            () => {
+              setScreen("schwab");
+              if (!keepNav) setMobile(false);
+            },
+            { kind: "page" },
+          );
+        } else if (!keepNav) setMobile(false);
       } else if (parseDriveHash(fragment)) {
         const parsedDrive = parseDriveHash(fragment)!;
         setDrivePlace(parsedDrive);
@@ -2652,6 +2670,18 @@ export default function WorkspaceApp({
                 : undefined;
       return { title: t("Investment-Desk", "Investment Desk"), detail: tabLabel, icon: <ChartLineUp size={16} /> };
     }
+    const schwab = parseSchwabHash(hash);
+    if (schwab) {
+      const tabLabel =
+        schwab.tab === "orders"
+          ? t("Aufträge & Slippage", "Orders & Slippage")
+          : schwab.tab === "reviews"
+            ? t("Rückblick & Equity", "Reviews & Equity")
+            : schwab.tab === "system"
+              ? t("System & Risiko", "System & Risk")
+              : undefined;
+      return { title: t("Schwab Live", "Schwab Live"), detail: tabLabel, icon: <Lightning size={16} /> };
+    }
     if (parseAgentsHash(hash)) return screenLook(t("Remote Agents", "Remote Agents"), Robot);
     if (parseDriveHash(hash)) return screenLook(t("Cloud Drive", "Drive"), Cloud);
     const [base, id] = hash.split("/");
@@ -2687,6 +2717,8 @@ export default function WorkspaceApp({
         return screenLook(t("Remote Agents", "Remote Agents"), Robot);
       case "ic":
         return screenLook(t("Investment-Desk", "Investment Desk"), ChartLineUp);
+      case "schwab":
+        return screenLook(t("Schwab Live", "Schwab Live"), Lightning);
       case "trash":
         return screenLook(t("Papierkorb", "Trash"), Trash);
       default:
@@ -4399,6 +4431,7 @@ export default function WorkspaceApp({
       { label: t("Cloud Drive", "Drive"), keywords: t("drive cloud dateien speicher ordner", "drive cloud files storage folder wangpan yunpan 云盘 网盘"), icon: Cloud, run: () => go("drive") },
       { label: t("Remote Agents", "Remote Agents"), keywords: t("agent codex hakimi remote ki", "agent codex hakimi agy remote dispatch ai 远程 派单"), icon: Robot, run: () => go("agents") },
       { label: t("Investment-Desk", "Investment Desk"), keywords: t("ic aktien portfolio trading 投委会 实盘 持仓 股票 新闻", "ic stock portfolio trading desk news 投委会 实盘 持仓 股票 新闻"), icon: ChartLineUp, run: () => go("ic") },
+      { label: t("Schwab Live", "Schwab Live"), keywords: t("schwab spy 0dte optionen live v7218 嘉信 期权 实盘 策略 止损", "schwab spy 0dte options live v7218 嘉信 期权 实盘 策略 止损"), icon: Lightning, run: () => go("schwab") },
       { label: t("Tags", "Tags"), keywords: t("tags schlagwörter eigenschaften", "tags labels properties schlagwörter"), icon: TagIcon, run: () => go("tags") },
       ...(hasLibrary ? [{ label: t("Bibliothek öffnen", "Open library"), keywords: t("bibliothek regale bücher wissen", "bibliothek regale bücher library shelves books knowledge"), icon: Books, run: openLibraryHome }] : []),
       { label: t("Medien", "Media"), keywords: t("bilder dateien", "bilder dateien images files media"), icon: ImageSquare, run: () => go("media") },
@@ -4957,6 +4990,15 @@ export default function WorkspaceApp({
             >
               <ChartLineUp size={19} />
               <span className="main-nav-label">{t("Investment-Desk", "Investment Desk")}</span>
+            </button>
+            <button title={navCompact ? t("Schwab Live", "Schwab Live") : undefined}
+              className={screen === "schwab" ? "selected" : ""}
+              data-open-place=""
+              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace("schwab", openModeOf(e))) && go("schwab")}
+              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace("schwab", openModeOf(e))}
+            >
+              <Lightning size={19} />
+              <span className="main-nav-label">{t("Schwab Live", "Schwab Live")}</span>
             </button>
             <button
               className="main-nav-toggle"
@@ -5585,6 +5627,7 @@ export default function WorkspaceApp({
                     drive: t("Cloud Drive", "Drive"),
                     agents: t("Remote Agents", "Remote Agents"),
                     ic: t("Investment-Desk", "Investment Desk"),
+                    schwab: t("Schwab Live", "Schwab Live"),
                     settings: t("Einstellungen", "Settings"),
                     page: missingPage && missingPage.id === pageId && !busy ? t("Seite nicht gefunden", "Page not found") : t("Seite", "Page"),
                   }[screen]
@@ -6701,6 +6744,21 @@ export default function WorkspaceApp({
               initialPlace={icPlace}
               onNavigateHash={(place) => {
                 const nextHash = `#${icHashUrl(place)}`;
+                if (location.hash !== nextHash) {
+                  location.replace(nextHash);
+                }
+              }}
+              notify={notify}
+              notifyError={notifyError}
+            />
+          )}
+          {screen === "schwab" && (
+            <SchwabWorkspace
+              workspaceId={boot.workspace.id}
+              canEdit={canCreate}
+              initialPlace={schwabPlace}
+              onNavigateHash={(place) => {
+                const nextHash = `#${schwabHashUrl(place)}`;
                 if (location.hash !== nextHash) {
                   location.replace(nextHash);
                 }
