@@ -198,10 +198,9 @@ export function SchwabWorkspace({
   const riskDirtyRef = useRef(false);
 
   useEffect(() => {
-    if (initialPlace?.tab && initialPlace.tab !== tab) {
-      setTab(initialPlace.tab);
-    }
-  }, [initialPlace?.tab, tab]);
+    if (!initialPlace) return;
+    setTab(initialPlace.tab || "desk");
+  }, [initialPlace]);
 
   const switchTab = useCallback(
     (next: SchwabTab) => {
@@ -282,9 +281,9 @@ export function SchwabWorkspace({
   }, [tab, fetchTabData]);
 
   // Adaptive visibility-aware auto-refresh
+  const fastRefresh = Boolean(overview?.position || overview?.control?.mode === "LIVE");
   useEffect(() => {
-    const fast = Boolean(overview?.position || overview?.control?.mode === "LIVE");
-    const intervalMs = fast ? 3500 : 8000;
+    const intervalMs = fastRefresh ? 3500 : 8000;
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void fetchOverview(true);
@@ -301,7 +300,7 @@ export function SchwabWorkspace({
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [overview?.position, overview?.control?.mode, tab, fetchOverview, fetchTabData]);
+  }, [fastRefresh, tab, fetchOverview, fetchTabData]);
 
   // Live 1-second local tick for smooth 15:40 countdown display
   const [tickNow, setTickNow] = useState(() => Date.now());
