@@ -11,6 +11,7 @@ import {
   go,
   move,
   moveBy,
+  navigate,
   nth,
   open,
   pin,
@@ -524,4 +525,16 @@ test("groups are kept and read back; older layouts and junk load", () => {
   assert.equal(og.length, 1);
   assert.deepEqual([og[0].name.length, og[0].color, og[0].collapsed], [60, "gray", undefined]);
   assert.deepEqual(odd.frames[0].tabs.map((t) => [!!t.pinned, t.group ? "g" : "-"]), [[true, "-"], [false, "g"], [false, "-"], [false, "-"]]);
+});
+
+test("#ic sub-routes survive reload restore and stay in a pinned IC tab", () => {
+  let l = singleLayout("ic?track=a-share-ic&tab=reviews", "ic1");
+  l = pin(l, 0, "ic1");
+  const stored = JSON.parse(JSON.stringify(serialize(l)));
+  const restored = restore(stored, () => true)!;
+  assert.equal(activePlace(restored, 0), "ic?track=a-share-ic&tab=reviews");
+  // Switching sub-tabs inside a pinned IC tab updates in place rather than opening a second tab.
+  const switched = navigate(restored, 0, "ic?track=a-share-ic&tab=briefings", "replace");
+  assert.equal(switched.frames[0].tabs.length, 1);
+  assert.equal(activePlace(switched, 0), "ic?track=a-share-ic&tab=briefings");
 });

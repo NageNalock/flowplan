@@ -76,6 +76,7 @@ export function IcReviewsView({
   trackId,
   canEdit,
   initialReviewId,
+  refreshNonce,
   onReviewSelect,
   onInspectSymbol,
   notify,
@@ -85,6 +86,7 @@ export function IcReviewsView({
   trackId: string;
   canEdit: boolean;
   initialReviewId?: string;
+  refreshNonce?: number;
   onReviewSelect?: (reviewId: string | undefined) => void;
   onInspectSymbol?: (symbol: string) => void;
   notify: (msg: string) => void;
@@ -146,6 +148,13 @@ export function IcReviewsView({
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    if (!refreshNonce) return;
+    void loadList();
+    if (selectedId) void loadDetail(selectedId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
 
   useEffect(() => {
     if (initialReviewId && initialReviewId !== selectedId) {

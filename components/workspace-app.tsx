@@ -2638,6 +2638,22 @@ export default function WorkspaceApp({
         icon: <GearSix size={16} />,
       };
     }
+    const ic = parseIcHash(hash);
+    if (ic) {
+      const tabLabel =
+        ic.tab === "reviews"
+          ? t("Rückblicke", "Reviews")
+          : ic.tab === "briefings"
+            ? t("Berichte & Journal", "Briefings & Ledger")
+            : ic.tab === "news"
+              ? t("Nachrichten-Archiv", "News Memory")
+              : ic.tab === "settings"
+                ? t("Einstellungen & Import", "Settings & Import")
+                : undefined;
+      return { title: t("Investment-Desk", "Investment Desk"), detail: tabLabel, icon: <ChartLineUp size={16} /> };
+    }
+    if (parseAgentsHash(hash)) return screenLook(t("Remote Agents", "Remote Agents"), Robot);
+    if (parseDriveHash(hash)) return screenLook(t("Cloud Drive", "Drive"), Cloud);
     const [base, id] = hash.split("/");
     if (hash === LIBRARY_HOME) return screenLook(t("Bibliothek", "Library"), Books);
     const library = parseLibraryHash(hash);
@@ -6686,7 +6702,7 @@ export default function WorkspaceApp({
               onNavigateHash={(place) => {
                 const nextHash = `#${icHashUrl(place)}`;
                 if (location.hash !== nextHash) {
-                  window.history.replaceState(null, "", `${location.pathname}${location.search}${nextHash}`);
+                  location.replace(nextHash);
                 }
               }}
               notify={notify}

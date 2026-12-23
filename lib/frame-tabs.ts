@@ -7,6 +7,9 @@
 // components/frame-tabs.tsx keeps the layout per device and draws the tab
 // bars; this file is the pure model, without the DOM (tests/frame-tabs.test.ts).
 import { stepOf } from "./history-nav";
+import { parseAgentsHash } from "./agents-shared";
+import { parseDriveHash } from "./drive-shared";
+import { parseIcHash } from "./ic-shared";
 import { parsePageLocation } from "./page-location";
 
 export type Tab = {
@@ -173,7 +176,12 @@ export function follow(layout: Layout, frame: number, place: string, change: Cha
 // record (a block, a view of a database) stay in it.
 const placeIdentity = (place: string) => {
   const location = place.startsWith("page=") ? parsePageLocation(place) : null;
-  return location ? `page=${location.pageId}${location.rowId ? `&row=${location.rowId}` : ""}` : place;
+  if (location) return `page=${location.pageId}${location.rowId ? `&row=${location.rowId}` : ""}`;
+  const ic = parseIcHash(place);
+  if (ic) return ic.track ? `ic?track=${encodeURIComponent(ic.track)}` : "ic";
+  if (parseAgentsHash(place)) return "agents";
+  if (parseDriveHash(place)) return "drive";
+  return place;
 };
 export const leavesPlace = (from: string | undefined, to: string) => !!from && placeIdentity(from) !== placeIdentity(to);
 export function navigate(layout: Layout, frame: number, place: string, change: Change = "push", before?: string | null): Layout {

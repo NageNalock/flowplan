@@ -23,6 +23,9 @@
 // the workspace.
 import { parsePageLocation, pageLocationHash } from "./page-location";
 import { parseSettingsHash, settingsHash } from "./settings-sections";
+import { agentsHashUrl, parseAgentsHash } from "./agents-shared";
+import { parseDriveHash } from "./drive-shared";
+import { icHashUrl, parseIcHash } from "./ic-shared";
 import { HISTORY_TITLES_KEY, RECENT_PLACES_KEY } from "./tab-storage";
 
 // At most this many places in the list of a long press or right click.
@@ -50,6 +53,19 @@ export function stepOf(fragment: string): string | null {
   }
   const settings = parseSettingsHash(hash);
   if (settings) return settingsHash(settings).slice(1);
+  const ic = parseIcHash(hash);
+  if (ic) return icHashUrl(ic);
+  const agents = parseAgentsHash(hash);
+  if (agents) return agentsHashUrl(agents);
+  const drive = parseDriveHash(hash);
+  if (drive) {
+    const params = new URLSearchParams();
+    if (drive.folderId) params.set("folder", drive.folderId);
+    if (drive.fileId) params.set("file", drive.fileId);
+    if (drive.view && drive.view !== "browse") params.set("view", drive.view);
+    const qs = params.toString();
+    return qs ? `drive?${qs}` : "drive";
+  }
   if (SCREENS.includes(hash)) return hash;
   const [base, id, ...rest] = hash.split("/");
   if ((base === "tags" || base === "collection") && id && UUID.test(id) && !rest.length) return `${base}/${id.toLowerCase()}`;

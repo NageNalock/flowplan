@@ -125,6 +125,7 @@ export function PulsePortfolioPanel({
   const [wReason, setWReason] = useState("");
 
   // Collapsible sections
+  const [showWatchHistory, setShowWatchHistory] = useState(false);
   const [showTrades, setShowTrades] = useState(false);
   const [showAccountCfg, setShowAccountCfg] = useState(false);
   const [cfgReserve, setCfgReserve] = useState("");
@@ -145,7 +146,32 @@ export function PulsePortfolioPanel({
   const summary = snapshot?.summary;
   const positions = snapshot?.positions || [];
   const watches = snapshot?.watches || [];
+  const activeWatches = watches.filter((w) => w.status !== "executed" && w.status !== "expired");
+  const historyWatches = watches
+    .filter((w) => w.status === "executed" || w.status === "expired")
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const heldSymSet = new Set(positions.filter((p) => p.totalQty > 0).map((p) => p.symbol));
   const trades = snapshot?.recentTrades || [];
+
+  const watchStatusText = (status: string): string => {
+    switch (status) {
+      case "triggered":
+        return t("Ausgelöst", "Signal triggered");
+      case "watching":
+        return t("Aktiv", "Watching");
+      case "ignored_today":
+        return t("Heute ignoriert", "Ignore today");
+      case "paused":
+        return t("Pausiert", "Paused");
+      case "executed":
+        return t("Ausgeführt", "Executed");
+      case "expired":
+        return t("Abgelaufen", "Expired");
+      default:
+        return status;
+    }
+  };
   const account = snapshot?.account;
   const isEmptyPortfolio = !snapshot || (positions.length === 0 && trades.length === 0 && account?.cashBalance === 0);
 
@@ -751,7 +777,7 @@ export function PulsePortfolioPanel({
       <section className="pulse-pf-section">
         <div className="pulse-pf-sec-head">
           <h3 className="pulse-section-label">
-            {t("Watchlist & Intraday-Trigger", "Watchlist & intraday triggers")} ({watches.length})
+            {t("Watchlist & Intraday-Trigger", "Watchlist & intraday triggers")} ({activeWatches.length})
           </h3>
           {canEdit && (
             <button type="button" className="pulse-link-reset" onClick={() => setShowAddWatch((v) => !v)}>
@@ -813,81 +839,132 @@ export function PulsePortfolioPanel({
           </form>
         )}
 
-        {watches.length === 0 ? (
-          <p className="pulse-no-report">{t("Keine aktiven Beobachtungsregeln.", "No watch rules yet — IC runs will sync buy-dip targets automatically.")}</p>
+        {activeWatches.length === 0 ? (
+          <p className="pulse-no-report">{t("Aktuell keine aktiven Intraday-Regeln.", "No active intraday watch rules right now.")}</p>
         ) : (
           <div className="pulse-pf-list">
-            {watches.map((w) => (
-              <div key={w.id} className={`pulse-pf-card is-watch status-${w.status}`}>
-                <div className="pulse-pf-card-top">
-                  <div className="pulse-pf-title">
-                    <strong>{w.name}</strong>
-                    <code className="pulse-code">{w.symbol}</code>
-                    <span className={`pulse-pf-tag status-${w.status}`}>{w.status}</span>
-                    <span className="pulse-pf-tag">{w.source === "manual" ? t("Manuell", "Manual") : "IC"}</span>
-                    {w.rotateFromSymbol && (
-                      <span className="pulse-pf-tag is-accent">
-                        {t("Tausch aus", "Rotate from")} {w.rotateFromName || w.rotateFromSymbol}
+            {activeWatches.map((w) => {
+              const isSellWatch = w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit";
+              const isLive = w.status === "watching" || w.status === "triggered";
+              const canLog = isLive && (!isSellWatch || heldSymSet.has(w.symbol));
+              return (
+                <div key={w.id} className={`pulse-pf-card is-watch status-${w.status}`}>
+                  <div className="pulse-pf-card-top">
+                    <div className="pulse-pf-title">
+                      <strong>{w.name}</strong>
+                      <code className="pulse-code">{w.symbol}</code>
+                      <span className={`pulse-pf-tag status-${w.status}`}>{watchStatusText(w.status)}</span>
+                      {w.source === "manual" && <span className="pulse-pf-tag">{t("Manuell", "Manual")}</span>}
+                      {w.rotateFromSymbol && (
+                        <span className="pulse-pf-tag is-accent">
+                          {t("Tausch aus", "Rotate from")} {w.rotateFromName || w.rotateFromSymbol}
+                        </span>
+                      )}
+                    </div>
+                    {w.targetPositionPct > 0 && <span className="pulse-pf-weight">{w.targetPositionPct}%</span>}
+                  </div>
+                  <div className="pulse-pf-metrics-row is-sub">
+                    <span>
+                      {isSellWatch ? t("Verkaufszone", "Sell zone") : t("Kaufzone", "Buy zone")}:{" "}
+                      <code>
+                        {w.buyLow ? fmtPx(w.buyLow, w.symbol, w.vehicle) : "≤"}–{fmtPx(w.buyHigh, w.symbol, w.vehicle)}
+                      </code>
+                      {w.maxGapUpPct > 0 ? ` · Gap ≤ +${w.maxGapUpPct}%` : ""}
+                    </span>
+                    {(w.stopLoss || w.takeProfit) && (
+                      <span>
+                        {t("Stop", "SL")} <code>{fmtPx(w.stopLoss, w.symbol, w.vehicle)}</code> / {t("Ziel", "TP")}{" "}
+                        <code>{fmtPx(w.takeProfit, w.symbol, w.vehicle)}</code>
                       </span>
                     )}
                   </div>
-                  {w.targetPositionPct > 0 && <span className="pulse-pf-weight">{w.targetPositionPct}%</span>}
-                </div>
-                <div className="pulse-pf-metrics-row is-sub">
-                  <span>
-                    {t("Kaufzone", "Buy zone")}:{" "}
-                    <code>
-                      {w.buyLow ? fmtPx(w.buyLow, w.symbol, w.vehicle) : "≤"}–{fmtPx(w.buyHigh, w.symbol, w.vehicle)}
-                    </code>
-                    {" · "}Gap ≤ +{w.maxGapUpPct}%
-                  </span>
-                  <span>
-                    {t("Stop", "SL")} <code>{fmtPx(w.stopLoss, w.symbol, w.vehicle)}</code> / {t("Ziel", "TP")}{" "}
-                    <code>{fmtPx(w.takeProfit, w.symbol, w.vehicle)}</code>
-                  </span>
-                </div>
-                {w.reason && <div className="pulse-pf-note">{w.reason}</div>}
-                {canEdit && (
-                  <div className="pulse-pf-card-actions">
-                    <button
-                      type="button"
-                      className="pulse-alert-btn is-ack"
-                      onClick={() => onOpenTradeModal(presetFromWatch(w, snapshot))}
-                    >
-                      {t("Kauf buchen", "Log buy")}
-                    </button>
-                    {w.status === "watching" || w.status === "triggered" ? (
+                  {(w.timingConfig?.note || w.reason) && (
+                    <div className="pulse-pf-note">{w.timingConfig?.note || w.reason}</div>
+                  )}
+                  {canEdit && (
+                    <div className="pulse-pf-card-actions">
+                      {canLog && (
+                        <button
+                          type="button"
+                          className="pulse-alert-btn is-ack"
+                          onClick={() => onOpenTradeModal(presetFromWatch(w, snapshot))}
+                        >
+                          {isSellWatch ? t("Verkauf buchen", "Log sell") : t("Kauf buchen", "Log buy")}
+                        </button>
+                      )}
+                      {isLive ? (
+                        <button
+                          type="button"
+                          className="pulse-alert-btn"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleWatchAction(w, "ignore_today")}
+                        >
+                          {t("Heute ignorieren", "Ignore today")}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="pulse-alert-btn"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleWatchAction(w, "resume")}
+                        >
+                          {t("Wieder aktivieren", "Resume")}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="pulse-alert-btn"
+                        className="pulse-icon-btn"
                         disabled={busyKey !== null}
-                        onClick={() => void handleWatchAction(w, "ignore_today")}
+                        title={t("Regel löschen", "Delete rule")}
+                        onClick={() => void handleWatchAction(w, "delete")}
                       >
-                        {t("Heute ignorieren", "Ignore today")}
+                        <Trash size={13} />
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="pulse-alert-btn"
-                        disabled={busyKey !== null}
-                        onClick={() => void handleWatchAction(w, "resume")}
-                      >
-                        {t("Wieder aktivieren", "Resume")}
-                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {historyWatches.length > 0 && (
+          <div className="pulse-muted-section" style={{ marginTop: 8 }}>
+            <button type="button" className="pulse-muted-toggle" onClick={() => setShowWatchHistory((v) => !v)}>
+              {showWatchHistory ? <CaretDown size={13} /> : <CaretRight size={13} />}
+              <span>
+                {t("Verlauf", "History")} ({historyWatches.length})
+              </span>
+            </button>
+            {showWatchHistory && (
+              <div className="pulse-pf-list" style={{ marginTop: 6 }}>
+                {historyWatches.map((w) => (
+                  <div key={w.id} className={`pulse-pf-card is-watch status-${w.status}`} style={{ opacity: 0.72 }}>
+                    <div className="pulse-pf-card-top">
+                      <div className="pulse-pf-title">
+                        <strong>{w.name}</strong>
+                        <code className="pulse-code">{w.symbol}</code>
+                        <span className={`pulse-pf-tag status-${w.status}`}>{watchStatusText(w.status)}</span>
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="pulse-icon-btn"
+                          disabled={busyKey !== null}
+                          title={t("Regel löschen", "Delete rule")}
+                          onClick={() => void handleWatchAction(w, "delete")}
+                        >
+                          <Trash size={13} />
+                        </button>
+                      )}
+                    </div>
+                    {(w.timingConfig?.note || w.reason) && (
+                      <div className="pulse-pf-note">{w.timingConfig?.note || w.reason}</div>
                     )}
-                    <button
-                      type="button"
-                      className="pulse-icon-btn"
-                      disabled={busyKey !== null}
-                      title={t("Regel löschen", "Delete rule")}
-                      onClick={() => void handleWatchAction(w, "delete")}
-                    >
-                      <Trash size={13} />
-                    </button>
                   </div>
-                )}
+                ))}
               </div>
-            ))}
+            )}
           </div>
         )}
       </section>

@@ -1,11 +1,13 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   ArrowSquareOut,
   Bell,
   BellSlash,
   BookOpenText,
+  CaretDown,
+  CaretRight,
   ChartLineUp,
   Check,
   CheckCircle,
@@ -133,6 +135,99 @@ function fmtDateTime(tsMs: number): string {
   }
 }
 
+function fmtClockTime(tsMs: number): string {
+  if (!tsMs) return "";
+  try {
+    return new Intl.DateTimeFormat("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(tsMs));
+  } catch {
+    return new Date(tsMs).toISOString().slice(11, 16);
+  }
+}
+
+function shanghaiDateKey(tsMs = Date.now()): string {
+  if (!tsMs) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(tsMs));
+    const y = parts.find((p) => p.type === "year")?.value || "";
+    const m = parts.find((p) => p.type === "month")?.value || "";
+    const d = parts.find((p) => p.type === "day")?.value || "";
+    return y && m && d ? `${y}-${m}-${d}` : "";
+  } catch {
+    return new Date(tsMs + 8 * 3600_000).toISOString().slice(0, 10);
+  }
+}
+
+function isAShareTradingHours(tsMs = Date.now()): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Shanghai",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(tsMs));
+    const wd = parts.find((p) => p.type === "weekday")?.value || "";
+    if (wd === "Sat" || wd === "Sun") return false;
+    const h = Number(parts.find((p) => p.type === "hour")?.value || 0);
+    const m = Number(parts.find((p) => p.type === "minute")?.value || 0);
+    const mins = h * 60 + m;
+    return mins >= 9 * 60 + 15 && mins <= 15 * 60 + 10;
+  } catch {
+    return false;
+  }
+}
+
+function isSellWatchKind(kind: string): boolean {
+  return kind === "sell_timing" || kind === "stop_loss" || kind === "take_profit";
+}
+
+function isClosedWatchStatus(status: string): boolean {
+  return status === "executed" || status === "expired";
+}
+
+function watchStatusOrder(status: string): number {
+  switch (status) {
+    case "triggered":
+      return 0;
+    case "watching":
+      return 1;
+    case "ignored_today":
+      return 2;
+    case "paused":
+      return 3;
+    case "executed":
+      return 4;
+    case "expired":
+      return 5;
+    default:
+      return 6;
+  }
+}
+
+function splitWatchNote(w: PulsePortfolioWatch): { summary: string; detail: string } {
+  const rawReason = (w.reason || "").trim();
+  const cfgNote = (w.timingConfig?.note || "").trim();
+  const pipeIdx = rawReason.indexOf("｜");
+  if (pipeIdx > 0) {
+    const head = rawReason.slice(0, pipeIdx).trim();
+    const tail = rawReason.slice(pipeIdx + 1).trim();
+    return { summary: cfgNote || head, detail: tail };
+  }
+  if (cfgNote && rawReason && rawReason !== cfgNote) {
+    return { summary: cfgNote, detail: rawReason };
+  }
+  return { summary: cfgNote || rawReason, detail: "" };
+}
+
 function signalToneClass(signal: string): string {
   if (signal.includes("主攻")) return "is-attack";
   if (signal.includes("关注")) return "is-watch";
@@ -241,12 +336,32 @@ export function IcWorkspace({
   const [overview, setOverview] = useState<PulseOverviewPayload | null>(null);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PulseTrackDetailPayload | null>(null);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  // Only non-null when the user explicitly selects an older historical run in Briefings tab;
+  // null always tracks the newest run from the server so refreshes never stay stuck on stale data.
+  const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<PulsePortfolioSnapshot | null>(null);
   const [tab, setTab] = useState<IcTab>(initialPlace?.tab || "desk");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(0);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Watchlist & Action Orders view states (calm by default: closed history collapsed)
+  const [showWatchHistory, setShowWatchHistory] = useState(false);
+  const [watchFilter, setWatchFilter] = useState<"all" | "sell" | "buy">("all");
+  const [expandedWatchIds, setExpandedWatchIds] = useState<Record<string, boolean>>({});
+  const [showCompletedOrders, setShowCompletedOrders] = useState(false);
+
+  const syncInFlightRef = useRef(false);
+  const lastSyncRef = useRef(0);
+  const selectedTrackIdRef = useRef<string | null>(null);
+  const pinnedRunIdRef = useRef<string | null>(null);
+  const tabRef = useRef<IcTab>(tab);
+  selectedTrackIdRef.current = selectedTrackId;
+  pinnedRunIdRef.current = pinnedRunId;
+  tabRef.current = tab;
 
   // Trade modal
   const [tradeModalOpen, setTradeModalOpen] = useState(false);
@@ -350,47 +465,121 @@ export function IcWorkspace({
           `/api/pulse/portfolio?workspaceId=${encodeURIComponent(workspaceId)}&trackId=${encodeURIComponent(trackId)}`,
         ).catch(() => null),
       ]);
+      const ts = Date.now();
       setDetail(det);
-      setSelectedRunId(det.selectedRunId);
       setSnapshot(port);
-      setNowMs(Date.now());
+      setNowMs(ts);
+      setLastSyncedAt(ts);
+      lastSyncRef.current = ts;
     },
     [workspaceId],
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const ov = await api<PulseOverviewPayload>(`/api/pulse/overview?workspaceId=${encodeURIComponent(workspaceId)}`);
-      setOverview(ov);
-      const target =
-        (selectedTrackId && ov.tracks.find((tr) => tr.id === selectedTrackId)) ||
-        (initialPlace?.track && ov.tracks.find((tr) => tr.slug === initialPlace.track)) ||
-        ov.tracks.find((tr) => tr.portfolioEnabled) ||
-        ov.tracks[0] ||
-        null;
-      if (target) {
-        setSelectedTrackId(target.id);
-        await loadTrackData(target.id, selectedRunId);
-      } else {
-        setDetail(null);
-        setSnapshot(null);
+  const loadAll = useCallback(
+    async (opts?: { silent?: boolean; forceLatest?: boolean; includeQuotes?: boolean; notifyOnDone?: boolean }) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      const silent = Boolean(opts?.silent);
+      if (!silent) setLoading(true);
+      else setRefreshing(true);
+      try {
+        let quotesUpdated: number | null = null;
+        if (opts?.includeQuotes && canEdit) {
+          try {
+            const qRes = await api<{ available: boolean; updated?: number }>("/api/pulse/portfolio/refresh-quotes", {
+              workspaceId,
+            });
+            if (qRes.available) quotesUpdated = qRes.updated ?? 0;
+          } catch {
+            // Quote refresh is best-effort; never block desk reload when off-hours or disconnected.
+          }
+        }
+        const ov = await api<PulseOverviewPayload>(`/api/pulse/overview?workspaceId=${encodeURIComponent(workspaceId)}`);
+        setOverview(ov);
+        const curTrackId = selectedTrackIdRef.current;
+        const target =
+          (curTrackId && ov.tracks.find((tr) => tr.id === curTrackId)) ||
+          (initialPlace?.track && ov.tracks.find((tr) => tr.slug === initialPlace.track)) ||
+          ov.tracks.find((tr) => tr.portfolioEnabled) ||
+          ov.tracks[0] ||
+          null;
+        if (target) {
+          setSelectedTrackId(target.id);
+          if (opts?.forceLatest) setPinnedRunId(null);
+          const effectiveRunId = opts?.forceLatest || tabRef.current !== "briefings" ? null : pinnedRunIdRef.current;
+          await loadTrackData(target.id, effectiveRunId);
+        } else {
+          const ts = Date.now();
+          setDetail(null);
+          setSnapshot(null);
+          setLastSyncedAt(ts);
+          lastSyncRef.current = ts;
+        }
+        if (tabRef.current === "reviews" && (opts?.forceLatest || silent)) {
+          setRefreshNonce((n) => n + 1);
+        }
+        if (opts?.notifyOnDone) {
+          if (quotesUpdated !== null && quotesUpdated > 0) {
+            notify(
+              t("Daten & {0} Live-Kurse aktualisiert.", "Synced latest data & {0} live quote(s).").replace(
+                "{0}",
+                String(quotesUpdated),
+              ),
+            );
+          } else {
+            notify(t("Strategie & Depot aktualisiert.", "Synced latest strategy & portfolio."));
+          }
+        }
+      } catch (err) {
+        if (!silent || opts?.notifyOnDone) notifyError(err);
+      } finally {
+        syncInFlightRef.current = false;
+        setLoading(false);
+        setRefreshing(false);
       }
-    } catch (err) {
-      notifyError(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceId, selectedTrackId, initialPlace?.track, loadTrackData, selectedRunId, notifyError]);
+    },
+    [workspaceId, canEdit, initialPlace?.track, loadTrackData, notify, notifyError, t],
+  );
 
   useEffect(() => {
-    void loadAll();
+    void loadAll({ forceLatest: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
 
   useEffect(() => {
-    if (initialPlace?.tab) setTab(initialPlace.tab);
-  }, [initialPlace?.tab]);
+    if (!initialPlace) return;
+    setTab(initialPlace.tab || "desk");
+  }, [initialPlace]);
+
+  // Auto-refresh silently when returning to this window/tab (fixes stale data after Desktop tray reopen)
+  // and gently poll while visible so relative timestamps & desk state stay fresh without Cmd+R.
+  useEffect(() => {
+    const maybeSilentRefresh = (minAgeMs: number) => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastSyncRef.current < minAgeMs) return;
+      void loadAll({ silent: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") maybeSilentRefresh(15_000);
+    };
+    const onFocus = () => maybeSilentRefresh(15_000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const tick = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (document.visibilityState !== "visible") return;
+      const pollMs = isAShareTradingHours(now) ? 60_000 : 180_000;
+      if (now - lastSyncRef.current >= pollMs) {
+        void loadAll({ silent: true });
+      }
+    }, 30_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(tick);
+    };
+  }, [loadAll]);
 
   // Sync settings form fields when snapshot or track detail updates
   useEffect(() => {
@@ -510,11 +699,15 @@ export function IcWorkspace({
   const switchTab = (next: IcTab) => {
     setTab(next);
     onNavigateHash?.({ track: activeTrack?.slug, tab: next });
+    if (next === "desk" && pinnedRunId && activeTrack) {
+      setPinnedRunId(null);
+      void loadTrackData(activeTrack.id, null);
+    }
   };
 
   const handleSelectTrack = async (trackId: string) => {
     setSelectedTrackId(trackId);
-    setSelectedRunId(null);
+    setPinnedRunId(null);
     const tr = overview?.tracks.find((x) => x.id === trackId);
     onNavigateHash?.({ track: tr?.slug, tab });
     setBusyKey("track:switch");
@@ -560,30 +753,9 @@ export function IcWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPlace?.symbol]);
 
-  // Refresh live quotes via local phantom-stock control API
-  const handleRefreshLiveQuotes = async () => {
-    setBusyKey("quotes:refresh");
-    try {
-      const res = await api<{ available: boolean; updated?: number; positions?: number; reason?: string }>(
-        "/api/pulse/portfolio/refresh-quotes",
-        { workspaceId },
-      );
-      if (!res.available) {
-        notify(res.reason || t("Live-Kursdienst nicht verbunden.", "Live quote service not connected."));
-      } else {
-        if (activeTrack) await loadTrackData(activeTrack.id, selectedRunId);
-        notify(
-          t("{0} Positionen live aktualisiert.", "Refreshed live quotes for {0} position(s).").replace(
-            "{0}",
-            String(res.updated ?? 0),
-          ),
-        );
-      }
-    } catch (err) {
-      notifyError(err);
-    } finally {
-      setBusyKey(null);
-    }
+  // Unified refresh: syncs latest strategy run, portfolio snapshot, live quotes (best-effort), and current sub-view
+  const handleManualRefresh = () => {
+    void loadAll({ silent: true, forceLatest: true, includeQuotes: canEdit, notifyOnDone: true });
   };
 
   // Permanent News search
@@ -808,7 +980,10 @@ export function IcWorkspace({
     }
   };
 
-  const handleWatchAction = async (w: PulsePortfolioWatch, action: "ignore_today" | "resume" | "pause" | "delete") => {
+  const handleWatchAction = async (
+    w: PulsePortfolioWatch,
+    action: "ignore_today" | "resume" | "pause" | "delete",
+  ) => {
     if (!activeTrack) return;
     setBusyKey(`watch:${w.id}:${action}`);
     try {
@@ -826,6 +1001,36 @@ export function IcWorkspace({
     }
   };
 
+  const handleClearWatchHistory = async () => {
+    const count = (snapshot?.watches || []).filter((w) => isClosedWatchStatus(w.status)).length;
+    if (!activeTrack || count === 0) return;
+    if (
+      !window.confirm(
+        t(
+          "Alle {0} abgeschlossenen/abgelaufenen Regeln aus dem Verlauf entfernen? Aktive Regeln bleiben unverändert.",
+          "Clear all {0} executed/expired history rules? Active watches will not be affected.",
+        ).replace("{0}", String(count)),
+      )
+    ) {
+      return;
+    }
+    setBusyKey("watch:clear_history");
+    try {
+      const next = await api<PulsePortfolioSnapshot>("/api/pulse/portfolio/watches/action", {
+        workspaceId,
+        trackId: activeTrack.id,
+        action: "clear_history",
+      });
+      setSnapshot(next);
+      setShowWatchHistory(false);
+      notify(t("Verlauf bereinigt.", "Watchlist history cleared."));
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleAckAlert = async (alertKey: string) => {
     if (!activeTrack) return;
     setBusyKey(`alert:${alertKey}`);
@@ -836,7 +1041,7 @@ export function IcWorkspace({
         alertKey,
         action: "ack",
       });
-      await loadTrackData(activeTrack.id, selectedRunId);
+      await loadTrackData(activeTrack.id, tab === "briefings" ? pinnedRunId : null);
     } catch (err) {
       notifyError(err);
     } finally {
@@ -944,7 +1149,7 @@ export function IcWorkspace({
         },
         portfolioEnabled: true,
       });
-      await loadTrackData(activeTrack.id, selectedRunId);
+      await loadTrackData(activeTrack.id, tab === "briefings" ? pinnedRunId : null);
       notify(t("E-Mail-Einstellungen gespeichert.", "E-mail alert settings saved."));
     } catch (err) {
       notifyError(err);
@@ -1054,7 +1259,7 @@ export function IcWorkspace({
           } else {
             notify(t("Intraday AI-Neubewertung abgeschlossen.", "Intraday AI re-evaluation finished."));
           }
-          void loadAll();
+          void loadAll({ silent: true, forceLatest: true });
         }
       } catch {
         // Keep polling transiently
@@ -1123,38 +1328,129 @@ export function IcWorkspace({
   const watches = snapshot?.watches || [];
   const actionOrders = detail?.actionOrders || snapshot?.actionOrders || [];
   const activeAlerts = detail?.allAlerts?.filter((a) => a.state === "active") || [];
+  const todayCST = summary?.todayDate || shanghaiDateKey(nowMs);
+  const heldSymSet = new Set(positions.filter((p) => p.totalQty > 0).map((p) => p.symbol));
+  const activeRunId = detail?.selectedRunId || null;
+  const latestRunId = detail?.runs?.[0]?.id || null;
+  const isViewingHistoricalRun = Boolean(pinnedRunId && latestRunId && activeRunId && activeRunId !== latestRunId);
+
+  const watchByKey = new Map<string, PulsePortfolioWatch>();
+  for (const w of watches) {
+    watchByKey.set(`${w.symbol}|${w.kind}`, w);
+  }
+
+  // Split watches into Active (live / paused / ignored_today) vs Closed History (executed / expired)
+  const activeWatches = watches
+    .filter((w) => !isClosedWatchStatus(w.status))
+    .slice()
+    .sort((a, b) => {
+      const rankDiff = watchStatusOrder(a.status) - watchStatusOrder(b.status);
+      if (rankDiff !== 0) return rankDiff;
+      if (a.priority !== b.priority) return b.priority - a.priority;
+      return b.updatedAt - a.updatedAt;
+    });
+  const historyWatches = watches
+    .filter((w) => isClosedWatchStatus(w.status))
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const executedHistoryCount = historyWatches.filter((w) => w.status === "executed").length;
+  const expiredHistoryCount = historyWatches.filter((w) => w.status === "expired").length;
+
+  const activeSellCountAll = activeWatches.filter((w) => isSellWatchKind(w.kind)).length;
+  const activeBuyCountAll = activeWatches.length - activeSellCountAll;
+  const visibleActiveWatches =
+    watchFilter === "sell"
+      ? activeWatches.filter((w) => isSellWatchKind(w.kind))
+      : watchFilter === "buy"
+        ? activeWatches.filter((w) => !isSellWatchKind(w.kind))
+        : activeWatches;
+
+  // Smartly classify Action Orders: Pending actionable vs Hold & Watch vs Completed today
+  const isOrderDoneToday = (o: PulseActionOrder): boolean => {
+    if (executedTodaySet.has(o.key)) return true;
+    if (o.side === "sell") {
+      if (!heldSymSet.has(o.symbol)) return true;
+      const sw = watchByKey.get(`${o.symbol}|sell_timing`);
+      if (sw && sw.status === "executed" && shanghaiDateKey(sw.updatedAt) === todayCST) return true;
+    } else if (o.side === "buy" || o.side === "rotate") {
+      const bw = watchByKey.get(`${o.symbol}|buy_dip`) || watchByKey.get(`${o.symbol}|rotate_in`);
+      if (bw && bw.status === "executed" && shanghaiDateKey(bw.updatedAt) === todayCST) return true;
+    }
+    return false;
+  };
+  const pendingActionOrders: PulseActionOrder[] = [];
+  const holdActionOrders: PulseActionOrder[] = [];
+  const completedActionOrders: PulseActionOrder[] = [];
+  for (const o of actionOrders) {
+    if (o.side === "hold") {
+      if (heldSymSet.has(o.symbol)) holdActionOrders.push(o);
+      else completedActionOrders.push(o);
+    } else if (isOrderDoneToday(o)) {
+      completedActionOrders.push(o);
+    } else {
+      pendingActionOrders.push(o);
+    }
+  }
 
   // Live intraday triggers that have actually fired and have NOT been recorded as filled yet
-  const watchStatusBySym = new Map<string, string>();
-  for (const w of watches) {
-    watchStatusBySym.set(`${w.symbol}|${w.kind}`, w.status);
-  }
-  const livePendingOrders = actionOrders.filter((o) => {
+  const livePendingOrders = pendingActionOrders.filter((o) => {
     if (!o.key.startsWith("watch:")) return false;
-    if (executedTodaySet.has(o.key)) return false;
     const isBuyOrRot = o.side === "buy" || o.side === "rotate";
     if (isBuyOrRot) {
-      const buySt = watchStatusBySym.get(`${o.symbol}|buy_dip`) || watchStatusBySym.get(`${o.symbol}|rotate_in`);
-      if (buySt === "executed" || buySt === "ignored_today" || buySt === "expired") return false;
+      const bw = watchByKey.get(`${o.symbol}|buy_dip`) || watchByKey.get(`${o.symbol}|rotate_in`);
+      if (bw && (bw.status === "executed" || bw.status === "ignored_today" || bw.status === "expired")) return false;
     } else if (o.side === "sell") {
-      const sellSt = watchStatusBySym.get(`${o.symbol}|sell_timing`);
-      if (sellSt === "executed" || sellSt === "ignored_today") return false;
-      const held = positions.find((p) => p.symbol === o.symbol);
-      if (!held || held.totalQty <= 0) return false;
+      const sw = watchByKey.get(`${o.symbol}|sell_timing`);
+      if (sw && (sw.status === "executed" || sw.status === "ignored_today")) return false;
+      if (!heldSymSet.has(o.symbol)) return false;
     }
     return true;
   });
   const livePendingSymSet = new Set(livePendingOrders.map((o) => o.symbol));
-  const liveTriggeredWatches = watches.filter(
-    (w) => w.status === "triggered" && !livePendingSymSet.has(w.symbol),
+  const liveTriggeredWatches = activeWatches.filter(
+    (w) => w.status === "triggered" && !livePendingSymSet.has(w.symbol) && (!isSellWatchKind(w.kind) || heldSymSet.has(w.symbol)),
   );
-  const activeSellWatchesCount = watches.filter(
-    (w) => w.status === "watching" && (w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit"),
+  const activeSellWatchesCount = activeWatches.filter(
+    (w) => w.status === "watching" && isSellWatchKind(w.kind) && heldSymSet.has(w.symbol),
   ).length;
-  const activeBuyWatchesCount = watches.filter(
-    (w) => w.status === "watching" && (w.kind === "buy_dip" || w.kind === "rotate_in" || w.kind === "custom"),
+  const activeBuyWatchesCount = activeWatches.filter(
+    (w) => w.status === "watching" && !isSellWatchKind(w.kind),
   ).length;
+  const liveMonitoringCount = activeWatches.filter((w) => w.status === "watching" || w.status === "triggered").length;
   const hasLiveActionNow = livePendingOrders.length > 0 || liveTriggeredWatches.length > 0;
+  const deskActionBadgeCount = pendingActionOrders.length + liveTriggeredWatches.length;
+
+  const watchStatusLabel = (status: string): string => {
+    switch (status) {
+      case "triggered":
+        return t("Ausgelöst", "Signal triggered");
+      case "watching":
+        return t("Aktiv", "Watching");
+      case "ignored_today":
+        return t("Heute ignoriert", "Ignore today");
+      case "paused":
+        return t("Pausiert", "Paused");
+      case "executed":
+        return t("Ausgeführt", "Executed");
+      case "expired":
+        return t("Abgelaufen", "Expired");
+      default:
+        return status;
+    }
+  };
+
+  const watchKindLabel = (kind: string): string => {
+    switch (kind) {
+      case "sell_timing":
+        return t("Verkaufs-Timing", "Sell timing");
+      case "rotate_in":
+        return t("Sektor-Rotation", "Rotate in");
+      case "buy_dip":
+        return t("Rücksetzer-Kauf", "Buy dip");
+      default:
+        return kind;
+    }
+  };
 
   return (
     <div className="ic-shell">
@@ -1184,11 +1480,22 @@ export function IcWorkspace({
             </span>
           </div>
           <div className="ic-subline">
-            <span>{activeTrack.headline || t("Bereit für Strategie-Updates", "Ready for strategy updates")}</span>
+            <span className="ic-subline-headline">
+              {activeTrack.headline || t("Bereit für Strategie-Updates", "Ready for strategy updates")}
+            </span>
             <span className="ic-sep">·</span>
             <span>
               {t("Zuletzt aktualisiert", "Last run")}: {fmtRelTime(activeTrack.lastRunAt, nowMs)}
             </span>
+            {lastSyncedAt > 0 && (
+              <>
+                <span className="ic-sep">·</span>
+                <span className={`ic-sync-pill ${refreshing ? "is-syncing" : ""}`}>
+                  <span className="ic-live-dot" />
+                  {refreshing ? t("Synchronisiere…", "Syncing…") : `${t("Synchronisiert", "Synced")} ${fmtClockTime(lastSyncedAt)}`}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1214,6 +1521,19 @@ export function IcWorkspace({
         </form>
 
         <div className="ic-header-actions">
+          <button
+            type="button"
+            className="ic-btn-ghost"
+            disabled={refreshing}
+            onClick={handleManualRefresh}
+            title={t(
+              "Neueste Strategie, Depot & Live-Kurse abrufen",
+              "Refresh latest strategy, portfolio, and live quotes",
+            )}
+          >
+            <ArrowClockwise size={15} className={refreshing ? "spin" : ""} />
+            <span>{t("Aktualisieren", "Refresh")}</span>
+          </button>
           {canEdit && (
             <>
               <button
@@ -1229,16 +1549,6 @@ export function IcWorkspace({
                     ? t("AI bewertet neu…", "AI re-evaluating…")
                     : t("AI-Sofortprüfung", "Intraday AI re-eval")}
                 </span>
-              </button>
-              <button
-                type="button"
-                className="ic-btn-ghost"
-                disabled={busyKey === "quotes:refresh"}
-                onClick={() => void handleRefreshLiveQuotes()}
-                title={t("Live-Kurse sofort abrufen", "Refresh live quotes immediately")}
-              >
-                <ArrowClockwise size={15} className={busyKey === "quotes:refresh" ? "spin" : ""} />
-                <span>{t("Live-Kurse", "Refresh quotes")}</span>
               </button>
               <button
                 type="button"
@@ -1698,7 +2008,7 @@ export function IcWorkspace({
         >
           <Pulse size={15} />
           <span>{t("Trading-Desk", "Trading Desk")}</span>
-          {actionOrders.length > 0 && <span className="ic-tab-count">{actionOrders.length}</span>}
+          {deskActionBadgeCount > 0 && <span className="ic-tab-count">{deskActionBadgeCount}</span>}
         </button>
         <button
           type="button"
@@ -2006,16 +2316,48 @@ export function IcWorkspace({
               )}
             </section>
 
-            {/* Watchlist & Intraday Triggers */}
+            {/* Watchlist & Intraday Triggers — Active first, closed history quietly collapsed */}
             <section className="ic-panel">
               <div className="ic-panel-head">
-                <h2>{t("Beobachtungsliste & Intraday-Trigger", "Watchlist & Intraday Triggers")}</h2>
-                {canEdit && (
-                  <button type="button" className="ic-btn-ghost" onClick={() => setShowAddWatch((v) => !v)}>
-                    <Plus size={14} />
-                    <span>{t("Beobachtung hinzufügen", "Add watch")}</span>
-                  </button>
-                )}
+                <div className="ic-panel-title-group">
+                  <h2>{t("Beobachtungsliste & Intraday-Trigger", "Watchlist & Intraday Triggers")}</h2>
+                  <span className={`ic-count-pill ${liveMonitoringCount > 0 ? "is-live" : ""}`}>
+                    {liveMonitoringCount} {t("aktiv", "active")}
+                  </span>
+                </div>
+                <div className="ic-panel-head-actions">
+                  {activeSellCountAll > 0 && activeBuyCountAll > 0 && (
+                    <div className="ic-seg-pills" role="group">
+                      <button
+                        type="button"
+                        className={watchFilter === "all" ? "is-active" : ""}
+                        onClick={() => setWatchFilter("all")}
+                      >
+                        {t("Alle", "All")} ({activeWatches.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={watchFilter === "sell" ? "is-active" : ""}
+                        onClick={() => setWatchFilter("sell")}
+                      >
+                        {t("Verkauf", "Sell")} ({activeSellCountAll})
+                      </button>
+                      <button
+                        type="button"
+                        className={watchFilter === "buy" ? "is-active" : ""}
+                        onClick={() => setWatchFilter("buy")}
+                      >
+                        {t("Kauf", "Buy")} ({activeBuyCountAll})
+                      </button>
+                    </div>
+                  )}
+                  {canEdit && (
+                    <button type="button" className="ic-btn-ghost" onClick={() => setShowAddWatch((v) => !v)}>
+                      <Plus size={14} />
+                      <span>{t("Beobachtung hinzufügen", "Add watch")}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {showAddWatch && (
@@ -2048,99 +2390,209 @@ export function IcWorkspace({
                 </form>
               )}
 
-              {watches.length === 0 ? (
+              {visibleActiveWatches.length === 0 ? (
                 <div className="ic-panel-empty">
-                  <p>{t("Keine aktiven Beobachtungsregeln.", "No watchlist triggers yet.")}</p>
+                  <p>
+                    {activeWatches.length === 0
+                      ? t("Aktuell keine aktiven Intraday-Regeln.", "No active intraday watch rules right now.")
+                      : t("Keine passenden Beobachtungsregeln.", "No matching watch rules.")}
+                  </p>
                 </div>
               ) : (
                 <div className="ic-watch-list">
-                  {watches.map((w) => {
-                    const isSellWatch = w.kind === "sell_timing" || w.kind === "stop_loss" || w.kind === "take_profit";
+                  {visibleActiveWatches.map((w) => {
+                    const isSellWatch = isSellWatchKind(w.kind);
+                    const isLive = w.status === "watching" || w.status === "triggered";
+                    const isHeld = heldSymSet.has(w.symbol);
+                    const canLogTrade = isLive && (!isSellWatch || isHeld);
                     const timingLabel = formatTimingSummary(w.timingConfig, w.symbol, w.vehicle, w.buyLow, w.buyHigh, w.kind);
-                    const kindLabel =
-                      w.kind === "sell_timing"
-                        ? t("Verkaufs-Timing", "Sell timing")
-                        : w.kind === "rotate_in"
-                          ? t("Sektor-Rotation", "Rotate in")
-                          : w.kind === "buy_dip"
-                            ? t("Rücksetzer-Kauf", "Buy dip")
-                            : w.kind;
+                    const { summary: noteSummary, detail: noteDetail } = splitWatchNote(w);
+                    const isExpanded = Boolean(expandedWatchIds[w.id]);
                     return (
-                    <div key={w.id} className={`ic-watch-row is-${w.status}`}>
-                      <div className="ic-watch-main">
-                        <div className="ic-watch-title">
-                          <button type="button" className="ic-sym-link" onClick={() => void runInspect(w.symbol, 90)}>
-                            <strong>{w.name || w.symbol}</strong>
-                            <span>{w.symbol}</span>
-                          </button>
-                          <span className={`ic-tag ${isSellWatch ? "is-warn" : "is-resonance"}`}>{kindLabel}</span>
-                          <span className={`ic-status-chip is-${w.status}`}>{w.status}</span>
-                          <span className="ic-tag">{w.source === "ic" ? "AI" : t("Manual", "Manual")}</span>
-                          {w.sector && <span className="ic-tag">{w.sector}</span>}
-                          {w.rotateFromSymbol && (
-                            <span className="ic-tag is-rotate">
-                              {t("Rotate from", "Rotate from")} {w.rotateFromName || w.rotateFromSymbol}
-                            </span>
+                      <div
+                        key={w.id}
+                        className={`ic-watch-row is-${w.status} ${isSellWatch ? "is-kind-sell" : w.kind === "rotate_in" ? "is-kind-rotate" : "is-kind-buy"}`}
+                      >
+                        <div className="ic-watch-main">
+                          <div className="ic-watch-head">
+                            <div className="ic-watch-title">
+                              <button type="button" className="ic-sym-link" onClick={() => void runInspect(w.symbol, 90)}>
+                                <strong>{w.name || w.symbol}</strong>
+                                <span>{w.symbol}</span>
+                              </button>
+                              <span
+                                className={`ic-tag ${isSellWatch ? "is-warn" : w.kind === "rotate_in" ? "is-rotate" : "is-resonance"}`}
+                              >
+                                {watchKindLabel(w.kind)}
+                              </span>
+                              <span className={`ic-status-chip is-${w.status}`}>
+                                {w.status === "watching" && <span className="ic-live-dot" />}
+                                {watchStatusLabel(w.status)}
+                              </span>
+                              {w.source === "manual" && <span className="ic-tag">{t("Manual", "Manual")}</span>}
+                              {w.sector && <span className="ic-watch-sector">{w.sector}</span>}
+                              {isSellWatch && !isHeld && (
+                                <span className="ic-tag">{t("Position geschlossen", "Closed position")}</span>
+                              )}
+                            </div>
+                            {canEdit && (
+                              <div className="ic-row-actions">
+                                {canLogTrade && (
+                                  <button
+                                    type="button"
+                                    className={`ic-mini-btn ${isSellWatch ? "is-sell" : "is-buy"}`}
+                                    onClick={() => {
+                                      setTradePreset(presetFromWatch(w, snapshot));
+                                      setTradeModalOpen(true);
+                                    }}
+                                  >
+                                    {isSellWatch ? t("Verkauf buchen", "Log sell") : t("Log buy", "Log buy")}
+                                  </button>
+                                )}
+                                {isLive ? (
+                                  <button
+                                    type="button"
+                                    className="ic-icon-btn"
+                                    title={t("Heute ignorieren", "Ignore today")}
+                                    onClick={() => void handleWatchAction(w, "ignore_today")}
+                                  >
+                                    <EyeSlash size={14} />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="ic-icon-btn"
+                                    title={t("Wieder aktivieren", "Resume")}
+                                    onClick={() => void handleWatchAction(w, "resume")}
+                                  >
+                                    <Eye size={14} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ic-icon-btn is-subtle-danger"
+                                  title={t("Löschen", "Delete")}
+                                  onClick={() => void handleWatchAction(w, "delete")}
+                                >
+                                  <Trash size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="ic-watch-meta">
+                            {timingLabel ? (
+                              <span className="ic-timing-pill">{timingLabel}</span>
+                            ) : (
+                              <span className="ic-timing-pill">
+                                {isSellWatch ? t("Verkaufszone", "Sell zone") : t("Buy zone", "Buy zone")}:{" "}
+                                {fmtPx(w.buyLow, w.symbol, w.vehicle)} – {fmtPx(w.buyHigh, w.symbol, w.vehicle)}
+                              </span>
+                            )}
+                            {w.status === "triggered" && w.lastTriggerPrice > 0 && (
+                              <span className="ic-tag is-resonance">
+                                {t("Trigger", "Triggered")} {fmtPx(w.lastTriggerPrice, w.symbol, w.vehicle)}
+                              </span>
+                            )}
+                            {w.rotateFromSymbol && (
+                              <span className="ic-tag is-rotate">
+                                {t("Rotate from", "Rotate from")} {w.rotateFromName || w.rotateFromSymbol}
+                              </span>
+                            )}
+                            {w.stopLoss ? <span className="ic-muted">SL {fmtPx(w.stopLoss, w.symbol, w.vehicle)}</span> : null}
+                            {!w.timingConfig?.maxGapUpPct && w.maxGapUpPct > 0 ? (
+                              <span className="ic-muted">Gap≤+{w.maxGapUpPct}%</span>
+                            ) : null}
+                          </div>
+
+                          {(noteSummary || noteDetail) && (
+                            <div className="ic-watch-note">
+                              <span className={isExpanded ? "" : "ic-watch-note-clamp"}>
+                                {isExpanded && noteDetail ? `${noteSummary ? `${noteSummary}｜` : ""}${noteDetail}` : noteSummary || noteDetail}
+                              </span>
+                              {noteDetail && (
+                                <button
+                                  type="button"
+                                  className="ic-inline-link"
+                                  onClick={() =>
+                                    setExpandedWatchIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))
+                                  }
+                                >
+                                  {isExpanded ? t("Weniger", "Hide logic") : t("Details", "Show logic")}
+                                </button>
+                              )}
+                            </div>
                           )}
-                        </div>
-                        <div className="ic-watch-meta">
-                          {timingLabel ? (
-                            <span className="ic-timing-pill">{timingLabel}</span>
-                          ) : (
-                            <span>
-                              {isSellWatch ? t("Verkaufszone", "Sell zone") : t("Buy zone", "Buy zone")}:{" "}
-                              {fmtPx(w.buyLow, w.symbol, w.vehicle)} – {fmtPx(w.buyHigh, w.symbol, w.vehicle)}
-                            </span>
-                          )}
-                          {w.stopLoss ? <span>SL {fmtPx(w.stopLoss, w.symbol, w.vehicle)}</span> : null}
-                          {!w.timingConfig?.maxGapUpPct && w.maxGapUpPct > 0 ? <span>Gap≤+{w.maxGapUpPct}%</span> : null}
-                          {(w.timingConfig?.note || w.reason) && <span className="ic-muted">{w.timingConfig?.note || w.reason}</span>}
                         </div>
                       </div>
-                      {canEdit && (
-                        <div className="ic-row-actions">
-                          <button
-                            type="button"
-                            className={`ic-mini-btn ${isSellWatch ? "is-sell" : "is-buy"}`}
-                            onClick={() => {
-                              setTradePreset(presetFromWatch(w, snapshot));
-                              setTradeModalOpen(true);
-                            }}
-                          >
-                            {isSellWatch ? t("Verkauf buchen", "Log sell") : t("Log buy", "Log buy")}
-                          </button>
-                          {w.status === "watching" || w.status === "triggered" ? (
-                            <button
-                              type="button"
-                              className="ic-icon-btn"
-                              title={t("Heute ignorieren", "Ignore today")}
-                              onClick={() => void handleWatchAction(w, "ignore_today")}
-                            >
-                              <EyeSlash size={14} />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="ic-icon-btn"
-                              title={t("Wieder aktivieren", "Resume")}
-                              onClick={() => void handleWatchAction(w, "resume")}
-                            >
-                              <Eye size={14} />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="ic-icon-btn"
-                            title={t("Löschen", "Delete")}
-                            onClick={() => void handleWatchAction(w, "delete")}
-                          >
-                            <Trash size={14} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Collapsible Closed History Archive (executed / expired) */}
+              {historyWatches.length > 0 && (
+                <div className="ic-watch-archive">
+                  <div className="ic-watch-archive-bar">
+                    <button
+                      type="button"
+                      className="ic-watch-archive-toggle"
+                      onClick={() => setShowWatchHistory((v) => !v)}
+                    >
+                      {showWatchHistory ? <CaretDown size={13} /> : <CaretRight size={13} />}
+                      <span>{t("Verlauf", "History")}</span>
+                      <span className="ic-archive-counts">
+                        {executedHistoryCount > 0 && `${t("Ausgeführt", "Executed")} ${executedHistoryCount}`}
+                        {executedHistoryCount > 0 && expiredHistoryCount > 0 && " · "}
+                        {expiredHistoryCount > 0 && `${t("Abgelaufen", "Expired")} ${expiredHistoryCount}`}
+                      </span>
+                    </button>
+                    {canEdit && showWatchHistory && (
+                      <button
+                        type="button"
+                        className="ic-inline-link is-danger"
+                        disabled={busyKey === "watch:clear_history"}
+                        onClick={() => void handleClearWatchHistory()}
+                      >
+                        {t("Verlauf leeren", "Clear history")}
+                      </button>
+                    )}
+                  </div>
+
+                  {showWatchHistory && (
+                    <div className="ic-watch-history-list">
+                      {historyWatches.map((w) => {
+                        const timingLabel = formatTimingSummary(w.timingConfig, w.symbol, w.vehicle, w.buyLow, w.buyHigh, w.kind);
+                        return (
+                          <div key={w.id} className={`ic-watch-history-row is-${w.status}`}>
+                            <div className="ic-watch-history-left">
+                              <button type="button" className="ic-sym-link" onClick={() => void runInspect(w.symbol, 90)}>
+                                <strong>{w.name || w.symbol}</strong>
+                                <span>{w.symbol}</span>
+                              </button>
+                              <span className="ic-history-kind">{watchKindLabel(w.kind)}</span>
+                              <span className={`ic-status-chip is-${w.status}`}>{watchStatusLabel(w.status)}</span>
+                              {timingLabel && <span className="ic-history-rule">{timingLabel}</span>}
+                            </div>
+                            <div className="ic-watch-history-right">
+                              <span className="ic-history-time">{fmtDateTime(w.updatedAt)}</span>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  className="ic-icon-btn is-subtle-danger"
+                                  title={t("Löschen", "Delete")}
+                                  disabled={busyKey === `watch:${w.id}:delete`}
+                                  onClick={() => void handleWatchAction(w, "delete")}
+                                >
+                                  <Trash size={13} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -2150,10 +2602,19 @@ export function IcWorkspace({
           <aside className="ic-desk-rail">
             <section className="ic-panel">
               <div className="ic-panel-head">
-                <h2>{t("Heutige Handelsaufträge", "Action Orders")}</h2>
-                <span className="ic-muted">{actionOrders.length}</span>
+                <div className="ic-panel-title-group">
+                  <h2>{t("Heutige Handelsaufträge", "Action Orders")}</h2>
+                  {pendingActionOrders.length > 0 && (
+                    <span className="ic-count-pill is-live">{pendingActionOrders.length}</span>
+                  )}
+                </div>
+                {completedActionOrders.length > 0 && (
+                  <span className="ic-muted">
+                    {t("Ausgeführt", "Filled")} {completedActionOrders.length}
+                  </span>
+                )}
               </div>
-              {actionOrders.length === 0 ? (
+              {pendingActionOrders.length === 0 && holdActionOrders.length === 0 && completedActionOrders.length === 0 ? (
                 <div className="ic-panel-empty">
                   <p>
                     {t(
@@ -2164,11 +2625,10 @@ export function IcWorkspace({
                 </div>
               ) : (
                 <div className="ic-orders-list">
-                  {actionOrders.map((o) => {
-                    const doneToday = executedTodaySet.has(o.key);
+                  {pendingActionOrders.map((o) => {
                     const tone = orderActionTone(o);
                     return (
-                      <div key={o.key} className={`ic-order-card ${tone} ${doneToday ? "is-done" : ""}`}>
+                      <div key={o.key} className={`ic-order-card ${tone}`}>
                         <div className="ic-order-head">
                           <span className={`ic-order-badge ${tone}`}>{o.action}</span>
                           <button
@@ -2179,11 +2639,6 @@ export function IcWorkspace({
                             <strong>{o.name}</strong>
                             <span>{o.symbol}</span>
                           </button>
-                          {doneToday && (
-                            <span className="ic-done-pill">
-                              <CheckCircle size={13} weight="fill" /> {t("Ausgeführt", "Filled")}
-                            </span>
-                          )}
                         </div>
                         {o.rotateFromSymbol && (
                           <div className="ic-order-rotate-line">
@@ -2248,6 +2703,80 @@ export function IcWorkspace({
                       </div>
                     );
                   })}
+
+                  {holdActionOrders.length > 0 && (
+                    <div className="ic-orders-subblock">
+                      <div className="ic-orders-subhead">{t("Halten & Beobachten", "Hold & Watch")}</div>
+                      {holdActionOrders.map((o) => (
+                        <div key={o.key} className="ic-order-card is-hold">
+                          <div className="ic-order-head">
+                            <span className="ic-order-badge is-hold">{o.action}</span>
+                            <button
+                              type="button"
+                              className="ic-sym-link"
+                              onClick={() => void runInspect(o.symbol, 90)}
+                            >
+                              <strong>{o.name}</strong>
+                              <span>{o.symbol}</span>
+                            </button>
+                          </div>
+                          {o.timingRule && o.timingRule.watchKind !== "none" && (
+                            <div className="ic-order-timing-line">
+                              <span className="ic-timing-pill">
+                                {formatTimingSummary(o.timingRule, o.symbol, o.vehicle) || o.timingRule.note}
+                              </span>
+                            </div>
+                          )}
+                          {o.plainReason && <p className="ic-order-reason">{o.plainReason}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {completedActionOrders.length > 0 && (
+                    <div className="ic-watch-archive">
+                      <div className="ic-watch-archive-bar">
+                        <button
+                          type="button"
+                          className="ic-watch-archive-toggle"
+                          onClick={() => setShowCompletedOrders((v) => !v)}
+                        >
+                          {showCompletedOrders ? <CaretDown size={13} /> : <CaretRight size={13} />}
+                          <span>
+                            {t("Heute erledigt", "Completed today")} ({completedActionOrders.length})
+                          </span>
+                          {!showCompletedOrders && (
+                            <span className="ic-archive-counts">
+                              {completedActionOrders.map((o) => o.name || o.symbol).join("、")}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                      {showCompletedOrders && (
+                        <div className="ic-completed-orders-list">
+                          {completedActionOrders.map((o) => {
+                            const tone = orderActionTone(o);
+                            return (
+                              <div key={o.key} className="ic-completed-order-row">
+                                <span className={`ic-order-badge ${tone}`}>{o.action}</span>
+                                <button
+                                  type="button"
+                                  className="ic-sym-link"
+                                  onClick={() => void runInspect(o.symbol, 90)}
+                                >
+                                  <strong>{o.name}</strong>
+                                  <span>{o.symbol}</span>
+                                </button>
+                                <span className="ic-done-pill">
+                                  <CheckCircle size={13} weight="fill" /> {t("Ausgeführt", "Filled")}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -2292,6 +2821,7 @@ export function IcWorkspace({
           trackId={activeTrack.id}
           canEdit={canEdit}
           initialReviewId={initialPlace?.review}
+          refreshNonce={refreshNonce}
           onReviewSelect={(reviewId) =>
             onNavigateHash?.({ track: activeTrack.slug, tab: "reviews", review: reviewId })
           }
@@ -2311,19 +2841,21 @@ export function IcWorkspace({
                 <span className="ic-muted">{detail?.runs.length || 0}</span>
               </div>
               <div className="ic-runs-list">
-                {(detail?.runs || []).map((r) => (
+                {(detail?.runs || []).map((r, idx) => (
                   <button
                     key={r.id}
                     type="button"
-                    className={`ic-run-item ${selectedRunId === r.id ? "is-selected" : ""}`}
+                    className={`ic-run-item ${activeRunId === r.id ? "is-selected" : ""}`}
                     onClick={() => {
-                      setSelectedRunId(r.id);
-                      void loadTrackData(activeTrack.id, r.id);
+                      const nextPin = idx === 0 ? null : r.id;
+                      setPinnedRunId(nextPin);
+                      void loadTrackData(activeTrack.id, nextPin);
                     }}
                   >
                     <div className="ic-run-top">
                       <span className={`ic-dot is-${r.status}`} />
                       <span className="ic-run-time">{fmtDateTime(r.createdAt)}</span>
+                      {idx === 0 && <span className="ic-run-latest">{t("Aktuell", "Latest")}</span>}
                       {r.primaryMetric?.value && <span className="ic-run-metric">{r.primaryMetric.value}</span>}
                     </div>
                     <div className="ic-run-headline">{r.headline || t("Lauf ohne Zusammenfassung", "Run snapshot")}</div>
@@ -2333,6 +2865,21 @@ export function IcWorkspace({
             </aside>
 
             <article className="ic-report-pane">
+              {isViewingHistoricalRun && (
+                <div className="ic-hist-run-banner">
+                  <span>{t("Historischer Snapshot", "Viewing historical snapshot")}</span>
+                  <button
+                    type="button"
+                    className="ic-inline-link"
+                    onClick={() => {
+                      setPinnedRunId(null);
+                      void loadTrackData(activeTrack.id, null);
+                    }}
+                  >
+                    {t("Zurück zum neuesten Stand", "Back to latest")}
+                  </button>
+                </div>
+              )}
               {detail?.reportMarkdown ? (
                 <AgentMarkdown text={detail.reportMarkdown} />
               ) : (
@@ -2976,7 +3523,7 @@ export function IcWorkspace({
           }}
           onSaved={(next) => {
             setSnapshot(next);
-            void loadTrackData(activeTrack.id, selectedRunId);
+            void loadTrackData(activeTrack.id, tab === "briefings" ? pinnedRunId : null);
           }}
           notify={notify}
         />

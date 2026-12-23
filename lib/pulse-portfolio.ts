@@ -1374,6 +1374,16 @@ export async function updatePulsePortfolioPosition(
         nowMs,
       );
       await recomputePortfolioInTx(track.id, track.workspace_id, nowMs);
+      if (targetQty <= 0.0001) {
+        await run(
+          `UPDATE pulse_portfolio_watches
+           SET status='executed', updated_at=?
+           WHERE track_id=? AND symbol=? AND kind IN ('sell_timing','stop_loss','take_profit') AND status IN ('watching','triggered')`,
+          nowMs,
+          track.id,
+          sym,
+        );
+      }
     } else if (!existing) {
       throw new HttpError(404, ct("Position nicht gefunden.", "Position not found."));
     }
@@ -1596,7 +1606,7 @@ const watchActionSchema = z.object({
   slug: z.string().trim().min(1).max(64).optional(),
   watchId: uuid.optional(),
   symbol: z.string().trim().max(20).optional(),
-  action: z.enum(["ignore_today", "resume", "pause", "delete", "mark_triggered", "mark_expired"]),
+  action: z.enum(["ignore_today", "resume", "pause", "delete", "mark_triggered", "mark_expired", "clear_history"]),
   triggerPrice: z.number().finite().positive().optional(),
 });
 
@@ -1610,6 +1620,14 @@ export async function actOnPulsePortfolioWatch(
   const todayCST = shanghaiDateString(nowMs);
 
   await transaction(async () => {
+    if (input.action === "clear_history") {
+      await run(
+        "DELETE FROM pulse_portfolio_watches WHERE track_id=? AND status IN ('executed','expired')",
+        track.id,
+      );
+      return;
+    }
+
     let targets: WatchRow[] = [];
     if (input.watchId) {
       const row = await one<WatchRow>(

@@ -1132,3 +1132,64 @@ test("Pulse Portfolio Reviews archive: idempotent upsert by date+kind, compact l
   const afterDel = await listPulsePortfolioReviews(owner, { workspaceId: wid, trackId: r.track.id });
   assert.equal(afterDel.total, 1);
 });
+
+test("Watch clear_history removes only executed/expired watches and calibrateQty=0 auto-executes sell_timing watches", async () => {
+  const {
+    initPulsePortfolio,
+    upsertPulsePortfolioWatches,
+    actOnPulsePortfolioWatch,
+    updatePulsePortfolioPosition,
+  } = await import("../lib/pulse-portfolio");
+
+  const owner = await makeUser("watch-history-owner");
+  const wid = await createWorkspace(owner.id, "Watch History Workspace");
+  const { token } = await createPulseToken(owner, { workspaceId: wid, name: "watch-bot", days: 30 });
+  const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+
+  const r = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    { slug: "a-share-ic", name: "A股投委会", status: "ok", headline: "ready", portfolioEnabled: true },
+  );
+
+  await initPulsePortfolio(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      cashBalance: 20000,
+      holdings: [{ symbol: "600001", name: "样本股票A", quantity: 100, avgCost: 10 }],
+    },
+  );
+
+  await upsertPulsePortfolioWatches(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      watches: [
+        { symbol: "600001", name: "样本股票A", kind: "sell_timing", source: "ic", status: "watching", buyLow: 11, buyHigh: 12 },
+        { symbol: "600002", name: "样本股票B", kind: "buy_dip", source: "ic", status: "watching", buyLow: 20, buyHigh: 21 },
+        { symbol: "600003", name: "样本股票C", kind: "buy_dip", source: "ic", status: "expired", buyLow: 15, buyHigh: 16 },
+        { symbol: "600004", name: "样本股票D", kind: "buy_dip", source: "manual", status: "paused", buyLow: 30, buyHigh: 31 },
+      ],
+    },
+  );
+
+  // Calibrating position to 0 shares auto-closes sell_timing watch as executed
+  const afterCalZero = await updatePulsePortfolioPosition(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId: r.track.id, symbol: "600001", calibrateQty: 0, calibrateAvgCost: 0 },
+  );
+  const closedSellWatch = afterCalZero.watches.find((w) => w.symbol === "600001" && w.kind === "sell_timing");
+  assert.equal(closedSellWatch?.status, "executed");
+
+  // clear_history deletes only executed + expired watches, keeping watching + paused intact
+  const afterClear = await actOnPulsePortfolioWatch(
+    { kind: "user", user: owner },
+    { workspaceId: wid, trackId: r.track.id, action: "clear_history" },
+  );
+  assert.equal(afterClear.watches.length, 2);
+  assert.deepEqual(
+    afterClear.watches.map((w) => `${w.symbol}:${w.status}`).sort(),
+    ["600002:watching", "600004:paused"],
+  );
+});

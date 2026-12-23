@@ -30,6 +30,13 @@ const FRAGMENTS: [string, string | null][] = [
   [`tags/${ID}`, "list"],
   [`collection/${ID}`, "list"],
   [`library/${ID}`, "list"],
+  ["ic", "list"],
+  ["ic?track=a-share-ic&tab=reviews", "list"],
+  ["iceman", null],
+  ["agents", "list"],
+  ["agents?task=abc", "list"],
+  ["drive", "list"],
+  ["drive?folder=abc", "list"],
 ];
 
 function runScript(fragment: string) {

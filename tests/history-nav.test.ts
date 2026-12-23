@@ -31,7 +31,11 @@ test("places: pages with their record, screens, settings sections – not quick 
   assert.equal(stepOf("admin/users"), "settings/instance/users");
   assert.equal(stepOf(`collection/${B}`), `collection/${B}`);
   assert.equal(stepOf(`tags/${B}`), `tags/${B}`);
-  for (const screen of ["inbox", "tasks", "tags", "graph", "media", "trash"]) assert.equal(stepOf(screen), screen);
+  for (const screen of ["inbox", "tasks", "tags", "graph", "media", "trash", "ic", "agents", "drive"]) assert.equal(stepOf(screen), screen);
+  assert.equal(stepOf("#ic?track=a-share-ic&tab=reviews"), "ic?track=a-share-ic&tab=reviews");
+  assert.equal(stepOf("ic?track=a-share-ic&tab=desk"), "ic?track=a-share-ic");
+  assert.equal(stepOf("agents?task=abc"), "agents?task=abc");
+  assert.equal(stepOf("drive?folder=123&view=starred"), "drive?folder=123&view=starred");
   for (const none of ["search", "new", "capture", "page=nope", `workspace=${A}`, "main-content"]) assert.equal(stepOf(none), null, none);
 });
 
