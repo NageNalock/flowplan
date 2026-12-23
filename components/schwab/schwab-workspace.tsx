@@ -24,14 +24,17 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../ui";
-import type {
-  SchwabEventsResponse,
-  SchwabMode,
-  SchwabOrdersResponse,
-  SchwabOverview,
-  SchwabPlace,
-  SchwabReviewsResponse,
-  SchwabTab,
+import {
+  formatFunnelStepDetail,
+  formatPutGateLabel,
+  isPutDisabledByWeight,
+  type SchwabEventsResponse,
+  type SchwabMode,
+  type SchwabOrdersResponse,
+  type SchwabOverview,
+  type SchwabPlace,
+  type SchwabReviewsResponse,
+  type SchwabTab,
 } from "@/lib/schwab-shared";
 
 function fmtUsd(v: number | null | undefined, digits = 2): string {
@@ -429,6 +432,7 @@ export function SchwabWorkspace({
   const rec = overview?.reconcile;
   const paper = overview?.paper_comparison;
   const scopes = overview?.session_health?.scopes;
+  const putDisabled = isPutDisabledByWeight(strat);
 
   const equityDelta =
     acct?.equity !== null && acct?.equity !== undefined && acct?.opening_equity
@@ -679,7 +683,12 @@ export function SchwabWorkspace({
           </div>
           <div className="schwab-kpi-value schwab-mono">{fmtUsd(strat?.daily_budget, 0)}</div>
           <div className="schwab-kpi-sub schwab-mono">
-            Put {fmtUsd(strat?.put_budget, 0)} · 1张保底上限 {fmtUsd(strat?.floor_budget, 0)} · 波动 {strat?.vol_mult?.toFixed(2) ?? "1.00"}×
+            {putDisabled ? (
+              <>Put 已停用 (档位 {strat?.weight_step} &lt; 10)</>
+            ) : (
+              <>Put {fmtUsd(strat?.put_budget, 0)}</>
+            )}{" "}
+            · 1张保底上限 {fmtUsd(strat?.floor_budget, 0)} · 波动 {strat?.vol_mult?.toFixed(2) ?? "1.00"}×
           </div>
         </div>
 
@@ -833,6 +842,29 @@ export function SchwabWorkspace({
                         <div className="schwab-or-spot" style={{ left: `${orRuler.spotPct}%` }} title={`SPY ${fmtUsd(mkt?.spy_price)}`} />
                       )}
                     </div>
+                    <div className="schwab-or-legend">
+                      <span className="schwab-or-legend-item">
+                        <i className="schwab-or-swatch is-spot" aria-hidden="true" />
+                        现价
+                      </span>
+                      <span className="schwab-or-legend-item">
+                        <i className="schwab-or-swatch is-vwap" aria-hidden="true" />
+                        VWAP
+                      </span>
+                      <span className="schwab-or-legend-item">
+                        <i className="schwab-or-swatch is-band" aria-hidden="true" />
+                        开盘区间
+                      </span>
+                      <span className="schwab-or-legend-dir">
+                        {putDisabled && strat?.above_sma20
+                          ? "仅看 Call ↑"
+                          : putDisabled && !strat?.above_sma20
+                            ? "双边停用"
+                            : !strat?.above_sma20
+                              ? "仅看 Put ↓"
+                              : "双向监测"}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -857,7 +889,7 @@ export function SchwabWorkspace({
                         <span className="schwab-funnel-label">{step.label}</span>
                         <span className={`schwab-step-pill is-${step.status}`}>{step.status.toUpperCase()}</span>
                       </div>
-                      <div className="schwab-funnel-detail">{step.detail}</div>
+                      <div className="schwab-funnel-detail">{formatFunnelStepDetail(step, strat)}</div>
                     </div>
                   </li>
                 ))}
@@ -905,7 +937,10 @@ export function SchwabWorkspace({
                       <div><dt>账户净值</dt><dd>{fmtUsd(acct?.equity)}</dd></div>
                       <div><dt>今日盈亏</dt><dd>{fmtSignedUsd(overview?.today?.total_pnl || 0)}</dd></div>
                       <div><dt>当前持仓</dt><dd>{pos ? `${pos.qty}× ${pos.right}` : "空仓"}</dd></div>
-                      <div><dt>Put 权重</dt><dd>{strat?.put_weight_pct !== null && strat?.put_weight_pct !== undefined ? `${strat.put_weight_pct}%` : "待锁定"}</dd></div>
+                      <div>
+                        <dt>Put 权重</dt>
+                        <dd className={putDisabled ? "schwab-muted" : ""}>{formatPutGateLabel(strat)}</dd>
+                      </div>
                       <div><dt>波动系数</dt><dd>{strat?.vol_mult?.toFixed(3) ?? "—"}</dd></div>
                     </dl>
                   </div>

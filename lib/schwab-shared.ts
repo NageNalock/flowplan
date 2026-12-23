@@ -28,6 +28,47 @@ export function schwabHashUrl(place?: SchwabPlace): string {
   return `schwab?tab=${encodeURIComponent(place.tab)}`;
 }
 
+export function isPutDisabledByWeight(
+  strategy?: { or_locked?: boolean; weight_step?: number | null } | null,
+): boolean {
+  return Boolean(
+    strategy?.or_locked &&
+      strategy.weight_step !== null &&
+      strategy.weight_step !== undefined &&
+      strategy.weight_step < 10,
+  );
+}
+
+export function formatPutGateLabel(
+  strategy?: { or_locked?: boolean; weight_step?: number | null; put_weight_pct?: number | null } | null,
+): string {
+  if (!strategy?.or_locked || strategy.weight_step === null || strategy.weight_step === undefined) {
+    return "待锁定";
+  }
+  if (strategy.weight_step < 10) {
+    return `Put 已停用 (档位 ${strategy.weight_step} < 10)`;
+  }
+  const pct = strategy.put_weight_pct && strategy.put_weight_pct > 0
+    ? strategy.put_weight_pct
+    : Math.max(75, strategy.weight_step * 5);
+  return `${pct}% (档位 ${strategy.weight_step}/20)`;
+}
+
+export function formatFunnelStepDetail(
+  step: SchwabFunnelStep,
+  strategy?: { or_locked?: boolean; weight_step?: number | null } | null,
+): string {
+  if (!strategy || !isPutDisabledByWeight(strategy)) return step.detail;
+  const tag = `Put 已停用 (档位 ${strategy.weight_step} < 10)`;
+  if (step.id === "opening_range") {
+    return step.detail.replace(/Put\s*权重\s*\d+%(?:\s*\([^)]*\))?/, tag);
+  }
+  if (step.id === "sizing") {
+    return step.detail.replace(/Put\s*\$[\d,.]+/, tag);
+  }
+  return step.detail;
+}
+
 export type SchwabMode = "PAUSED" | "LIVE" | "HALTED";
 
 export interface SchwabRiskConfig {
@@ -182,6 +223,7 @@ export interface SchwabOverview {
     opening_bps: number | null;
     weight_step: number | null;
     last_weight_step: number;
+    put_enabled?: boolean | null;
     put_weight_pct: number | null;
     or_locked: boolean;
     or_high: number | null;

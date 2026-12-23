@@ -55080,11 +55080,11 @@ td > span > .required-missing:only-child {
 }
 
 .schwab-or-ruler {
-  min-width: 260px;
-  flex: 0 1 360px;
+  min-width: 280px;
+  flex: 0 1 420px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .schwab-or-labels {
@@ -55127,6 +55127,55 @@ td > span > .required-missing:only-child {
   background: var(--blue);
   border: 2px solid var(--bg);
   transform: translate(-50%, -50%);
+}
+
+.schwab-or-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.schwab-or-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.schwab-or-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.schwab-or-swatch.is-spot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.schwab-or-swatch.is-vwap {
+  width: 2.5px;
+  height: 10px;
+  border-radius: 1px;
+  background: #d97706;
+}
+
+.schwab-or-swatch.is-band {
+  width: 14px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(59, 63, 216, 0.32);
+  border: 1px solid rgba(59, 63, 216, 0.45);
+}
+
+.schwab-or-legend-dir {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--secondary);
 }
 
 /* 7-Stage Decision Funnel */
