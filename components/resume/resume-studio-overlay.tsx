@@ -64,11 +64,13 @@ import {
   downloadTextFile,
   loadLocalActiveId,
   loadLocalResumes,
+  normalizeResume,
   parseImportedBackup,
   resumeToMarkdownArchive,
   saveLocalResumes,
   wipeLocalResumeStorage,
 } from "@/lib/resume-studio-storage";
+import { api } from "@/components/ui";
 import { RenderAtomicBlock, SingleColumnPage, TwoColumnSheet } from "./resume-sheet";
 import { ResumeEditor } from "./resume-editor";
 
@@ -126,12 +128,28 @@ function packPages(
   return { pages, totalContinuousHeight };
 }
 
-export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
+type VaultPayload = {
+  resumes?: ResumeDocument[];
+  activeId?: string;
+};
+
+export function ResumeStudioOverlay({
+  workspaceId,
+  privacyToken,
+  onClose,
+  onSessionExpired,
+}: {
+  workspaceId: string;
+  privacyToken: string;
+  onClose: () => void;
+  onSessionExpired?: () => void;
+}) {
   const initialDoc = useMemo(() => createSampleResume(), []);
 
   const [resumes, setResumes] = useState<ResumeDocument[]>([initialDoc]);
   const [activeId, setActiveId] = useState<string>(initialDoc.id);
-  const [hasSavedLocally, setHasSavedLocally] = useState(false);
+  const [syncState, setSyncState] = useState<"loading" | "idle" | "saving" | "synced" | "error">("loading");
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(0);
 
   const [past, setPast] = useState<ResumeDocument[]>([]);
   const [future, setFuture] = useState<ResumeDocument[]>([]);
@@ -173,6 +191,7 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
   });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{ resumes: ResumeDocument[]; activeId: string } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const splitRef = useRef<HTMLDivElement | null>(null);
@@ -197,33 +216,128 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
     }, 4500);
   }, []);
 
-  const scheduleSave = useCallback((nextResumes: ResumeDocument[], nextActiveId: string) => {
-    setHasSavedLocally(true);
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      void saveLocalResumes(nextResumes, nextActiveId);
-    }, 250);
-  }, []);
+  const pushToCloud = useCallback(
+    async (nextResumes: ResumeDocument[], nextActiveId: string) => {
+      pendingSaveRef.current = null;
+      setSyncState("saving");
+      try {
+        const res = await api<{ ok: true; revision: number; updatedAt: number }>(
+          "/api/privacy/vault",
+          {
+            workspaceId,
+            capability: "resume",
+            payload: { resumes: nextResumes, activeId: nextActiveId },
+          },
+          { "X-Privacy-Token": privacyToken },
+        );
+        setLastSyncedAt(res.updatedAt || Date.now());
+        setSyncState("synced");
+        void saveLocalResumes(nextResumes, nextActiveId);
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 403 && onSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setSyncState("error");
+        void saveLocalResumes(nextResumes, nextActiveId);
+        showToast("云端同步失败，已暂存本机，可点击状态重试");
+      }
+    },
+    [workspaceId, privacyToken, onSessionExpired, showToast],
+  );
 
-  // 1. Lazy read from browser storage ONLY when opened (zero write if never edited before!)
+  const scheduleSave = useCallback(
+    (nextResumes: ResumeDocument[], nextActiveId: string) => {
+      pendingSaveRef.current = { resumes: nextResumes, activeId: nextActiveId };
+      setSyncState("saving");
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        void pushToCloud(nextResumes, nextActiveId);
+      }, 500);
+    },
+    [pushToCloud],
+  );
+
+  const handleCloseSafely = useCallback(() => {
+    if (pendingSaveRef.current) {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      const pending = pendingSaveRef.current;
+      pendingSaveRef.current = null;
+      void api(
+        "/api/privacy/vault",
+        { workspaceId, capability: "resume", payload: pending },
+        { "X-Privacy-Token": privacyToken },
+      ).catch(() => {});
+      void saveLocalResumes(pending.resumes, pending.activeId);
+    }
+    onClose();
+  }, [workspaceId, privacyToken, onClose]);
+
+  const pullFromCloud = useCallback(
+    async (allowLocalMigration: boolean, silent = true) => {
+      setSyncState("loading");
+      try {
+        const qs = new URLSearchParams({ workspaceId, capability: "resume" }).toString();
+        const remote = await api<{
+          exists: boolean;
+          payload: VaultPayload | null;
+          revision: number;
+          updatedAt: number;
+        }>(`/api/privacy/vault?${qs}`, undefined, { "X-Privacy-Token": privacyToken });
+
+        if (remote.exists && Array.isArray(remote.payload?.resumes) && remote.payload.resumes.length > 0) {
+          const normalized = remote.payload.resumes.map((r) => normalizeResume(r));
+          const target =
+            normalized.find((r) => r.id === remote.payload?.activeId) || normalized[0];
+          const firstItem =
+            target.sections.find((s) => s.type === "timeline" && s.items?.length)?.items?.[0]?.id ?? null;
+          setResumes(normalized);
+          setActiveId(target.id);
+          setTitleDraft(target.title);
+          setExpandedItemId(firstItem);
+          setLastSyncedAt(remote.updatedAt || target.updatedAt);
+          setSyncState("synced");
+          if (!silent) showToast("已拉取最新云端简历");
+          return;
+        }
+
+        if (allowLocalMigration) {
+          const localLoaded = await loadLocalResumes();
+          if (localLoaded.length > 0) {
+            const savedActive = loadLocalActiveId();
+            const target = localLoaded.find((r) => r.id === savedActive) || localLoaded[0];
+            const firstItem =
+              target.sections.find((s) => s.type === "timeline" && s.items?.length)?.items?.[0]?.id ?? null;
+            setResumes(localLoaded);
+            setActiveId(target.id);
+            setTitleDraft(target.title);
+            setExpandedItemId(firstItem);
+            void pushToCloud(localLoaded, target.id);
+            showToast("已将本机草稿自动同步至你的服务器");
+            return;
+          }
+        }
+
+        setSyncState("idle");
+        if (!silent) showToast("云端暂无保存的简历，修改后将自动同步");
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 403 && onSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setSyncState("error");
+        if (!silent) showToast("拉取云端数据失败，请检查网络连接");
+      }
+    },
+    [workspaceId, privacyToken, onSessionExpired, pushToCloud, showToast],
+  );
+
+  // 1. Load encrypted resume data from owner's private server on open
   useEffect(() => {
-    let alive = true;
-    void loadLocalResumes().then((loaded) => {
-      if (!alive || loaded.length === 0) return;
-      const savedActive = loadLocalActiveId();
-      const target = loaded.find((r) => r.id === savedActive) || loaded[0];
-      const firstItem =
-        target.sections.find((s) => s.type === "timeline" && s.items?.length)?.items?.[0]?.id ?? null;
-      setResumes(loaded);
-      setActiveId(target.id);
-      setTitleDraft(target.title);
-      setExpandedItemId(firstItem);
-      setHasSavedLocally(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+    void pullFromCloud(true, true);
+  }, [pullFromCloud]);
 
   // 2. Mount isolated print lifecycle (body.rs-active + dynamic @page margin:0) ONLY while open!
   useEffect(() => {
@@ -740,8 +854,17 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const handleWipeLocalData = async () => {
+  const handleWipeAllData = async () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    try {
+      await api<{ ok: true }>(
+        "/api/privacy/vault/clear",
+        { workspaceId, capability: "resume" },
+        { "X-Privacy-Token": privacyToken },
+      );
+    } catch {
+      // still clear local cache
+    }
     await wipeLocalResumeStorage();
     const fresh = createSampleResume();
     setResumes([fresh]);
@@ -749,9 +872,10 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
     setPast([]);
     setFuture([]);
     setExpandedItemId("work_1");
-    setHasSavedLocally(false);
+    setLastSyncedAt(0);
+    setSyncState("idle");
     setOpenPop(null);
-    showToast("已彻底清除本机浏览器缓存（0 字节残留）");
+    showToast("已彻底清除服务器与本机简历数据");
   };
 
   const togglePop = (key: PopoverKey) => {
@@ -777,8 +901,8 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               className="rs-btn"
-              onClick={onClose}
-              title="返回 Flowplan（快捷键 Cmd/Ctrl + Option + Shift + R）"
+              onClick={handleCloseSafely}
+              title="返回 Flowplan"
             >
               <ArrowLeft size={15} />
               <span className="rs-hide-md">返回</span>
@@ -949,9 +1073,44 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
               </button>
             )}
 
-            <span className="rs-saved-tag rs-hide-lg">
-              {hasSavedLocally ? `已存本机 ${formatTime(resume.updatedAt)}` : "内存预览态"}
-            </span>
+            <button
+              type="button"
+              className="rs-saved-tag rs-hide-lg"
+              style={{
+                border: 0,
+                background: "transparent",
+                cursor: "pointer",
+                padding: "2px 4px",
+                color:
+                  syncState === "error"
+                    ? "#f87171"
+                    : syncState === "synced"
+                      ? "#34d399"
+                      : undefined,
+              }}
+              onClick={() => {
+                if (syncState === "error") {
+                  void pushToCloud(resumes, activeId);
+                } else {
+                  void pullFromCloud(false, false);
+                }
+              }}
+              title={
+                syncState === "error"
+                  ? "点击重试同步到服务器"
+                  : "已开启加密在线同步，点击从服务器刷新最新版本"
+              }
+            >
+              {syncState === "loading"
+                ? "拉取云端…"
+                : syncState === "saving"
+                  ? "同步中…"
+                  : syncState === "synced"
+                    ? `已同步 ${formatTime(lastSyncedAt || resume.updatedAt)}`
+                    : syncState === "error"
+                      ? "同步失败 · 点此重试"
+                      : "未修改"}
+            </button>
 
             <button
               type="button"
@@ -1580,15 +1739,28 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
                     </span>
                   </button>
 
+                  <button
+                    type="button"
+                    className="rs-menu-item"
+                    onClick={() => {
+                      setOpenPop(null);
+                      void pullFromCloud(false, false);
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <ArrowClockwise size={14} color="#34d399" /> 立即从云端刷新
+                    </span>
+                  </button>
+
                   <div className="rs-menu-sep" />
 
                   <button
                     type="button"
                     className="rs-menu-item rs-danger"
-                    onClick={() => void handleWipeLocalData()}
+                    onClick={() => void handleWipeAllData()}
                   >
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <Broom size={14} /> 清除本机浏览器缓存
+                      <Broom size={14} /> 清除云端与本机数据
                     </span>
                   </button>
                 </div>
@@ -1723,7 +1895,7 @@ export function ResumeStudioOverlay({ onClose }: { onClose: () => void }) {
             {/* Dedicated Non-Overlapping Bottom Status & Zoom Bar */}
             <div className="rs-bottom-bar">
               <span className="rs-hide-md" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                单击纸张任意模块或经历，左侧自动展开定位 · 仅存于本机，不同步至 Flowplan 服务器
+                单击纸张任意模块或经历，左侧自动展开定位 · 加密在线同步至你的 Flowplan 私人服务器
               </span>
 
               <div className="rs-bottom-controls">

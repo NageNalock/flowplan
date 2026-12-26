@@ -92,7 +92,7 @@ export function PrivacyUnlockDialog({
   open: boolean;
   workspaceId: string;
   onClose: () => void;
-  onUnlocked: () => void;
+  onUnlocked: (token: string) => void;
 }) {
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -132,12 +132,12 @@ export function PrivacyUnlockDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await api<{ ok: true }>("/api/privacy/verify", {
+      const res = await api<{ ok: true; token: string }>("/api/privacy/verify", {
         workspaceId,
         password,
       });
       setPassword("");
-      onUnlocked();
+      onUnlocked(res.token);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "验证失败，请重试";
       setError(msg);

@@ -41,7 +41,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 151;
+export const SCHEMA_VERSION = 152;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -1737,6 +1737,10 @@ function migrate(d: DatabaseSync) {
   // historical run snapshots, alert Ack/Snooze states, and narrow-scope
   // ingest tokens (fpp_…).
   migratePulse(d);
+  // Schema 152 – Owner-only encrypted Privacy Capabilities Vault (lib/privacy-auth.ts):
+  // online multi-device sync for password-gated private tools (e.g. Resume Studio)
+  // without creating visible Flowplan pages or search index entries.
+  migratePrivacyVault(d);
   // A database from a newer version keeps its number.
   if (Number((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < SCHEMA_VERSION)
     d.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
@@ -3886,4 +3890,17 @@ export function onTransactionRollback(cleanup: () => void) {
   const scope = currentTx();
   if (!scope) throw new Error("No active transaction");
   (scope.root.rollback ??= []).push(cleanup);
+}
+
+// Schema 152 – Owner-only encrypted Privacy Capabilities Vault (lib/privacy-auth.ts).
+export function migratePrivacyVault(d: DatabaseSync) {
+  d.exec(`CREATE TABLE IF NOT EXISTS privacy_vault_items(
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    capability TEXT NOT NULL,
+    payload_enc TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(workspace_id, user_id, capability)
+  );`);
 }

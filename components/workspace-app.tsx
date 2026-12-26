@@ -630,7 +630,7 @@ export default function WorkspaceApp({
     [icPlace, setIcPlace] = useState<IcPlace | null>(null),
     [schwabPlace, setSchwabPlace] = useState<SchwabPlace | null>(null),
     // Owner-only "隐私能力" (Private Capabilities): locked by default in memory, unlocked via password switch.
-    [privacyUnlocked, setPrivacyUnlocked] = useState(false),
+    [privacyToken, setPrivacyToken] = useState<string | null>(null),
     [privacyModalOpen, setPrivacyModalOpen] = useState(false),
     [activeCapability, setActiveCapability] = useState<PrivateCapabilityId | null>(null),
     // The placeholder drawn with the server's start page for a reload on
@@ -1032,11 +1032,12 @@ export default function WorkspaceApp({
     presentingRef = useRef(false),
     privacyOverlayRef = useRef(false);
   const canAccessPrivacy = boot.workspace.role === "owner" && !boot.workspace.guest && !boot.user.demo;
+  const privacyUnlocked = Boolean(privacyToken);
   wideRef.current = wide;
   presentingRef.current = !!presenting;
   privacyOverlayRef.current = privacyModalOpen || activeCapability !== null;
   useEffect(() => {
-    setPrivacyUnlocked(false);
+    setPrivacyToken(null);
     setPrivacyModalOpen(false);
     setActiveCapability(null);
   }, [boot.workspace.id, canAccessPrivacy]);
@@ -2341,7 +2342,7 @@ export default function WorkspaceApp({
       // Nothing of this person stays in the tab's cache.
       clearAppCache();
       clearPlaceholders();
-      setPrivacyUnlocked(false);
+      setPrivacyToken(null);
       setPrivacyModalOpen(false);
       setActiveCapability(null);
       setSignedOut(true);
@@ -5501,7 +5502,7 @@ export default function WorkspaceApp({
               activeCapability={activeCapability}
               onRequestUnlock={() => setPrivacyModalOpen(true)}
               onLock={() => {
-                setPrivacyUnlocked(false);
+                setPrivacyToken(null);
                 setActiveCapability(null);
                 notify("隐私能力已锁定隐藏");
               }}
@@ -5525,7 +5526,7 @@ export default function WorkspaceApp({
                 activeCapability={activeCapability}
                 onRequestUnlock={() => setPrivacyModalOpen(true)}
                 onLock={() => {
-                  setPrivacyUnlocked(false);
+                  setPrivacyToken(null);
                   setActiveCapability(null);
                   notify("隐私能力已锁定隐藏");
                 }}
@@ -8240,15 +8241,25 @@ export default function WorkspaceApp({
         open={privacyModalOpen}
         workspaceId={boot.workspace.id}
         onClose={() => setPrivacyModalOpen(false)}
-        onUnlocked={() => {
+        onUnlocked={(token) => {
           setPrivacyModalOpen(false);
-          setPrivacyUnlocked(true);
+          setPrivacyToken(token);
           notify("隐私能力已解锁");
         }}
       />
     )}
-    {canAccessPrivacy && privacyUnlocked && activeCapability === "resume" && (
-      <ResumeStudioOverlay onClose={() => setActiveCapability(null)} />
+    {canAccessPrivacy && privacyToken && activeCapability === "resume" && (
+      <ResumeStudioOverlay
+        workspaceId={boot.workspace.id}
+        privacyToken={privacyToken}
+        onClose={() => setActiveCapability(null)}
+        onSessionExpired={() => {
+          setActiveCapability(null);
+          setPrivacyToken(null);
+          setPrivacyModalOpen(true);
+          notifyError("隐私解锁会话已过期，请重新输入密码");
+        }}
+      />
     )}
     </DatabaseLabelsContext.Provider>
     </TagOptionsContext.Provider>

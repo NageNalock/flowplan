@@ -8,7 +8,7 @@ import {
   parseResumeMarkdown,
 } from "../lib/resume-studio-core";
 import { PRIVATE_CAPABILITIES } from "../lib/privacy-capabilities";
-import { verifyPrivacyAccess } from "../lib/privacy-auth";
+import { issuePrivacyToken, validatePrivacyToken, verifyPrivacyAccess } from "../lib/privacy-auth";
 import type { Identity } from "../lib/types";
 
 test("parseResumeMarkdown supports mixed paragraphs, bullets, bold, code, and safe links", () => {
@@ -70,15 +70,26 @@ test("PRIVATE_CAPABILITIES exposes resume capability with unique ids", () => {
 });
 
 test("verifyPrivacyAccess blocks demo users and API token callers", async () => {
+  const validWid = "11111111-1111-4111-8111-111111111111";
   const demoUser = { id: "u1", name: "Demo", email: "d@example.com", demo: true } as unknown as Identity;
   await assert.rejects(
-    () => verifyPrivacyAccess(demoUser, { workspaceId: "00000000-0000-0000-0000-000000000001", password: "secret" }),
+    () => verifyPrivacyAccess(demoUser, { workspaceId: validWid, password: "secret" }),
     /演示账户/,
   );
 
   const tokenUser = { id: "u2", name: "Bot", email: "b@example.com", apiScope: "write" } as unknown as Identity;
   await assert.rejects(
-    () => verifyPrivacyAccess(tokenUser, { workspaceId: "00000000-0000-0000-0000-000000000001", password: "secret" }),
+    () => verifyPrivacyAccess(tokenUser, { workspaceId: validWid, password: "secret" }),
     /API Token/,
   );
+});
+
+test("issuePrivacyToken and validatePrivacyToken enforce userId and workspaceId binding", () => {
+  const uid = "user-owner-1";
+  const wid = "11111111-1111-4111-8111-111111111111";
+  const { token } = issuePrivacyToken(uid, wid);
+  assert.equal(validatePrivacyToken(token, uid, wid), true);
+  assert.equal(validatePrivacyToken(token, "other-user", wid), false);
+  assert.equal(validatePrivacyToken(token, uid, "22222222-2222-4222-8222-222222222222"), false);
+  assert.equal(validatePrivacyToken(`${token}tampered`, uid, wid), false);
 });

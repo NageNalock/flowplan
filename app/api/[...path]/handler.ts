@@ -256,7 +256,12 @@ import {
   postSchwabAction,
   updateSchwabRisk,
 } from "@/lib/schwab-live";
-import { verifyPrivacyAccess } from "@/lib/privacy-auth";
+import {
+  clearPrivacyVaultItem,
+  getPrivacyVaultItem,
+  savePrivacyVaultItem,
+  verifyPrivacyAccess,
+} from "@/lib/privacy-auth";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -675,6 +680,17 @@ async function handleGET(
       if (path[1] === "collectors") {
         return NextResponse.json(listPulseCollectors(user), noStore);
       }
+    }
+    // Owner-only encrypted Privacy Capabilities Vault read endpoint.
+    if (path.length === 2 && path[0] === "privacy" && path[1] === "vault") {
+      return NextResponse.json(
+        await getPrivacyVaultItem(user, {
+          workspaceId: url.searchParams.get("workspaceId") || "",
+          capability: url.searchParams.get("capability") || "",
+          token: req.headers.get("x-privacy-token"),
+        }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
     // Isolated Schwab Live Options Trading Desk (#schwab) read endpoints.
     if (path.length === 2 && path[0] === "schwab") {
@@ -2364,11 +2380,24 @@ async function handlePOST(
         return NextResponse.json(await postSchwabAction(user, path[1], body), noStore);
       }
     }
-    // Owner-only password verification to unlock in-memory "隐私能力" (Private Capabilities).
-    if (path.length === 2 && path[0] === "privacy" && path[1] === "verify") {
-      return NextResponse.json(await verifyPrivacyAccess(user, await req.json()), {
-        headers: { "Cache-Control": "no-store" },
-      });
+    // Owner-only password verification & encrypted online sync for "隐私能力" (Private Capabilities).
+    if (path[0] === "privacy") {
+      const noStore = { headers: { "Cache-Control": "no-store" } };
+      if (path.length === 2 && path[1] === "verify") {
+        return NextResponse.json(await verifyPrivacyAccess(user, await req.json()), noStore);
+      }
+      if (path.length === 2 && path[1] === "vault") {
+        return NextResponse.json(
+          await savePrivacyVaultItem(user, await req.json(), req.headers.get("x-privacy-token")),
+          noStore,
+        );
+      }
+      if (path.length === 3 && path[1] === "vault" && path[2] === "clear") {
+        return NextResponse.json(
+          await clearPrivacyVaultItem(user, await req.json(), req.headers.get("x-privacy-token")),
+          noStore,
+        );
+      }
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")
