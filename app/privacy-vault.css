@@ -1,0 +1,251 @@
+/* =========================================================
+   Privacy Capabilities ("隐私能力") Sidebar Switch & Modal
+   ========================================================= */
+
+.privacy-vault-box {
+  padding: 6px 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.privacy-vault-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.privacy-vault-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.privacy-vault-row.unlocked {
+  color: var(--text);
+}
+
+.privacy-vault-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.privacy-vault-switch {
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--border);
+  position: relative;
+  flex-shrink: 0;
+  transition: background-color 150ms ease;
+}
+
+.privacy-vault-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 150ms ease;
+}
+
+.privacy-vault-switch.on {
+  background: var(--blue, #2563eb);
+}
+
+.privacy-vault-switch.on::after {
+  transform: translateX(13px);
+}
+
+.privacy-vault-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 4px 10px;
+}
+
+.privacy-cap-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.privacy-cap-btn:hover {
+  background: var(--hover);
+}
+
+.privacy-cap-btn.active {
+  background: var(--blue-light, rgba(37, 99, 235, 0.12));
+  color: var(--blue, #2563eb);
+  font-weight: 600;
+}
+
+/* Unlock Password Modal */
+.privacy-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.privacy-modal-card {
+  width: 100%;
+  max-width: 380px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.privacy-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.privacy-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.privacy-modal-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--secondary);
+}
+
+.privacy-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.privacy-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 36px 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13.5px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.privacy-input:focus {
+  border-color: var(--blue, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.privacy-input-eye {
+  position: absolute;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.privacy-input-eye:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.privacy-modal-error {
+  margin: 0;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.privacy-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.privacy-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.privacy-btn:hover {
+  background: var(--hover);
+}
+
+.privacy-btn-primary {
+  border-color: transparent;
+  background: var(--blue, #2563eb);
+  color: #ffffff;
+}
+
+.privacy-btn-primary:hover {
+  opacity: 0.92;
+  background: var(--blue, #2563eb);
+}
+
+.privacy-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media print {
+  .privacy-vault-box,
+  .privacy-modal-backdrop {
+    display: none !important;
+  }
+}

@@ -256,6 +256,7 @@ import {
   postSchwabAction,
   updateSchwabRisk,
 } from "@/lib/schwab-live";
+import { verifyPrivacyAccess } from "@/lib/privacy-auth";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
 import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
@@ -2362,6 +2363,12 @@ async function handlePOST(
       ) {
         return NextResponse.json(await postSchwabAction(user, path[1], body), noStore);
       }
+    }
+    // Owner-only password verification to unlock in-memory "隐私能力" (Private Capabilities).
+    if (path.length === 2 && path[0] === "privacy" && path[1] === "verify") {
+      return NextResponse.json(await verifyPrivacyAccess(user, await req.json()), {
+        headers: { "Cache-Control": "no-store" },
+      });
     }
     // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
     if (path.length === 1 && path[0] === "plugins")

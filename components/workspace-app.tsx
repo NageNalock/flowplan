@@ -340,6 +340,8 @@ import { parseDriveHash, type DriveViewMode } from "@/lib/drive-shared";
 import { agentsHashUrl, parseAgentsHash, type AgentsPlace } from "@/lib/agents-shared";
 import { icHashUrl, parseIcHash, type IcPlace } from "@/lib/ic-shared";
 import { parseSchwabHash, schwabHashUrl, type SchwabPlace } from "@/lib/schwab-shared";
+import { PRIVATE_CAPABILITIES, type PrivateCapabilityId } from "@/lib/privacy-capabilities";
+import { PrivacyUnlockDialog, PrivacyVaultControl, capabilityIcon } from "./privacy/privacy-vault";
 import { queueDrawioOpen, setDrawioEditor } from "@/lib/drawio-prefs";
 import { PersonalFontStyle } from "./personal-font-style";
 import { WorkspaceThemeStyle } from "./workspace-theme-style";
@@ -453,6 +455,7 @@ const DriveWorkspace = dynamic(() => loadView(() => import("./drive/drive-worksp
 const AgentsWorkspace = dynamic(() => loadView(() => import("./agents/agents-workspace").then((m) => ({ default: m.AgentsWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").then((m) => ({ default: m.IcWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
+const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
 type PageData = DatabaseData & {
   whiteboard?: { state: string; generation: string };
   workflow?: import("./workflow/model").WorkflowState;
@@ -626,6 +629,10 @@ export default function WorkspaceApp({
     [agentsPlace, setAgentsPlace] = useState<AgentsPlace | null>(null),
     [icPlace, setIcPlace] = useState<IcPlace | null>(null),
     [schwabPlace, setSchwabPlace] = useState<SchwabPlace | null>(null),
+    // Owner-only "隐私能力" (Private Capabilities): locked by default in memory, unlocked via password switch.
+    [privacyUnlocked, setPrivacyUnlocked] = useState(false),
+    [privacyModalOpen, setPrivacyModalOpen] = useState(false),
+    [activeCapability, setActiveCapability] = useState<PrivateCapabilityId | null>(null),
     // The placeholder drawn with the server's start page for a reload on
     // another place (lib/route-pending.ts): gone once the app shows the
     // place in the address.
@@ -1022,9 +1029,17 @@ export default function WorkspaceApp({
     // The split frame's reload while it shows a page (components/split-pane.tsx).
     splitReload = useRef<(() => Promise<void>) | null>(null),
     wideRef = useRef(false),
-    presentingRef = useRef(false);
+    presentingRef = useRef(false),
+    privacyOverlayRef = useRef(false);
+  const canAccessPrivacy = boot.workspace.role === "owner" && !boot.workspace.guest && !boot.user.demo;
   wideRef.current = wide;
   presentingRef.current = !!presenting;
+  privacyOverlayRef.current = privacyModalOpen || activeCapability !== null;
+  useEffect(() => {
+    setPrivacyUnlocked(false);
+    setPrivacyModalOpen(false);
+    setActiveCapability(null);
+  }, [boot.workspace.id, canAccessPrivacy]);
   useEffect(() => {
     const media = matchMedia("(min-width: 1025px)");
     const update = () => setWide(media.matches);
@@ -2296,6 +2311,7 @@ export default function WorkspaceApp({
     // combinations in the shortcut overlay). Combinations without Ctrl, ⌘ or
     // Alt ("?") do not count while typing.
     const key = (e: KeyboardEvent) => {
+      if (privacyOverlayRef.current) return;
       // The navigation drawer on small screens closes like a dialog – unless
       // the Escape closed a dialog or menu above it ("Mehr", #185), which
       // Radix marks handled.
@@ -2325,6 +2341,9 @@ export default function WorkspaceApp({
       // Nothing of this person stays in the tab's cache.
       clearAppCache();
       clearPlaceholders();
+      setPrivacyUnlocked(false);
+      setPrivacyModalOpen(false);
+      setActiveCapability(null);
       setSignedOut(true);
     };
     window.addEventListener("keydown", key);
@@ -4388,6 +4407,14 @@ export default function WorkspaceApp({
   const paletteCommands = (query: string, paletteDecks: readonly PaletteDeck[]): CommandAction[] => {
     const openPageData = screen === "page" && data ? data : null;
     const commandActions: CommandAction[] = [
+      ...(canAccessPrivacy && privacyUnlocked
+        ? PRIVATE_CAPABILITIES.map((cap) => ({
+            label: `隐私能力：${cap.label}`,
+            keywords: cap.keywords,
+            icon: capabilityIcon(cap.icon),
+            run: () => setActiveCapability(cap.id),
+          }))
+        : []),
       { label: t("Neue Seite", "New page"), keywords: t("dokument anlegen erstellen notiz", "dokument anlegen erstellen notiz document new create note page"), icon: FileText, run: () => addPage() },
       { label: t("Erfassen", "Capture"), keywords: t("eingang inbox notiz schnell erfassen", "eingang inbox notiz schnell erfassen inbox note quick capture"), icon: Tray, run: () => setCapture(true) },
       { label: t("Neue Datenbank", "New database"), keywords: t("tabelle projekt anlegen", "tabelle projekt anlegen table project create database"), icon: Table, run: () => addPage("database") },
@@ -5468,6 +5495,22 @@ export default function WorkspaceApp({
           {/* On a phone in the hand "Mehr" is an entry of the list, right
               below the spaces – no bar of its own above the tab bar (#629);
               "Erste Schritte" follows it. */}
+          {touchPhone && canAccessPrivacy && (
+            <PrivacyVaultControl
+              unlocked={privacyUnlocked}
+              activeCapability={activeCapability}
+              onRequestUnlock={() => setPrivacyModalOpen(true)}
+              onLock={() => {
+                setPrivacyUnlocked(false);
+                setActiveCapability(null);
+                notify("隐私能力已锁定隐藏");
+              }}
+              onOpenCapability={(id) => {
+                setMobile(false);
+                setActiveCapability(id);
+              }}
+            />
+          )}
           {touchPhone && sidebarMore}
           {touchPhone && gettingStarted}
         </div>
@@ -5476,6 +5519,19 @@ export default function WorkspaceApp({
         {!touchPhone && (
           <div className="sidebar-bottom">
             {gettingStarted}
+            {canAccessPrivacy && (
+              <PrivacyVaultControl
+                unlocked={privacyUnlocked}
+                activeCapability={activeCapability}
+                onRequestUnlock={() => setPrivacyModalOpen(true)}
+                onLock={() => {
+                  setPrivacyUnlocked(false);
+                  setActiveCapability(null);
+                  notify("隐私能力已锁定隐藏");
+                }}
+                onOpenCapability={(id) => setActiveCapability(id)}
+              />
+            )}
             {/* Less used places as one row of symbols (in a narrow window
                 behind "Mehr"): the page tree above keeps the height. Who is
                 signed in and the account's entries are in the workspace menu
@@ -8178,6 +8234,21 @@ export default function WorkspaceApp({
           setTimeout(() => mainRef.current?.focus({ preventScroll: true }));
         }}
       />
+    )}
+    {canAccessPrivacy && (
+      <PrivacyUnlockDialog
+        open={privacyModalOpen}
+        workspaceId={boot.workspace.id}
+        onClose={() => setPrivacyModalOpen(false)}
+        onUnlocked={() => {
+          setPrivacyModalOpen(false);
+          setPrivacyUnlocked(true);
+          notify("隐私能力已解锁");
+        }}
+      />
+    )}
+    {canAccessPrivacy && privacyUnlocked && activeCapability === "resume" && (
+      <ResumeStudioOverlay onClose={() => setActiveCapability(null)} />
     )}
     </DatabaseLabelsContext.Provider>
     </TagOptionsContext.Provider>
