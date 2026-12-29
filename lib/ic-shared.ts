@@ -1,6 +1,6 @@
-export type IcTab = "desk" | "reviews" | "briefings" | "news" | "settings";
+export type IcTab = "desk" | "performance" | "reviews" | "briefings" | "news" | "settings";
 
-export const IC_TABS: readonly IcTab[] = ["desk", "reviews", "briefings", "news", "settings"] as const;
+export const IC_TABS: readonly IcTab[] = ["desk", "performance", "reviews", "briefings", "news", "settings"] as const;
 
 export type IcPlace = {
   track?: string;
@@ -17,15 +17,22 @@ export function parseIcHash(fragment: string): IcPlace | null {
   const track = params.get("track")?.trim().toLowerCase() || undefined;
   const rawTab = params.get("tab")?.trim().toLowerCase() || "";
   const tab: IcTab | undefined =
-    rawTab === "desk" || rawTab === "reviews" || rawTab === "briefings" || rawTab === "news" || rawTab === "settings"
+    rawTab === "desk" ||
+    rawTab === "performance" ||
+    rawTab === "reviews" ||
+    rawTab === "briefings" ||
+    rawTab === "news" ||
+    rawTab === "settings"
       ? rawTab
       : rawTab === "portfolio"
         ? "desk"
-        : rawTab === "review"
-          ? "reviews"
-          : rawTab === "history"
-            ? "briefings"
-            : undefined;
+        : rawTab === "curve" || rawTab === "returns" || rawTab === "equity" || rawTab === "pnl"
+          ? "performance"
+          : rawTab === "review"
+            ? "reviews"
+            : rawTab === "history"
+              ? "briefings"
+              : undefined;
   const symbol = params.get("symbol")?.trim() || undefined;
   const review = params.get("review")?.trim() || undefined;
   return review ? { track, tab, symbol, review } : { track, tab, symbol };

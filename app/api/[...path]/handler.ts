@@ -235,6 +235,7 @@ import {
   recordPulsePortfolioTrade,
   deletePulsePortfolioReview,
   getPulseDailyReviewStatus,
+  getPulsePortfolioPerformance,
   getPulsePortfolioReviewDetail,
   listPulsePortfolioReviews,
   refreshPulsePortfolioQuotesLive,
@@ -522,6 +523,18 @@ async function handleGET(
       }
       if (path[2] === "review-status") {
         return NextResponse.json(await getPulseDailyReviewStatus(pUser, { workspaceId }), noStore);
+      }
+      if (path[2] === "performance") {
+        const rawDays = url.searchParams.get("days");
+        return NextResponse.json(
+          await getPulsePortfolioPerformance(pUser, {
+            workspaceId,
+            trackId: url.searchParams.get("trackId") || undefined,
+            slug: url.searchParams.get("slug") || undefined,
+            days: rawDays ? Number(rawDays) : 0,
+          }),
+          noStore,
+        );
       }
     }
     const user = await requireUser();

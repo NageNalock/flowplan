@@ -18,6 +18,12 @@ import {
   type PulseNewsSearchResponse,
   type PulseNewsStatsResponse,
   type PulsePortfolioAccount,
+  type PulsePerformanceBenchmarkKey,
+  type PulsePerformanceBenchmarkPoint,
+  type PulsePerformanceBenchmarkSeries,
+  type PulsePerformancePoint,
+  type PulsePerformanceSymbolRow,
+  type PulsePortfolioPerformanceResponse,
   type PulsePortfolioPosition,
   type PulsePortfolioSnapshot,
   type PulsePortfolioTrade,
@@ -2328,5 +2334,513 @@ export async function getPulseDailyReviewStatus(
     startedAt: st.startedAt,
     finishedAt: st.finishedAt,
     lastError: st.lastError,
+  };
+}
+
+type RawBenchmarkEntry = {
+  symbol?: unknown;
+  name?: unknown;
+  close?: unknown;
+  ret1Pct?: unknown;
+};
+
+const BENCHMARK_META: Record<PulsePerformanceBenchmarkKey, { symbol: string; name: string }> = {
+  hs300: { symbol: "000300", name: "沪深300" },
+  sh: { symbol: "000001", name: "上证指数" },
+  cyb: { symbol: "399006", name: "创业板指" },
+  kc50: { symbol: "000688", name: "科创50" },
+  zz1000: { symbol: "000852", name: "中证1000" },
+};
+
+const BENCHMARK_KEYS: readonly PulsePerformanceBenchmarkKey[] = ["hs300", "sh", "cyb", "kc50", "zz1000"];
+
+function matchBenchmarkKey(entry: RawBenchmarkEntry): PulsePerformanceBenchmarkKey | null {
+  const sym = normalizePortfolioSymbol(String(entry.symbol || ""));
+  const name = String(entry.name || "").trim();
+  if (sym === "000300" || name.includes("沪深300")) return "hs300";
+  if (sym === "000001" || name.includes("上证指数")) return "sh";
+  if (sym === "399006" || name.includes("创业板")) return "cyb";
+  if (sym === "000688" || name.includes("科创50")) return "kc50";
+  if (sym === "000852" || name.includes("中证1000")) return "zz1000";
+  return null;
+}
+
+function extractBenchmarksFromReviewDetails(
+  detailsJson: string | null | undefined,
+): Partial<Record<PulsePerformanceBenchmarkKey, { close: number; dayPct: number | null }>> {
+  const out: Partial<Record<PulsePerformanceBenchmarkKey, { close: number; dayPct: number | null }>> = {};
+  const details = parseJson<Record<string, unknown>>(detailsJson, {});
+  const rawList = Array.isArray(details.benchmarks) ? (details.benchmarks as RawBenchmarkEntry[]) : [];
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const key = matchBenchmarkKey(item);
+    if (!key) continue;
+    const close = Number(item.close);
+    if (!Number.isFinite(close) || close <= 0) continue;
+    const ret1 = item.ret1Pct === null || item.ret1Pct === undefined ? null : Number(item.ret1Pct);
+    out[key] = {
+      close: round2(close),
+      dayPct: ret1 !== null && Number.isFinite(ret1) ? round2(ret1) : null,
+    };
+  }
+  return out;
+}
+
+export async function getPulsePortfolioPerformance(
+  user: Identity,
+  params: {
+    workspaceId: string;
+    trackId?: string;
+    slug?: string;
+    days?: number;
+  },
+): Promise<PulsePortfolioPerformanceResponse> {
+  const { track } = await resolveTrackForAuth(
+    { kind: "user", user },
+    { workspaceId: params.workspaceId, trackId: params.trackId, slug: params.slug },
+    "viewer",
+  );
+
+  const [snapshot, reviewRows, tradeRows, posRows] = await Promise.all([
+    buildSnapshotForTrack(track),
+    all<ReviewRow>(
+      `SELECT id,track_id,workspace_id,kind,review_date,period,title,summary,market_tone,
+              execution_score,total_equity,day_pnl,position_pct,tags_json,metrics_json,
+              details_json,'' AS report_markdown,created_at,updated_at
+       FROM pulse_portfolio_reviews
+       WHERE track_id=? AND kind='daily'
+       ORDER BY review_date ASC, updated_at ASC`,
+      track.id,
+    ),
+    all<TradeRow>(
+      `SELECT * FROM pulse_portfolio_trades
+       WHERE track_id=?
+       ORDER BY trade_date ASC, executed_at ASC, created_at ASC`,
+      track.id,
+    ),
+    all<PositionRow>(
+      `SELECT * FROM pulse_portfolio_positions
+       WHERE track_id=?
+       ORDER BY total_qty DESC, updated_at DESC`,
+      track.id,
+    ),
+  ]);
+
+  // Deduplicate daily reviews by review_date (latest update wins)
+  const dailyByDate = new Map<string, ReviewRow>();
+  for (const r of reviewRows) {
+    if (!r.review_date || Number(r.total_equity || 0) <= 0) continue;
+    dailyByDate.set(r.review_date, r);
+  }
+  const orderedReviews = [...dailyByDate.values()].sort((a, b) => a.review_date.localeCompare(b.review_date));
+
+  // Aggregate trade counts, fees, external flows, and per-symbol stats
+  const tradesCountByDate = new Map<string, number>();
+  const externalFlowByDate = new Map<string, number>();
+  let totalTrades = 0;
+  let totalFees = 0;
+  let latestTradeDate = "";
+
+  type SymTradeAgg = {
+    hasCalibrate: boolean;
+    legacyCostBasis: number;
+    buyCount: number;
+    sellCount: number;
+    buyCost: number;
+    fees: number;
+    firstDate: string;
+    lastDate: string;
+    name: string;
+    vehicle: string;
+    sector: string;
+  };
+  const symAgg = new Map<string, SymTradeAgg>();
+
+  for (const tr of tradeRows) {
+    const dt = tr.trade_date || "";
+    if (dt && dt > latestTradeDate) latestTradeDate = dt;
+    const fee = Math.max(0, Number(tr.fee || 0));
+    const amt = Number(tr.amount || 0);
+    if (tr.side === "deposit") {
+      const flow = Math.abs(amt || Number(tr.price || 0));
+      externalFlowByDate.set(dt, round2((externalFlowByDate.get(dt) || 0) + flow));
+      continue;
+    }
+    if (tr.side === "withdraw") {
+      const flow = Math.abs(amt || Number(tr.price || 0));
+      externalFlowByDate.set(dt, round2((externalFlowByDate.get(dt) || 0) - flow));
+      continue;
+    }
+    if (tr.side === "buy" || tr.side === "sell") {
+      totalTrades += 1;
+      totalFees = round2(totalFees + fee);
+      if (dt) tradesCountByDate.set(dt, (tradesCountByDate.get(dt) || 0) + 1);
+    }
+    const sym = (tr.symbol || "").trim();
+    if (!sym) continue;
+    let agg = symAgg.get(sym);
+    if (!agg) {
+      agg = {
+        hasCalibrate: false,
+        legacyCostBasis: 0,
+        buyCount: 0,
+        sellCount: 0,
+        buyCost: 0,
+        fees: 0,
+        firstDate: dt,
+        lastDate: dt,
+        name: tr.name || sym,
+        vehicle: tr.vehicle || "",
+        sector: tr.sector || "",
+      };
+      symAgg.set(sym, agg);
+    }
+    if (tr.name) agg.name = tr.name;
+    if (tr.vehicle) agg.vehicle = tr.vehicle;
+    if (tr.sector) agg.sector = tr.sector;
+    if (dt && (!agg.firstDate || dt < agg.firstDate)) agg.firstDate = dt;
+    if (dt && (!agg.lastDate || dt > agg.lastDate)) agg.lastDate = dt;
+    agg.fees = round2(agg.fees + fee);
+
+    if (tr.side === "calibrate_position") {
+      agg.hasCalibrate = true;
+      agg.legacyCostBasis = round2(Number(tr.quantity || 0) * Number(tr.price || 0));
+    } else if (tr.side === "buy") {
+      agg.buyCount += 1;
+      const gross = Math.abs(amt) > 0 ? Math.abs(amt) : Number(tr.quantity || 0) * Number(tr.price || 0) + fee;
+      agg.buyCost = round2(agg.buyCost + gross);
+    } else if (tr.side === "sell") {
+      agg.sellCount += 1;
+    }
+  }
+
+  // Raw chronological equity nodes (daily reviews + optional live today point)
+  type RawPoint = {
+    date: string;
+    totalEquity: number;
+    positionPct: number;
+    cashBalance: number | null;
+    marketValue: number | null;
+    isLive: boolean;
+    reviewId: string | null;
+    reviewTitle: string;
+    marketTone: string;
+    executionScore: number | null;
+    rawBenchmarks: Partial<Record<PulsePerformanceBenchmarkKey, { close: number; dayPct: number | null }>>;
+  };
+
+  const rawPoints: RawPoint[] = orderedReviews.map((r) => ({
+    date: r.review_date,
+    totalEquity: round2(Number(r.total_equity || 0)),
+    positionPct: round2(Number(r.position_pct || 0)),
+    cashBalance: null,
+    marketValue: null,
+    isLive: false,
+    reviewId: r.id,
+    reviewTitle: r.title || "",
+    marketTone: r.market_tone || "",
+    executionScore: r.execution_score === null || r.execution_score === undefined ? null : Number(r.execution_score),
+    rawBenchmarks: extractBenchmarksFromReviewDetails(r.details_json),
+  }));
+
+  const todayCST = snapshot.summary.todayDate;
+  const liveEquity = round2(snapshot.summary.totalEquity);
+  let latestQuoteDate = "";
+  for (const pos of snapshot.positions) {
+    if (pos.quoteUpdatedAt > 0) {
+      const qd = shanghaiDateString(pos.quoteUpdatedAt);
+      if (qd > latestQuoteDate) latestQuoteDate = qd;
+    }
+  }
+
+  const lastRev = rawPoints[rawPoints.length - 1];
+  if (!lastRev) {
+    if (liveEquity > 0) {
+      rawPoints.push({
+        date: todayCST,
+        totalEquity: liveEquity,
+        positionPct: round2(snapshot.summary.positionPct),
+        cashBalance: round2(snapshot.summary.cashBalance),
+        marketValue: round2(snapshot.summary.marketValue),
+        isLive: true,
+        reviewId: null,
+        reviewTitle: "",
+        marketTone: "",
+        executionScore: null,
+        rawBenchmarks: {},
+      });
+    }
+  } else if (todayCST > lastRev.date && liveEquity > 0) {
+    const hasActivityAfterLastReview =
+      latestTradeDate > lastRev.date ||
+      latestQuoteDate > lastRev.date ||
+      Math.abs(liveEquity - lastRev.totalEquity) >= 0.01;
+    if (hasActivityAfterLastReview) {
+      rawPoints.push({
+        date: todayCST,
+        totalEquity: liveEquity,
+        positionPct: round2(snapshot.summary.positionPct),
+        cashBalance: round2(snapshot.summary.cashBalance),
+        marketValue: round2(snapshot.summary.marketValue),
+        isLive: true,
+        reviewId: null,
+        reviewTitle: "",
+        marketTone: "",
+        executionScore: null,
+        rawBenchmarks: {},
+      });
+    }
+  } else if (lastRev && todayCST === lastRev.date) {
+    lastRev.cashBalance = round2(snapshot.summary.cashBalance);
+    lastRev.marketValue = round2(snapshot.summary.marketValue);
+  }
+
+  // Optional window slice (days > 0 filters calendar window relative to latest point, keeping at least 2 points if available)
+  const reqDays = Number.isFinite(params.days) ? Math.max(0, Math.min(3650, Math.trunc(Number(params.days)))) : 0;
+  let scopedRaw = rawPoints;
+  if (reqDays > 0 && rawPoints.length > 2) {
+    const latestMs = Date.parse(`${rawPoints[rawPoints.length - 1].date}T00:00:00+08:00`);
+    const cutoffMs = latestMs - reqDays * 86_400_000;
+    const filtered = rawPoints.filter((p) => Date.parse(`${p.date}T00:00:00+08:00`) >= cutoffMs);
+    scopedRaw = filtered.length >= 2 ? filtered : rawPoints.slice(-2);
+  }
+
+  // Compute time-weighted NAV, drawdown, flows, and normalized benchmarks
+  const benchBaseClose: Partial<Record<PulsePerformanceBenchmarkKey, number>> = {};
+  for (const p of scopedRaw) {
+    for (const k of BENCHMARK_KEYS) {
+      if (benchBaseClose[k] === undefined && p.rawBenchmarks[k]?.close) {
+        benchBaseClose[k] = p.rawBenchmarks[k]!.close;
+      }
+    }
+  }
+
+  const points: PulsePerformancePoint[] = [];
+  let nav = 1;
+  let peakNav = 1;
+  let peakDate = scopedRaw[0]?.date || todayCST;
+  let maxDrawdownPct = 0;
+  let maxDrawdownStart: string | null = null;
+  let maxDrawdownEnd: string | null = null;
+  let cumPnl = 0;
+  let netExternalFlow = 0;
+  let winDays = 0;
+  let lossDays = 0;
+  let flatDays = 0;
+  let bestDay: { date: string; pnl: number; pct: number } | null = null;
+  let worstDay: { date: string; pnl: number; pct: number } | null = null;
+
+  for (let i = 0; i < scopedRaw.length; i += 1) {
+    const cur = scopedRaw[i];
+    let flow = 0;
+    let dayPnl = 0;
+    let dayReturnPct = 0;
+
+    if (i > 0) {
+      const prev = scopedRaw[i - 1];
+      for (const [fDate, fAmt] of externalFlowByDate.entries()) {
+        if (fDate > prev.date && fDate <= cur.date) {
+          flow = round2(flow + fAmt);
+        }
+      }
+      netExternalFlow = round2(netExternalFlow + flow);
+      dayPnl = round2(cur.totalEquity - prev.totalEquity - flow);
+      const denom = prev.totalEquity + Math.max(0, flow);
+      const r = denom > 0 ? dayPnl / denom : 0;
+      nav = nav * (1 + r);
+      cumPnl = round2(cumPnl + dayPnl);
+      dayReturnPct = round2(r * 100);
+
+      if (dayPnl > 0.005) winDays += 1;
+      else if (dayPnl < -0.005) lossDays += 1;
+      else flatDays += 1;
+
+      if (!bestDay || dayReturnPct > bestDay.pct || (dayReturnPct === bestDay.pct && dayPnl > bestDay.pnl)) {
+        bestDay = { date: cur.date, pnl: dayPnl, pct: dayReturnPct };
+      }
+      if (!worstDay || dayReturnPct < worstDay.pct || (dayReturnPct === worstDay.pct && dayPnl < worstDay.pnl)) {
+        worstDay = { date: cur.date, pnl: dayPnl, pct: dayReturnPct };
+      }
+    }
+
+    if (nav >= peakNav) {
+      peakNav = nav;
+      peakDate = cur.date;
+    }
+    const drawdownPct = peakNav > 0 ? round2(((nav - peakNav) / peakNav) * 100) : 0;
+    if (drawdownPct < maxDrawdownPct) {
+      maxDrawdownPct = drawdownPct;
+      maxDrawdownStart = peakDate;
+      maxDrawdownEnd = cur.date;
+    }
+
+    const benchmarks: Partial<Record<PulsePerformanceBenchmarkKey, PulsePerformanceBenchmarkPoint>> = {};
+    for (const k of BENCHMARK_KEYS) {
+      const rawB = cur.rawBenchmarks[k];
+      const base = benchBaseClose[k];
+      if (rawB && base && base > 0) {
+        benchmarks[k] = {
+          close: rawB.close,
+          dayPct: rawB.dayPct,
+          cumPct: round2(((rawB.close - base) / base) * 100),
+        };
+      }
+    }
+
+    points.push({
+      date: cur.date,
+      totalEquity: cur.totalEquity,
+      positionPct: cur.positionPct,
+      cashBalance: cur.cashBalance,
+      marketValue: cur.marketValue,
+      netFlow: flow,
+      dayPnl,
+      dayReturnPct,
+      cumPnl,
+      cumReturnPct: round2((nav - 1) * 100),
+      drawdownPct,
+      tradesCount: tradesCountByDate.get(cur.date) || 0,
+      isLive: cur.isLive,
+      reviewId: cur.reviewId,
+      reviewTitle: cur.reviewTitle,
+      marketTone: cur.marketTone,
+      executionScore: cur.executionScore,
+      benchmarks,
+    });
+  }
+
+  // Benchmark summary cards (apples-to-apples alpha on each benchmark's latest available date)
+  const benchmarksSummary: PulsePerformanceBenchmarkSeries[] = [];
+  for (const k of BENCHMARK_KEYS) {
+    let lastPt: PulsePerformancePoint | null = null;
+    for (let i = points.length - 1; i >= 0; i -= 1) {
+      if (points[i].benchmarks[k]) {
+        lastPt = points[i];
+        break;
+      }
+    }
+    if (!lastPt || !lastPt.benchmarks[k]) continue;
+    const bp = lastPt.benchmarks[k]!;
+    benchmarksSummary.push({
+      key: k,
+      symbol: BENCHMARK_META[k].symbol,
+      name: BENCHMARK_META[k].name,
+      latestDate: lastPt.date,
+      latestClose: bp.close,
+      cumReturnPct: bp.cumPct,
+      excessReturnPct: round2(lastPt.cumReturnPct - bp.cumPct),
+    });
+  }
+
+  // Per-symbol P&L attribution (separating pre-strategy calibrated legacy holdings vs active strategy trades)
+  const symbols: PulsePerformanceSymbolRow[] = [];
+  let legacyRealizedPnl = 0;
+  let strategyRealizedPnl = 0;
+  let strategyUnrealizedPnl = 0;
+  let strategyClosedWins = 0;
+  let strategyClosedLosses = 0;
+
+  for (const pos of posRows) {
+    const agg = symAgg.get(pos.symbol);
+    const totalQty = Number(pos.total_qty || 0);
+    const isOpen = totalQty > 0.0001;
+    const avgCost = Number(pos.avg_cost || 0);
+    const lastPrice = Number(pos.last_price || 0) > 0 ? Number(pos.last_price) : avgCost;
+    const marketValue = isOpen ? round2(totalQty * lastPrice) : 0;
+    const realizedPnl = round2(Number(pos.realized_pnl || 0));
+    const unrealizedPnl = isOpen ? round2(marketValue - totalQty * avgCost) : 0;
+    const totalPnl = round2(realizedPnl + unrealizedPnl);
+    const buyCount = agg?.buyCount || 0;
+    const sellCount = agg?.sellCount || 0;
+    const isLegacy = Boolean(agg?.hasCalibrate && buyCount === 0);
+
+    let returnPct: number | null = null;
+    if (agg && agg.buyCost > 0) {
+      returnPct = round2((totalPnl / agg.buyCost) * 100);
+    } else if (isOpen && avgCost > 0) {
+      returnPct = round2(((lastPrice - avgCost) / avgCost) * 100);
+    } else if (agg && agg.legacyCostBasis > 0) {
+      returnPct = round2((totalPnl / agg.legacyCostBasis) * 100);
+    }
+
+    if (isLegacy) {
+      legacyRealizedPnl = round2(legacyRealizedPnl + realizedPnl);
+    } else {
+      strategyRealizedPnl = round2(strategyRealizedPnl + realizedPnl);
+      strategyUnrealizedPnl = round2(strategyUnrealizedPnl + unrealizedPnl);
+      if (!isOpen && sellCount > 0) {
+        if (realizedPnl > 0.005) strategyClosedWins += 1;
+        else strategyClosedLosses += 1;
+      }
+    }
+
+    symbols.push({
+      symbol: pos.symbol,
+      name: pos.name || agg?.name || pos.symbol,
+      vehicle: pos.vehicle || agg?.vehicle || (isAShareEtfSymbol(pos.symbol) ? "行业ETF" : "主板个股"),
+      sector: pos.sector || agg?.sector || "",
+      isLegacy,
+      isOpen,
+      totalQty,
+      avgCost: round4(avgCost),
+      lastPrice: round4(lastPrice),
+      marketValue,
+      realizedPnl,
+      unrealizedPnl,
+      totalPnl,
+      returnPct,
+      totalFees: agg?.fees || 0,
+      buyCount,
+      sellCount,
+      firstDate: agg?.firstDate || pos.first_buy_date || "",
+      lastDate: agg?.lastDate || pos.last_buy_date || "",
+    });
+  }
+
+  symbols.sort((a, b) => {
+    if (a.isLegacy !== b.isLegacy) return a.isLegacy ? 1 : -1;
+    if (a.isOpen !== b.isOpen) return a.isOpen ? -1 : 1;
+    return b.totalPnl - a.totalPnl;
+  });
+
+  const avgPositionPct =
+    points.length > 0 ? round2(points.reduce((acc, p) => acc + p.positionPct, 0) / points.length) : snapshot.summary.positionPct;
+  const firstPt = points[0];
+  const lastPt = points[points.length - 1];
+
+  return {
+    trackId: track.id,
+    slug: track.slug,
+    currency: snapshot.account.currency || "CNY",
+    asOfDate: lastPt?.date || todayCST,
+    startDate: firstPt?.date || todayCST,
+    startEquity: firstPt?.totalEquity ?? liveEquity,
+    latestEquity: lastPt?.totalEquity ?? liveEquity,
+    latestPositionPct: lastPt?.positionPct ?? snapshot.summary.positionPct,
+    netExternalFlow,
+    totalPnl: lastPt?.cumPnl ?? 0,
+    totalReturnPct: lastPt?.cumReturnPct ?? 0,
+    maxDrawdownPct,
+    maxDrawdownStart,
+    maxDrawdownEnd,
+    winDays,
+    lossDays,
+    flatDays,
+    bestDay,
+    worstDay,
+    avgPositionPct,
+    totalTrades,
+    totalFees,
+    realizedPnl: snapshot.summary.realizedPnl,
+    unrealizedPnl: snapshot.summary.unrealizedPnl,
+    legacyRealizedPnl,
+    strategyRealizedPnl,
+    strategyUnrealizedPnl,
+    strategyTotalPnl: round2(strategyRealizedPnl + strategyUnrealizedPnl),
+    strategyClosedWins,
+    strategyClosedLosses,
+    benchmarks: benchmarksSummary,
+    points,
+    symbols,
   };
 }

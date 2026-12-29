@@ -28,12 +28,14 @@ import {
   ShieldWarning,
   SlidersHorizontal,
   Trash,
+  TrendUp,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { useT } from "../i18n";
 import { api } from "../ui";
 import { AgentMarkdown } from "../agents/agent-markdown";
+import { IcPerformanceView } from "./ic-performance-view";
 import { IcReviewsView } from "./ic-reviews-view";
 import {
   PulseTradeModal,
@@ -515,7 +517,7 @@ export function IcWorkspace({
           setLastSyncedAt(ts);
           lastSyncRef.current = ts;
         }
-        if (tabRef.current === "reviews" && (opts?.forceLatest || silent)) {
+        if ((tabRef.current === "reviews" || tabRef.current === "performance") && (opts?.forceLatest || silent)) {
           setRefreshNonce((n) => n + 1);
         }
         if (opts?.notifyOnDone) {
@@ -2013,6 +2015,16 @@ export function IcWorkspace({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "performance"}
+          className={tab === "performance" ? "is-active" : ""}
+          onClick={() => switchTab("performance")}
+        >
+          <TrendUp size={15} />
+          <span>{t("Renditekurve", "Performance")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "reviews"}
           className={tab === "reviews" ? "is-active" : ""}
           onClick={() => switchTab("reviews")}
@@ -2814,7 +2826,22 @@ export function IcWorkspace({
         </div>
       )}
 
-      {/* TAB 2: REVIEWS ARCHIVE (DAILY CLOSE & WEEKLY) */}
+      {/* TAB 2: PERFORMANCE & RETURN CURVE */}
+      {tab === "performance" && (
+        <IcPerformanceView
+          workspaceId={workspaceId}
+          trackId={activeTrack.id}
+          refreshNonce={refreshNonce}
+          onInspectSymbol={(sym) => void runInspect(sym, 90)}
+          onOpenReview={(reviewId) => {
+            setTab("reviews");
+            onNavigateHash?.({ track: activeTrack.slug, tab: "reviews", review: reviewId });
+          }}
+          notifyError={notifyError}
+        />
+      )}
+
+      {/* TAB 3: REVIEWS ARCHIVE (DAILY CLOSE & WEEKLY) */}
       {tab === "reviews" && (
         <IcReviewsView
           workspaceId={workspaceId}

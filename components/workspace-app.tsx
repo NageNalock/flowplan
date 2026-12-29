@@ -2679,15 +2679,17 @@ export default function WorkspaceApp({
     const ic = parseIcHash(hash);
     if (ic) {
       const tabLabel =
-        ic.tab === "reviews"
-          ? t("Rückblicke", "Reviews")
-          : ic.tab === "briefings"
-            ? t("Berichte & Journal", "Briefings & Ledger")
-            : ic.tab === "news"
-              ? t("Nachrichten-Archiv", "News Memory")
-              : ic.tab === "settings"
-                ? t("Einstellungen & Import", "Settings & Import")
-                : undefined;
+        ic.tab === "performance"
+          ? t("Renditekurve", "Performance")
+          : ic.tab === "reviews"
+            ? t("Rückblicke", "Reviews")
+            : ic.tab === "briefings"
+              ? t("Berichte & Journal", "Briefings & Ledger")
+              : ic.tab === "news"
+                ? t("Nachrichten-Archiv", "News Memory")
+                : ic.tab === "settings"
+                  ? t("Einstellungen & Import", "Settings & Import")
+                  : undefined;
       return { title: t("Investment-Desk", "Investment Desk"), detail: tabLabel, icon: <ChartLineUp size={16} /> };
     }
     const schwab = parseSchwabHash(hash);

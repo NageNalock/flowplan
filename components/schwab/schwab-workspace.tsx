@@ -461,15 +461,36 @@ export function SchwabWorkspace({
     if (curveMode === "intraday") {
       return (reviewsData.intraday_equity || []).map((pt) => ({
         label: fmtClockOnly(pt.ts),
+        shortLabel: fmtClockOnly(pt.ts).slice(0, 5),
         equity: pt.equity,
-        sub: pt.position_symbol ? `持仓 ${pt.position_qty}×` : "空仓",
+        openingEquity: null as number | null,
+        realizedPnl: pt.unrealized_pnl,
+        tradesCount: null as number | null,
+        sub: pt.position_symbol ? `持仓 ${pt.position_qty}× · 浮盈 ${fmtSignedUsd(pt.unrealized_pnl)}` : "空仓",
       }));
     }
-    return (reviewsData.equity_curve || []).map((pt) => ({
-      label: pt.day,
-      equity: pt.equity,
-      sub: `日盈亏 ${fmtSignedUsd(pt.realized_pnl)}`,
-    }));
+    const sessionByDay = new Map((reviewsData.sessions || []).map((s) => [s.day, s]));
+    const rawCurve = reviewsData.equity_curve || [];
+    const tradingOnly = rawCurve.filter((pt) => {
+      const s = sessionByDay.get(pt.day);
+      if (!s) return true;
+      return s.status !== "closed" && s.skip_reason !== "market_closed";
+    });
+    const source = tradingOnly.length >= 2 ? tradingOnly : rawCurve;
+    return source.map((pt) => {
+      const s = sessionByDay.get(pt.day);
+      const openEq = s?.opening_equity ?? null;
+      const skipTag = s?.skip_reason === "half_day_skip" ? " · 半日市跳过" : s?.skip_reason === "market_closed" ? " · 休市" : "";
+      return {
+        label: pt.day,
+        shortLabel: pt.day.length >= 10 ? pt.day.slice(5) : pt.day,
+        equity: pt.equity,
+        openingEquity: openEq,
+        realizedPnl: pt.realized_pnl,
+        tradesCount: pt.trades_count,
+        sub: `日盈亏 ${fmtSignedUsd(pt.realized_pnl)} · ${pt.trades_count} 笔${skipTag}`,
+      };
+    });
   }, [reviewsData, curveMode]);
 
   if (loading && !overview) {
@@ -1163,53 +1184,140 @@ export function SchwabWorkspace({
               <div className="schwab-chart-box">
                 {(() => {
                   const W = 760;
-                  const H = 200;
-                  const PAD_X = 48;
-                  const PAD_Y = 20;
+                  const H = 220;
+                  const PAD_L = 56;
+                  const PAD_R = 24;
+                  const PAD_T = 18;
+                  const PAD_B = 30;
+                  const plotW = W - PAD_L - PAD_R;
+                  const plotH = H - PAD_T - PAD_B;
                   const vals = chartPoints.map((p) => p.equity);
                   const minV = Math.min(...vals);
                   const maxV = Math.max(...vals);
                   const span = Math.max(1, maxV - minV);
                   const lo = minV - span * 0.1;
                   const hi = maxV + span * 0.1;
-                  const xOf = (i: number) => PAD_X + (i / (chartPoints.length - 1)) * (W - PAD_X * 1.5);
-                  const yOf = (v: number) => H - PAD_Y - ((v - lo) / (hi - lo)) * (H - PAD_Y * 2);
+                  const xOf = (i: number) => PAD_L + (i / (chartPoints.length - 1)) * plotW;
+                  const yOf = (v: number) => PAD_T + plotH - ((v - lo) / (hi - lo)) * plotH;
                   const pathD = chartPoints.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(p.equity).toFixed(1)}`).join(" ");
-                  const areaD = `${pathD} L${xOf(chartPoints.length - 1).toFixed(1)},${H - PAD_Y} L${xOf(0).toFixed(1)},${H - PAD_Y} Z`;
-                  const activePt = hoverIdx !== null ? chartPoints[hoverIdx] : chartPoints[chartPoints.length - 1];
+                  const areaD = `${pathD} L${xOf(chartPoints.length - 1).toFixed(1)},${PAD_T + plotH} L${xOf(0).toFixed(1)},${PAD_T + plotH} Z`;
+                  const activeIndex = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < chartPoints.length ? hoverIdx : chartPoints.length - 1;
+                  const activePt = chartPoints[activeIndex];
+                  const firstEq = chartPoints[0]?.equity ?? activePt.equity;
+                  const cumDelta = activePt.equity - firstEq;
+                  const labelStride = Math.max(1, Math.ceil(chartPoints.length / 8));
+                  const handlePointerMove = (e: React.MouseEvent<SVGSVGElement>) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (!rect.width) return;
+                    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+                    const ratio = Math.max(0, Math.min(1, (svgX - PAD_L) / Math.max(1, plotW)));
+                    const nearest = Math.round(ratio * (chartPoints.length - 1));
+                    if (nearest !== hoverIdx) setHoverIdx(nearest);
+                  };
+                  const tipLeftPct = (xOf(activeIndex) / W) * 100;
+                  const tipFlipLeft = activeIndex > chartPoints.length / 2;
                   return (
                     <>
                       <div className="schwab-chart-readout schwab-mono">
                         <span>{activePt.label}</span>
                         <strong>{fmtUsd(activePt.equity)}</strong>
                         <span className="schwab-muted">{activePt.sub}</span>
+                        <span className="schwab-muted">
+                          共 {chartPoints.length} 个{curveMode === "daily" ? "交易日" : "快照"}（{chartPoints[0].shortLabel} → {chartPoints[chartPoints.length - 1].shortLabel}）
+                        </span>
                       </div>
-                      <svg viewBox={`0 0 ${W} ${H}`} className="schwab-svg-chart" onMouseLeave={() => setHoverIdx(null)}>
-                        <defs>
-                          <linearGradient id="schwabEqGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="var(--blue)" stopOpacity="0.22" />
-                            <stop offset="100%" stopColor="var(--blue)" stopOpacity="0.01" />
-                          </linearGradient>
-                        </defs>
-                        <line x1={PAD_X} y1={PAD_Y} x2={W - 24} y2={PAD_Y} stroke="var(--border)" strokeDasharray="3 3" />
-                        <line x1={PAD_X} y1={H - PAD_Y} x2={W - 24} y2={H - PAD_Y} stroke="var(--border)" />
-                        <text x={6} y={PAD_Y + 4} className="schwab-svg-axis">{fmtUsd(hi, 0)}</text>
-                        <text x={6} y={H - PAD_Y} className="schwab-svg-axis">{fmtUsd(lo, 0)}</text>
-                        <path d={areaD} fill="url(#schwabEqGrad)" />
-                        <path d={pathD} fill="none" stroke="var(--blue)" strokeWidth="2.2" />
-                        {chartPoints.map((p, i) => (
-                          <circle
-                            key={i}
-                            cx={xOf(i)}
-                            cy={yOf(p.equity)}
-                            r={hoverIdx === i ? 5 : 3}
-                            fill={hoverIdx === i ? "var(--blue)" : "var(--bg)"}
-                            stroke="var(--blue)"
-                            strokeWidth="2"
-                            onMouseEnter={() => setHoverIdx(i)}
+                      <div className="schwab-svg-stage">
+                        <svg
+                          viewBox={`0 0 ${W} ${H}`}
+                          className="schwab-svg-chart"
+                          onMouseMove={handlePointerMove}
+                          onMouseLeave={() => setHoverIdx(null)}
+                        >
+                          <defs>
+                            <linearGradient id="schwabEqGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="var(--blue)" stopOpacity="0.22" />
+                              <stop offset="100%" stopColor="var(--blue)" stopOpacity="0.01" />
+                            </linearGradient>
+                          </defs>
+                          <line x1={PAD_L} y1={PAD_T} x2={W - PAD_R} y2={PAD_T} stroke="var(--border)" strokeDasharray="3 3" />
+                          <line x1={PAD_L} y1={PAD_T + plotH / 2} x2={W - PAD_R} y2={PAD_T + plotH / 2} stroke="var(--border)" strokeDasharray="2 3" opacity="0.6" />
+                          <line x1={PAD_L} y1={PAD_T + plotH} x2={W - PAD_R} y2={PAD_T + plotH} stroke="var(--border)" />
+                          <text x={PAD_L - 8} y={PAD_T + 4} textAnchor="end" className="schwab-svg-axis">{fmtUsd(hi, 0)}</text>
+                          <text x={PAD_L - 8} y={PAD_T + plotH / 2 + 4} textAnchor="end" className="schwab-svg-axis">{fmtUsd((hi + lo) / 2, 0)}</text>
+                          <text x={PAD_L - 8} y={PAD_T + plotH} textAnchor="end" className="schwab-svg-axis">{fmtUsd(lo, 0)}</text>
+                          <path d={areaD} fill="url(#schwabEqGrad)" />
+                          <path d={pathD} fill="none" stroke="var(--blue)" strokeWidth="2.2" />
+                          <line
+                            x1={xOf(activeIndex)}
+                            y1={PAD_T}
+                            x2={xOf(activeIndex)}
+                            y2={PAD_T + plotH}
+                            stroke="var(--muted)"
+                            strokeWidth="1"
+                            strokeDasharray="2 2"
+                            opacity="0.7"
                           />
-                        ))}
-                      </svg>
+                          {chartPoints.map((p, i) => {
+                            const isAct = i === activeIndex;
+                            const showLabel = i === 0 || i === chartPoints.length - 1 || i % labelStride === 0;
+                            return (
+                              <g key={i}>
+                                <circle
+                                  cx={xOf(i)}
+                                  cy={yOf(p.equity)}
+                                  r={isAct ? 5 : chartPoints.length <= 30 ? 3 : 0}
+                                  fill={isAct ? "var(--blue)" : "var(--bg)"}
+                                  stroke="var(--blue)"
+                                  strokeWidth="2"
+                                />
+                                {showLabel && (
+                                  <text
+                                    x={xOf(i)}
+                                    y={H - 8}
+                                    textAnchor="middle"
+                                    className={`schwab-svg-axis ${isAct ? "is-active" : ""}`}
+                                  >
+                                    {p.shortLabel}
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
+                        </svg>
+                        {hoverIdx !== null && (
+                          <div
+                            className={`schwab-chart-tooltip schwab-mono ${tipFlipLeft ? "is-left" : ""}`}
+                            style={{ left: `${tipLeftPct}%` }}
+                          >
+                            <div className="schwab-tooltip-title">{activePt.label}</div>
+                            <div className="schwab-tooltip-row">
+                              <span>净值</span>
+                              <strong>{fmtUsd(activePt.equity)}</strong>
+                            </div>
+                            {activePt.openingEquity !== null && (
+                              <div className="schwab-tooltip-row">
+                                <span>开盘→收盘</span>
+                                <span>{fmtUsd(activePt.openingEquity)} → {fmtUsd(activePt.equity)}</span>
+                              </div>
+                            )}
+                            <div className="schwab-tooltip-row">
+                              <span>{curveMode === "daily" ? "日盈亏" : "浮盈"}</span>
+                              <span className={activePt.realizedPnl > 0 ? "schwab-up" : activePt.realizedPnl < 0 ? "schwab-down" : ""}>
+                                {fmtSignedUsd(activePt.realizedPnl)}
+                              </span>
+                            </div>
+                            {curveMode === "daily" && (
+                              <div className="schwab-tooltip-row">
+                                <span>区间变动</span>
+                                <span className={cumDelta > 0 ? "schwab-up" : cumDelta < 0 ? "schwab-down" : ""}>
+                                  {fmtSignedUsd(cumDelta)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="schwab-tooltip-sub">{activePt.sub}</div>
+                          </div>
+                        )}
+                      </div>
                     </>
                   );
                 })()}

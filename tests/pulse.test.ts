@@ -1193,3 +1193,232 @@ test("Watch clear_history removes only executed/expired watches and calibrateQty
     ["600002:watching", "600004:paused"],
   );
 });
+
+test("IC Performance sub-page (#ic?tab=performance): hash aliases, TWR curve, benchmarks, live tail & legacy split", async () => {
+  const { icHashUrl, parseIcHash } = await import("../lib/ic-shared");
+  const {
+    getPulsePortfolioPerformance,
+    initPulsePortfolio,
+    recordPulsePortfolioTrade,
+    syncPulsePortfolioQuotes,
+    upsertPulsePortfolioReview,
+  } = await import("../lib/pulse-portfolio");
+
+  // 1. Hash parsing & aliases for performance sub-page
+  assert.deepEqual(parseIcHash("#ic?tab=performance"), { track: undefined, tab: "performance", symbol: undefined });
+  assert.deepEqual(parseIcHash("#ic?track=a-share-ic&tab=curve"), {
+    track: "a-share-ic",
+    tab: "performance",
+    symbol: undefined,
+  });
+  assert.deepEqual(parseIcHash("#ic?tab=returns"), { track: undefined, tab: "performance", symbol: undefined });
+  assert.equal(icHashUrl({ track: "a-share-ic", tab: "performance" }), "ic?track=a-share-ic&tab=performance");
+
+  // 2. Setup real portfolio with 1 legacy calibrated holding + new strategy trades + deposit
+  const owner = await makeUser("ic-perf-owner");
+  const wid = await createWorkspace(owner.id, "IC Performance Workspace");
+  const { token } = await createPulseToken(owner, { workspaceId: wid, name: "perf-bot", days: 30 });
+  const pulseAuth = (await authenticatePulseToken(`Bearer ${token}`))!;
+
+  const r = await ingestPulseReport(
+    { kind: "pulse_token", auth: pulseAuth },
+    { slug: "a-share-ic", name: "A股轮动投委会", status: "ok", headline: "ready", portfolioEnabled: true },
+  );
+
+  await initPulsePortfolio(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      cashBalance: 10000,
+      holdings: [{ symbol: "588940", name: "旧仓ETF", vehicle: "行业ETF", sector: "科技芯片", quantity: 10000, avgCost: 1.0 }],
+    },
+  );
+  const baseTs = Date.now() + 1000;
+
+  // Clear legacy holding at a loss on 2026-01-05
+  await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      side: "sell",
+      symbol: "588940",
+      name: "旧仓ETF",
+      quantity: 10000,
+      price: 0.9,
+      fee: 2,
+      tradeDate: "2026-01-05",
+      executedAt: baseTs + 1000,
+    },
+  );
+
+  // New strategy round-trip winner (600406) + open position (512690)
+  await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      side: "buy",
+      symbol: "600406",
+      name: "国电南瑞",
+      sector: "电力电网",
+      quantity: 200,
+      price: 20,
+      fee: 5,
+      tradeDate: "2026-01-05",
+      executedAt: baseTs + 2000,
+    },
+  );
+  await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      side: "sell",
+      symbol: "600406",
+      name: "国电南瑞",
+      sector: "电力电网",
+      quantity: 200,
+      price: 21,
+      fee: 7,
+      tradeDate: "2026-01-06",
+      executedAt: baseTs + 3000,
+    },
+  );
+
+  // Deposit ¥5,000 on 2026-01-07 (must not distort TWR return)
+  await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      side: "deposit",
+      amount: 5000,
+      tradeDate: "2026-01-07",
+      executedAt: baseTs + 4000,
+    },
+  );
+
+  await recordPulsePortfolioTrade(
+    { kind: "user", user: owner },
+    {
+      workspaceId: wid,
+      trackId: r.track.id,
+      side: "buy",
+      symbol: "512690",
+      name: "酒ETF",
+      vehicle: "行业ETF",
+      sector: "内需消费",
+      quantity: 5000,
+      price: 0.5,
+      fee: 1,
+      tradeDate: "2026-01-07",
+      executedAt: baseTs + 5000,
+    },
+  );
+
+  // Sync a higher live quote so today's live equity (21685 + 3500 = 25185) exceeds the 2026-01-07 review (25090)
+  await syncPulsePortfolioQuotes(
+    { kind: "pulse_token", auth: pulseAuth },
+    { slug: "a-share-ic", quotes: [{ symbol: "512690", lastPrice: 0.7, changePct: 8 }] },
+  );
+
+  // 3. Seed 3 historical daily close reviews with benchmark closes
+  await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "daily",
+      reviewDate: "2026-01-05",
+      title: "首日调仓",
+      totalEquity: 20000,
+      dayPnl: 0,
+      positionPct: 20,
+      details: {
+        benchmarks: [
+          { symbol: "000300", name: "沪深300", close: 4000, ret1Pct: 0 },
+          { symbol: "000688", name: "科创50", close: 1000, ret1Pct: 0 },
+        ],
+      },
+    },
+  );
+  await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "daily",
+      reviewDate: "2026-01-06",
+      title: "回撤测试日",
+      totalEquity: 19600,
+      dayPnl: -400,
+      positionPct: 10,
+      details: {
+        benchmarks: [
+          { symbol: "000300", name: "沪深300", close: 3920, ret1Pct: -2 },
+          { symbol: "000688", name: "科创50", close: 950, ret1Pct: -5 },
+        ],
+      },
+    },
+  );
+  await upsertPulsePortfolioReview(
+    { kind: "pulse_token", auth: pulseAuth },
+    {
+      slug: "a-share-ic",
+      kind: "daily",
+      reviewDate: "2026-01-07",
+      title: "入金并反弹",
+      // Prev 19600 + 5000 deposit + 490 profit = 25090 -> TWR day return = 490 / (19600 + 5000) = +1.99%
+      totalEquity: 25090,
+      dayPnl: 490,
+      positionPct: 10,
+      details: {
+        benchmarks: [
+          { symbol: "000300", name: "沪深300", close: 3960, ret1Pct: 1.02 },
+          { symbol: "000688", name: "科创50", close: 960, ret1Pct: 1.05 },
+        ],
+      },
+    },
+  );
+
+  const perf = await getPulsePortfolioPerformance(owner, { workspaceId: wid, trackId: r.track.id });
+
+  // 3 daily reviews + 1 live tail point (since today > 2026-01-07 and quotes updated)
+  assert.equal(perf.points.length, 4);
+  assert.equal(perf.points[0].date, "2026-01-05");
+  assert.equal(perf.points[0].cumReturnPct, 0);
+  assert.equal(perf.points[1].dayPnl, -400);
+  assert.equal(perf.points[1].dayReturnPct, -2);
+  assert.equal(perf.points[1].drawdownPct, -2);
+  assert.equal(perf.points[2].netFlow, 5000);
+  assert.equal(perf.points[2].dayPnl, 490);
+  assert.equal(perf.points[2].dayReturnPct, 1.99);
+  assert.equal(perf.points[3].isLive, true);
+
+  // Max drawdown captured from 2026-01-05 -> 2026-01-06
+  assert.equal(perf.maxDrawdownPct, -2);
+  assert.equal(perf.maxDrawdownStart, "2026-01-05");
+  assert.equal(perf.maxDrawdownEnd, "2026-01-06");
+
+  // Benchmarks apples-to-apples on 2026-01-07 (hs300 -1.00%, portfolio on 2026-01-07 = -0.05% -> excess +0.95%)
+  const hs300 = perf.benchmarks.find((b) => b.key === "hs300");
+  assert.ok(hs300);
+  assert.equal(hs300.latestDate, "2026-01-07");
+  assert.equal(hs300.cumReturnPct, -1);
+  assert.equal(hs300.excessReturnPct, 0.95);
+
+  // Legacy vs active strategy separation
+  const legacySym = perf.symbols.find((s) => s.symbol === "588940");
+  const winnerSym = perf.symbols.find((s) => s.symbol === "600406");
+  const openSym = perf.symbols.find((s) => s.symbol === "512690");
+  assert.equal(legacySym?.isLegacy, true);
+  assert.equal(winnerSym?.isLegacy, false);
+  assert.equal(winnerSym?.isOpen, false);
+  assert.equal(openSym?.isLegacy, false);
+  assert.equal(openSym?.isOpen, true);
+  assert.equal(perf.legacyRealizedPnl, -1002);
+  assert.equal(perf.strategyRealizedPnl, 188);
+  assert.equal(perf.strategyClosedWins, 1);
+  assert.equal(perf.strategyClosedLosses, 0);
+  assert.equal(perf.totalFees, 15);
+});

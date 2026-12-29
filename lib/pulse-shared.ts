@@ -514,6 +514,103 @@ export type PulsePortfolioSnapshot = {
   executedSignalKeysToday: string[];
 };
 
+export type PulsePerformanceBenchmarkKey = "hs300" | "sh" | "cyb" | "kc50" | "zz1000";
+
+export type PulsePerformanceBenchmarkPoint = {
+  close: number;
+  dayPct: number | null;
+  cumPct: number;
+};
+
+export type PulsePerformancePoint = {
+  date: string;
+  totalEquity: number;
+  positionPct: number;
+  cashBalance: number | null;
+  marketValue: number | null;
+  netFlow: number;
+  dayPnl: number;
+  dayReturnPct: number;
+  cumPnl: number;
+  cumReturnPct: number;
+  drawdownPct: number;
+  tradesCount: number;
+  isLive: boolean;
+  reviewId: string | null;
+  reviewTitle: string;
+  marketTone: string;
+  executionScore: number | null;
+  benchmarks: Partial<Record<PulsePerformanceBenchmarkKey, PulsePerformanceBenchmarkPoint>>;
+};
+
+export type PulsePerformanceBenchmarkSeries = {
+  key: PulsePerformanceBenchmarkKey;
+  symbol: string;
+  name: string;
+  latestDate: string;
+  latestClose: number;
+  cumReturnPct: number;
+  excessReturnPct: number;
+};
+
+export type PulsePerformanceSymbolRow = {
+  symbol: string;
+  name: string;
+  vehicle: string;
+  sector: string;
+  isLegacy: boolean;
+  isOpen: boolean;
+  totalQty: number;
+  avgCost: number;
+  lastPrice: number;
+  marketValue: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  totalPnl: number;
+  returnPct: number | null;
+  totalFees: number;
+  buyCount: number;
+  sellCount: number;
+  firstDate: string;
+  lastDate: string;
+};
+
+export type PulsePortfolioPerformanceResponse = {
+  trackId: string;
+  slug: string;
+  currency: string;
+  asOfDate: string;
+  startDate: string;
+  startEquity: number;
+  latestEquity: number;
+  latestPositionPct: number;
+  netExternalFlow: number;
+  totalPnl: number;
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  maxDrawdownStart: string | null;
+  maxDrawdownEnd: string | null;
+  winDays: number;
+  lossDays: number;
+  flatDays: number;
+  bestDay: { date: string; pnl: number; pct: number } | null;
+  worstDay: { date: string; pnl: number; pct: number } | null;
+  avgPositionPct: number;
+  totalTrades: number;
+  totalFees: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  legacyRealizedPnl: number;
+  strategyRealizedPnl: number;
+  strategyUnrealizedPnl: number;
+  strategyTotalPnl: number;
+  strategyClosedWins: number;
+  strategyClosedLosses: number;
+  benchmarks: PulsePerformanceBenchmarkSeries[];
+  points: PulsePerformancePoint[];
+  symbols: PulsePerformanceSymbolRow[];
+};
+
 export function isAShareEtfSymbol(symbol: string, vehicle = ""): boolean {
   const v = vehicle.trim().toUpperCase();
   if (v.includes("ETF") || v.includes("基金")) return true;
