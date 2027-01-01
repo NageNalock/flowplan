@@ -7,7 +7,6 @@ import {
 } from "./lib/custom-domain-routing";
 import { upgradeInsecureRequests } from "./lib/instance-https";
 import { BUILD_HEADER } from "./lib/stale-copy";
-import { drawioServerConfig } from "./lib/drawio-bundle";
 
 // Content Security Policy for every page. Scripts run only with the nonce
 // of this request (Next.js adds it to its own scripts), so an injected
@@ -58,10 +57,8 @@ export function contentSecurityPolicy(nonce: string | null, dev: boolean, plugin
 // The app itself (/, where the editor runs) may frame draw.io (DRAWIO_URL,
 // lib/drawio.ts); no other page needs it. The draw.io Flowplan ships is on
 // this origin, which 'self' allows already (#454).
-export function editorFrameOrigins(path: string): string[] {
-  if (path !== "/") return [];
-  const drawio = drawioServerConfig();
-  return drawio && !drawio.bundled && drawio.origin ? [drawio.origin] : [];
+export function editorFrameOrigins(_path: string): string[] {
+  return [];
 }
 
 // Lookups the proxy would repeat for every request, kept for a few seconds:

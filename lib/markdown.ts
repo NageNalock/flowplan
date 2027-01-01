@@ -4,7 +4,6 @@ import { tabsMarkdown, type MarkdownTab } from "./tabs-markdown";
 import { calloutType, documentSchema } from "./document-schema";
 import { calloutColor, calloutIcon } from "./callout-types";
 import { cleanHtml, htmlJson, jsonHtml } from "./document-server";
-import { citedWorks, formatReference, pandocCitation } from "./citations";
 import { ct } from "./content-locale";
 import { footnoteText } from "./footnotes";
 import { noteSpans } from "./footnote-format";
@@ -303,29 +302,9 @@ export function htmlToMarkdown(
   const doc = documentSchema().nodeFromJSON(
     htmlJson(cleanHtml(html)),
   );
-  // Citations as Pandoc "[@key]"; the bibliography lists every cited work.
   const cited: { key: string; item: string }[] = [];
-  let bibliographies = 0;
-  doc.descendants((node) => {
-    if (node.type.name === "citation") cited.push({ key: String(node.attrs.key || ""), item: String(node.attrs.item || "") });
-    if (node.type.name === "bibliography") bibliographies++;
-  });
-  const references = () =>
-    citedWorks(cited)
-      .map(
-        (item) =>
-          "- " +
-          formatReference(item, ct)
-            .map((part) =>
-              /^https?:\/\/\S+$/.test(part.text)
-                ? `<${markdownUrl(part.text)}>`
-                : part.italic
-                  ? wrapMark(markdownText(part.text), "*")
-                  : markdownText(part.text),
-            )
-            .join(""),
-      )
-      .join("\n");
+  const bibliographies = 0;
+  const references = () => "";
   const bibliography = (title: string) => {
     const list = references();
     return `## ${markdownText(title)}` + (list ? `\n\n${list}` : "");
@@ -360,14 +339,6 @@ export function htmlToMarkdown(
   // `glued`: the last character written right before this node.
   function inline(node: Node, inTable = false, before = "", after = "", glued = ""): string {
     if (node.type.name === "hardBreak") return "  \n";
-    // In the source view a citation stays as HTML, so applying keeps it.
-    if (node.type.name === "citation" && source) {
-      const spec = node.type.spec.toDOM?.(node);
-      const html = spec && specHtml(spec);
-      if (html) return html;
-    }
-    if (node.type.name === "citation")
-      return pandocCitation(String(node.attrs.key || ""), String(node.attrs.locator || ""));
     if (node.type.name === "footnote") {
       notes.push(footnoteText(node.attrs.note));
       return `[^${notes.length}]`;

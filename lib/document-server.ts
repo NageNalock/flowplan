@@ -9,8 +9,6 @@ import { calloutColor, calloutIcon } from "./callout-types";
 import { BLOCK_COLOR_VALUES } from "./block-colors";
 import { fenceLanguage } from "./code-languages";
 import { importedCodeAttributes } from "./code-block-options";
-import { sanitizeDrawioSvg } from "./drawio-svg";
-import { MAX_DRAWIO_XML } from "./drawio";
 import { cleanFlowSource, cleanFlowUnit } from "./flow-diagram";
 import { isPageBreakStyle } from "./page-break-node";
 import { occlusionAttribute } from "./study-occlusion";
@@ -230,7 +228,7 @@ export function cleanHtml(html: string, transform?: sanitize.Transformer) {
           result.attribs = masks ? { ...rest, "data-occlusion": masks } : rest;
         }
         if ("data-flow-diagram" in result.attribs || "data-flow-unit" in result.attribs) result.attribs = flowAttributes(result);
-        return "data-drawio" in result.attribs || "data-drawio-svg" in result.attribs ? drawioAttributes(result) : result;
+        return result;
       },
       // Only the known providers' player URLs survive, not any page on
       // their hosts.
@@ -270,18 +268,6 @@ function flowAttributes(result: sanitize.Tag): sanitize.Attributes {
   const { "data-flow-diagram": source, "data-flow-unit": unit, ...rest } = result.attribs;
   if (result.tagName !== "div" || source === undefined) return rest;
   return { ...rest, "data-flow-diagram": cleanFlowSource(source), "data-flow-unit": cleanFlowUnit(unit) };
-}
-function drawioAttributes(result: sanitize.Tag): sanitize.Tag {
-  const { "data-drawio": xml, "data-drawio-svg": svg, ...rest } = result.attribs;
-  if (result.tagName !== "div") return { ...result, attribs: rest };
-  return {
-    ...result,
-    attribs: {
-      ...rest,
-      "data-drawio": xml && xml.length <= MAX_DRAWIO_XML ? xml : "",
-      "data-drawio-svg": svg ? sanitizeDrawioSvg(svg) : "",
-    },
-  };
 }
 // HTML ⇄ the editor's Yjs state on the server, as @tiptap/html/server's
 // generateJSON/generateHTML do – but with one DOM (happy-dom) for the whole

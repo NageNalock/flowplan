@@ -43,15 +43,12 @@ import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
 import { FlowCode, Subscript, Superscript, TextColor } from "./text-marks";
 import { MermaidBlock } from "./mermaid-node";
-import { DrawioBlock } from "./drawio-node";
-import { FunctionPlot } from "./function-plot-node";
 import { FlowDiagram } from "./flow-diagram-node";
 import { MetricBlock } from "./metric-node";
 import { PluginBlock } from "./plugin-node";
 import { WorkflowButton } from "./workflow-button-node";
 import { PageBreak } from "./page-break-node";
 import { FlowCodeBlock } from "./code-block";
-import { Bibliography, Citation } from "./citation-nodes";
 import { meetingExtensions } from "./meeting-schema";
 import { Cloze } from "./cloze-mark";
 import { Footnote } from "./footnotes";
@@ -968,8 +965,6 @@ export const documentExtensions = [
   FlowCode,
   FlowCodeBlock,
   MermaidBlock,
-  DrawioBlock,
-  FunctionPlot,
   FlowDiagram,
   MetricBlock,
   PluginBlock,
@@ -1393,4 +1388,4 @@ export const LinkCard = Node.create({
     ];
   },
 });
-documentExtensions.push(Mention, PageLink, Columns, Column, Tabs, Tab, Media, LinkCard, Citation, Bibliography, ...meetingExtensions);
+documentExtensions.push(Mention, PageLink, Columns, Column, Tabs, Tab, Media, LinkCard, ...meetingExtensions);

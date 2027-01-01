@@ -84,8 +84,6 @@ import { latexToFormulas } from "@/lib/latex-convert";
 import { reactionBlockAt, setReactions, parseReactions } from "@/lib/block-reactions";
 import { pickTaskDue, taskAtSelection } from "@/lib/task-due-plugin";
 import { bulkTasks, canBulkTasks, selectionTasks, type BulkTaskAction } from "@/lib/task-bulk";
-import { mathActionResult } from "@/lib/math-action";
-import type { MathAction } from "@/lib/math-solve";
 import { showToast } from "./toast";
 import { safeCollisionPadding, safeInsets } from "./safe-area";
 import { textMenuMarks, textMenuSide, type MenuRect } from "@/lib/text-menu-placement";
@@ -173,17 +171,6 @@ export function TextMenu({
   const keyHints = useKeyboardHints();
   const locale = useLocale();
   const [place, setPlace] = useState<Place | null>(null);
-  // Results for a selected calculation ("3/4 + 1/6", "(a + b)²", "2x = 8").
-  const [calc, setCalc] = useState<MathAction[]>([]);
-  // The selection as a function of x, for "Graph zeichnen".
-  const [graph, setGraph] = useState<string | null>(null);
-  // Vectors in the plane to draw ("(1; 2) + (3; 1)" → a⃗, b⃗ and the sum).
-  const [arrows, setArrows] = useState<string[] | null>(null);
-  // A selected function, limit or integral (lib/math-analysis.ts): f′, f″,
-  // the curve analysis, integrals, tangents, limits – grouped under
-  // "Analysis", open once asked for.
-  const [analysis, setAnalysis] = useState<MathAction[]>([]);
-  const [analysisOpen, setAnalysisOpen] = useState(false);
   // Formulas written as text in the selection (\[ … \], \( … \)).
   const [latex, setLatex] = useState(false);
   const [spelling, setSpelling] = useState<Spelling | null>(null);
@@ -353,36 +340,12 @@ export function TextMenu({
     };
   }, [place, close, editor]);
   useEffect(() => {
-    setCalc([]);
-    setAnalysis([]);
-    setGraph(null);
-    setArrows(null);
     setLatex(false);
     if (!place || !editor || !editable) return;
     const { from, to, empty } = editor.state.selection;
     if (empty) return;
     const text = editor.state.doc.textBetween(from, to, " ");
     if (hasLatexText(text)) setLatex(true);
-    if (text.length > 300 || !/[\d)a-z]\s*[-+−*/×·÷:^²³=]|√|[([][^()[\]]*[;|,][^()[\]]*[)\]]/.test(text)) return;
-    let current = true;
-    void Promise.all([import("@/lib/math-solve"), import("@/lib/math-analysis")]).then(([{ mathActions, functionExpression, plotVectors }, { functionActions, readFunction }]) => {
-      if (!current) return;
-      setArrows(plotVectors(text, locale));
-      setCalc(mathActions(text, locale).slice(0, 4));
-      setAnalysis(functionActions(text, locale));
-      // "f(t) = …" in any variable, a term only in x.
-      const written = readFunction(text, locale);
-      setGraph(
-        written
-          ? written.body
-          : /x/.test(text) && functionExpression(text, locale)
-            ? text.trim().replace(/^(?:y|[a-zA-Z]\s*\(\s*x\s*\))\s*[=:]\s*/, "").replace(/=\s*$/, "")
-            : null,
-      );
-    });
-    return () => {
-      current = false;
-    };
   }, [place, editor, editable, locale]);
   // Keep the menu on screen – the visible part of it, above the keyboard –
   // also when its content grows (calculations, a narrow phone).
@@ -573,39 +536,6 @@ export function TextMenu({
       <span>{label}</span>
       {active && <Check size={14} className="text-menu-sub-check" aria-hidden />}
     </Dropdown.Item>
-  );
-  // A result's row: inserting it after the selection; the button at its
-  // end copies it (a sibling, so Tab reaches it and Enter on either does
-  // only its own thing).
-  const calcRow = (action: MathAction) => (
-    <div key={action.kind + action.text} className="text-menu-calc-row">
-      <button
-        type="button"
-        role="menuitem"
-        title={t("Hinter der Auswahl einfügen", "Insert after the selection")}
-        onClick={run(() => editor.view.dispatch(editor.state.tr.insertText(` ${action.text}`, to)))}
-      >
-        <Equals size={15} />
-        <span>{action.label}</span>
-        <strong>{mathActionResult(action)}</strong>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="text-menu-calc-copy"
-        aria-label={t("Ergebnis kopieren", "Copy result")}
-        title={t("Ergebnis kopieren", "Copy result")}
-        onClick={() => {
-          const text = mathActionResult(action);
-          void navigator.clipboard
-            ?.writeText(text)
-            .then(() => showToast({ text: t("Kopiert", "Copied") }))
-            .catch(() => showToast({ text: t("Kopieren nicht möglich.", "Copying failed."), tone: "error" }));
-        }}
-      >
-        <Copy size={15} />
-      </button>
-    </div>
   );
   return (
     <div
@@ -897,65 +827,6 @@ export function TextMenu({
             <CheckSquareOffset size={15} />
             <span>{t("Alle abhaken", "Check all")}</span>
           </button>
-        </div>
-      )}
-      {(calc.length > 0 || analysis.length > 0 || graph || arrows) && (
-        <div className="text-menu-calc" role="group" aria-label={t("Rechnen", "Calculate")}>
-          {graph && (
-            <button
-              type="button"
-              role="menuitem"
-              title={t("Funktionsgraph unter dem Absatz einfügen", "Insert a function graph below the paragraph")}
-              onClick={run(() => {
-                const $to = editor.state.doc.resolve(to);
-                const after = $to.after(Math.max(1, $to.depth));
-                editor
-                  .chain()
-                  .insertContentAt(after, { type: "functionPlot", attrs: { plot: JSON.stringify({ functions: [{ expr: graph, color: "#3b3fd8" }] }) } })
-                  .run();
-              })}
-            >
-              <ChartLine size={15} />
-              <span>{t("Graph zeichnen", "Draw graph")}</span>
-              <strong>{`f(x) = ${graph}`}</strong>
-            </button>
-          )}
-          {arrows && (
-            <button
-              type="button"
-              role="menuitem"
-              title={t("Die Vektoren unter dem Absatz zeichnen", "Draw the vectors below the paragraph")}
-              onClick={run(() => {
-                const $to = editor.state.doc.resolve(to);
-                const after = $to.after(Math.max(1, $to.depth));
-                const colors = ["#3b3fd8", "#e03131", "#2f9e44", "#f08c00", "#9c36b5", "#1098ad"];
-                editor
-                  .chain()
-                  .insertContentAt(after, { type: "functionPlot", attrs: { plot: JSON.stringify({ functions: arrows.map((expr, i) => ({ expr, color: colors[i % colors.length] })) }) } })
-                  .run();
-              })}
-            >
-              <ChartLine size={15} />
-              <span>{t("Vektoren zeichnen", "Draw vectors")}</span>
-              <strong>{arrows.length === 1 ? arrows[0] : t(`${arrows.length} Pfeile`, `${arrows.length} arrows`)}</strong>
-            </button>
-          )}
-          {calc.map(calcRow)}
-          {analysis.length > 0 && (
-            <button
-              type="button"
-              role="menuitem"
-              className="text-menu-calc-group"
-              aria-expanded={analysisOpen}
-              title={t("Ableitungen, Kurvendiskussion, Integrale, Grenzwerte", "Derivatives, curve analysis, integrals, limits")}
-              onClick={() => setAnalysisOpen((open) => !open)}
-            >
-              {analysisOpen ? <CaretDown size={15} /> : <CaretRight size={15} />}
-              <span>{t("Analysis", "Calculus")}</span>
-              <strong>{analysis.length}</strong>
-            </button>
-          )}
-          {analysisOpen && analysis.map(calcRow)}
         </div>
       )}
       <div className="text-menu-actions" role="group">

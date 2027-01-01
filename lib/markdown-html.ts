@@ -9,7 +9,6 @@ import { footnoteText } from "./footnotes";
 import { noteFromHtml } from "./footnote-format";
 import { fenceLanguage } from "./code-languages";
 import { importedCodeAttributes, splitInfo } from "./code-block-options";
-import { isDrawioXml } from "./drawio";
 import { flowFenceUnit, isFlowSource } from "./flow-diagram";
 import { taskList } from "./task-list-html";
 import { attrsOfSymbol, statusHtml } from "./task-status";
@@ -453,7 +452,6 @@ export function markdownToRawHtml(
         if (language === "math") return `<div data-math="${escaped(text)}">${escaped(text)}</div>`;
         // A draw.io diagram as lib/markdown.ts writes it outside ZIP
         // exports: the block again, its picture drawn on the next edit.
-        if (language === "drawio" && isDrawioXml(text)) return `<div class="drawio-block" data-drawio="${escaped(text)}" data-drawio-svg=""></div>`;
         // A flow diagram (#427) as lib/markdown.ts writes it.
         if (language === "flow" && isFlowSource(text))
           return `<div class="flow-diagram" data-flow-diagram="${escaped(text)}" data-flow-unit="${escaped(flowFenceUnit(meta))}"></div>`;

@@ -28,8 +28,6 @@ import { setBlockHandlesAlways, useBlockHandlesAlways } from "@/lib/block-handle
 import { setDiscoveryPanelsShown, useDiscoveryPanelsShown } from "@/lib/discovery-panels-prefs";
 import { setEdgeSwipePref, useEdgeSwipeChoosable, useEdgeSwipePref, useForwardSwipeHere } from "@/lib/edge-swipe-pref";
 import { useUserSettings } from "../user-context";
-import { setDrawioPref, useDrawioPrefs } from "@/lib/drawio-prefs";
-import { DRAWIO_UIS, type DrawioUi } from "@/lib/drawio";
 import type { TextMenuPref } from "@/lib/text-menu-pref";
 import { setTextMenuPrefLocal, textMenuPref, useTextMenuPref } from "@/lib/text-menu-pref-client";
 import type { PageIconPref } from "@/lib/page-icon-pref";
@@ -73,7 +71,6 @@ export default function AppearanceSection() {
   const edgeSwipe = useEdgeSwipePref();
   const edgeSwipeChoosable = useEdgeSwipeChoosable();
   const forwardSwipe = useForwardSwipeHere();
-  const drawio = useDrawioPrefs();
   const textMenu = useTextMenuPref();
   const [textMenuStatus, runTextMenu] = useSaveState();
   const chooseTextMenu = (value: TextMenuPref) => {
@@ -597,45 +594,6 @@ export default function AppearanceSection() {
           checked={lineNumbers}
           onChange={setLineNumbersByDefault}
         />
-        <SettingRow
-          anchor="drawio-theme"
-          label={t("draw.io-Design", "draw.io theme")}
-          description={t(
-            "Hell oder dunkel beim Bearbeiten von draw.io-Diagrammen; Automatisch folgt Flowplan. Nur auf diesem Gerät.",
-            "Light or dark when editing draw.io diagrams; Automatic follows Flowplan. On this device only.",
-          )}
-        >
-          <div className="segmented" role="radiogroup" aria-label={t("draw.io-Design", "draw.io theme")}>
-            {(
-              [
-                ["auto", t("Automatisch", "Automatic")],
-                ["light", t("Hell", "Light")],
-                ["dark", t("Dunkel", "Dark")],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value} data-active={drawio.theme === value}>
-                <input type="radio" name="drawio-theme" checked={drawio.theme === value} onChange={() => setDrawioPref("theme", value)} /> {label}
-              </label>
-            ))}
-          </div>
-        </SettingRow>
-        <SettingRow
-          anchor="drawio-ui"
-          label={t("draw.io-Oberfläche", "draw.io interface")}
-          description={t("Wie draw.io beim Bearbeiten aussieht. Nur auf diesem Gerät.", "How draw.io looks while editing. On this device only.")}
-        >
-          <Select
-            className={CONTROL.md}
-            name="drawio-ui"
-            aria-label={t("draw.io-Oberfläche", "draw.io interface")}
-            value={drawio.ui}
-            onChange={(e) => setDrawioPref("ui", DRAWIO_UIS.includes(e.target.value as DrawioUi) ? (e.target.value as DrawioUi) : "kennedy")}
-          >
-            <option value="kennedy">{t("Standard (Kennedy)", "Standard (Kennedy)")}</option>
-            <option value="min">{t("Minimal", "Minimal")}</option>
-            <option value="sketch">{t("Skizze (Sketch)", "Sketch")}</option>
-          </Select>
-        </SettingRow>
       </SettingGroup>
       <SettingGroup id="help" title={t("Hilfe", "Help")}>
         <SettingRow

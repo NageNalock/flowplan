@@ -42,8 +42,6 @@ import {
 } from "./math-editor";
 import { documentExtensions, FlowTaskItem, Media, widthStyle } from "@/lib/document-schema";
 import { DrawBlock } from "@/lib/draw-block-node";
-import { DrawioBlock } from "@/lib/drawio-node";
-import { mountDrawioPreview } from "@/lib/drawio-preview";
 import { BlockDirectionExtension } from "@/lib/text-direction";
 import {
   mermaidNodeView,
@@ -146,18 +144,6 @@ export default function SharedEditor({
             : e.name === "taskItem"
             ? // The box names its state in the reader's language (#201).
               FlowTaskItem.configure({ nested: true, translate: t })
-            : e.name === "drawioBlock"
-            ? DrawioBlock.extend({
-                // draw.io diagrams show their picture; editing is for members.
-                addNodeView() {
-                  return ({ node }) => {
-                    const dom = document.createElement("div");
-                    dom.contentEditable = "false";
-                    mountDrawioPreview(dom, String(node.attrs.svg || ""), !!node.attrs.xml);
-                    return { dom, ignoreMutation: () => true };
-                  };
-                },
-              })
             : e.name === "media"
             ? Media.extend({
                 renderHTML: ({ node }) => {

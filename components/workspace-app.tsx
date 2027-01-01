@@ -342,7 +342,6 @@ import { icHashUrl, parseIcHash, type IcPlace } from "@/lib/ic-shared";
 import { parseSchwabHash, schwabHashUrl, type SchwabPlace } from "@/lib/schwab-shared";
 import { PRIVATE_CAPABILITIES, type PrivateCapabilityId } from "@/lib/privacy-capabilities";
 import { PrivacyUnlockDialog, PrivacyVaultControl, capabilityIcon } from "./privacy/privacy-vault";
-import { queueDrawioOpen, setDrawioEditor } from "@/lib/drawio-prefs";
 import { PersonalFontStyle } from "./personal-font-style";
 import { WorkspaceThemeStyle } from "./workspace-theme-style";
 import { WorkspaceFavicon } from "./workspace-favicon";
@@ -847,8 +846,6 @@ export default function WorkspaceApp({
     root.classList.toggle(DONE_TASKS_PLAIN_CLASS, !strikeDone);
     return () => root.classList.remove(DONE_TASKS_PLAIN_CLASS);
   }, [strikeDone]);
-  // The draw.io editor the documents' blocks open (lib/drawio-prefs.ts).
-  setDrawioEditor(boot.instance?.drawio);
   const data = useMemo(
     () => (dataState ? layers.reduce((d, layer) => (layer.page ? safeLayer(layer.page, d) : d), dataState) : null),
     [dataState, layers],
@@ -7320,9 +7317,6 @@ export default function WorkspaceApp({
             }
           if (result?.id) {
             if (newKind === "notebook" && notebookPdf && !savedTemplate) queueNotebookImport(String(result.id), notebookPdf);
-            // "Diagramm-Seite": draw.io opens for the new page's diagram.
-            if (starterTemplate && catalogFor(LOCALE_TAG === "de-DE" ? "de" : "en")[starterTemplate]?.openDiagram)
-              queueDrawioOpen(String(result.id));
             setNotebookPdf(null);
             if (newKind === "database" && !starterTemplate && !savedTemplate && !aiCreate) rememberDatabaseKind(databaseChoice);
             setCreate(false);

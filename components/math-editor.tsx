@@ -1,7 +1,6 @@
 "use client";
 import { useLocale, useT } from "./i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { MathAction } from "@/lib/math-solve";
 import { tr } from "@/lib/locale-tag";
 import { Extension, type Editor, type Node } from "@tiptap/core";
 import { Plugin, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
@@ -256,21 +255,6 @@ export function MathEditorDialog({
     // Once, on opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // Results of the formula (fractions, binomial formulas, equations).
-  const [calc, setCalc] = useState<MathAction[]>([]);
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(() => {
-      void import("@/lib/math-solve").then(({ latexToExpression, mathActions }) => {
-        const written = latexToExpression(expression.replace(/=\s*$/, ""));
-        if (current) setCalc(written ? mathActions(written, locale).slice(0, 4) : []);
-      });
-    }, 250);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [expression, locale]);
   // Inserts a building block at the cursor.
   function insertSnippet(snippet: string) {
     const area = input.current;
@@ -424,21 +408,6 @@ export function MathEditorDialog({
         aria-label={t("Formelvorschau", "Formula preview")}
         {...(math ? { dangerouslySetInnerHTML: { __html: math.renderMath(expression, inline) } } : { children: expression })}
       />
-      {calc.length > 0 && (
-        <div className="math-calc" role="group" aria-label={t("Rechnen", "Calculate")}>
-          {calc.map((action) => (
-            <button
-              key={action.kind + action.latex}
-              type="button"
-              title={t("An die Formel anhängen", "Append to the formula")}
-              onClick={() => setExpression(`${expression.replace(/=\s*$/, "").trimEnd()} ${action.latex}`)}
-            >
-              <span>{action.label}</span>
-              <strong>{action.text.replace(/^[=⇒]\s*/, "")}</strong>
-            </button>
-          ))}
-        </div>
-      )}
       {error && !empty && (
         <p className="math-validation" role="status">
           {error}

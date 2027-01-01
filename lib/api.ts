@@ -108,7 +108,6 @@ import { notePresence, pagePresence } from "./page-presence";
 import { hiddenFileIds } from "./row-files";
 import { addBookmarks, bookmarksDatabase, parseBookmarksHtml } from "./web-clip";
 import { transcriptionEnabled } from "./transcribe";
-import { drawioServerConfig } from "./drawio-bundle";
 import {
   dayEntry,
   inPinJournal,
@@ -170,7 +169,6 @@ import {
 import { cellText } from "./cell-text";
 import { scheduleRow, cascadeTimeline, linkTimeline, restoreTimeline, unlinkTimeline } from "./row-schedule";
 import { recordDocumentAuthors } from "./document-authors";
-import { importBibliography, removeFromBibliography } from "./citations-server";
 import { rewriteFormulaReferences } from "./formula";
 import { validateCalculations } from "./database-summary";
 import { spaceColorSchema, spaceIconSchema } from "./space-appearance";
@@ -555,10 +553,6 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
       allowWorkspaceCreation:
         (await instanceSettings()).allowWorkspaceCreation || user.isAdmin,
       transcription: transcriptionEnabled() && !user.demo,
-      // The draw.io editor (DRAWIO_URL or the shipped copy, lib/drawio.ts); null when the
-      // address set is not usable, or while draw.io is switched off for the
-      // instance (#386): diagrams stay as pictures, the editor does not open.
-      drawio: (await moduleOff("drawio")) ? null : drawioServerConfig(),
       mail: !!mailConfig(),
       legal: legalLinks(),
       // The marketplace's origin and this version (lib/marketplace-config.ts); null: off.
@@ -2989,13 +2983,6 @@ async function runCommand(
         break;
       case "timeline.restore":
         result = await restoreTimeline(user, pid(), b);
-        break;
-      // The workspace's bibliography (citations).
-      case "citation.import":
-        result = await importBibliography(user, b);
-        break;
-      case "citation.remove":
-        result = await removeFromBibliography(user, b);
         break;
       case "row.move":
         result = await moveRow(user, pid(), b);

@@ -5,12 +5,9 @@ import { createRoot } from "react-dom/client";
 import { WhiteboardEmbedView } from "./whiteboard/embed";
 import { revealSpoiler } from "./link-preview";
 import { mountDiagram } from "@/lib/mermaid-render";
-import { mountDrawioPreview } from "@/lib/drawio-preview";
 import { renderMathInto } from "@/lib/math-render-lazy";
 import { enhanceCodeBlock } from "./code-block-static";
-import { citedWorks, parseItemAttribute, referenceText } from "@/lib/citations";
 import { tr } from "@/lib/locale-tag";
-import { emptyBibliography, renderReferences } from "./citation-views";
 import { finishDocumentHtml, wrapTables } from "@/lib/document-html";
 import { mountPluginBlock } from "./plugin-block";
 import { mountWorkflowButton } from "./workflow-button";
@@ -55,33 +52,9 @@ export function ReadOnlyDocument({
     const diagrams = Array.from(
       root.querySelectorAll<HTMLElement>("[data-mermaid]"),
     ).map((element) => mountDiagram(element, element.dataset.mermaid || ""));
-    // draw.io diagrams: their stored picture (draw.io is not loaded).
-    for (const element of root.querySelectorAll<HTMLElement>("[data-drawio]"))
-      mountDrawioPreview(element, element.dataset.drawioSvg || "", !!element.dataset.drawio);
     for (const element of root.querySelectorAll<HTMLElement>("[data-math]")) {
       renderMathInto(element, element.dataset.math || "", element.tagName === "SPAN");
     }
-    // Citations: the full reference as tooltip; bibliographies list them.
-    const cited = Array.from(root.querySelectorAll<HTMLElement>("[data-citation]")).map((element) => {
-      const item = parseItemAttribute(element.dataset.citationItem);
-      if (item) element.title = referenceText(item, tr);
-      return { key: element.dataset.citation || "", item: element.dataset.citationItem || "" };
-    });
-    for (const element of root.querySelectorAll<HTMLElement>("[data-bibliography]")) {
-      let list = element.querySelector<HTMLElement>("ul.bibliography-list");
-      if (!list) {
-        list = document.createElement("ul");
-        list.className = "bibliography-list";
-        element.append(list);
-      }
-      renderReferences(list, citedWorks(cited), emptyBibliography());
-    }
-    // Function graphs: drawn here, movable but not saved.
-    const plots = Array.from(root.querySelectorAll<HTMLElement>("[data-function-plot]"));
-    if (plots.length)
-      void import("@/lib/function-plot").then(({ mountPlot, parsePlot }) => {
-        for (const element of plots) mountPlot(element, parsePlot(element.dataset.functionPlot), { editable: false });
-      });
     // Flow diagrams (#427): drawn from their text.
     const flows = Array.from(root.querySelectorAll<HTMLElement>("[data-flow-diagram]"));
     if (flows.length)

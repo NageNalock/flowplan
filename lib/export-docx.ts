@@ -14,7 +14,6 @@ import { appUrl, HttpError } from "./auth";
 import { writeZip } from "./archive";
 import { calloutType } from "./document-schema";
 import { CALLOUT_COLORS, calloutColor, calloutFill, calloutIcon } from "./callout-types";
-import { citedWorks, formatReference, inlineCitation, parseItemAttribute } from "./citations";
 import { ct, contentLocale } from "./content-locale";
 import { localeTag } from "./i18n";
 import { footnoteText } from "./footnotes";
@@ -247,8 +246,6 @@ export async function buildDocx(options: DocxOptions): Promise<Buffer> {
   function inline(node: Node, block: Block): string {
     const base: RunProps = block.bold ? { b: true } : {};
     if (node.type.name === "hardBreak") return "<w:r><w:br/></w:r>";
-    if (node.type.name === "citation")
-      return run({ text: inlineCitation(parseItemAttribute(node.attrs.item), String(node.attrs.locator || ""), ct), props: base });
     if (node.type.name === "footnote") {
       const id = footnotes.length + 1;
       footnotes.push(
@@ -512,12 +509,6 @@ export async function buildDocx(options: DocxOptions): Promise<Buffer> {
         return paragraph(run({ text: ct("draw.io-Diagramm (in Word nicht als Bild enthalten)", "draw.io diagram (not included as a picture in Word)"), props: { i: true } }), paragraphProps(null, block));
       case "metricBlock":
         return paragraph(run({ text: ct("Kennzahl (nur in Flowplan)", "Metric (only in Flowplan)"), props: { i: true } }), paragraphProps(null, block));
-      case "bibliography": {
-        paragraph(run({ text: String(node.attrs.title || ct("Literaturverzeichnis", "References")) }), paragraphProps(null, block, "Heading2"));
-        for (const item of citedWorks(cited))
-          paragraph(formatReference(item, ct).map((part) => run({ text: part.text, props: { i: !!part.italic } })).join(""), paragraphProps(null, block));
-        return;
-      }
       case "image": {
         const src = String(node.attrs.src || ""),
           alt = String(node.attrs.alt || ""),
@@ -620,18 +611,7 @@ export async function buildDocx(options: DocxOptions): Promise<Buffer> {
       paragraph(run({ text: ct("Das Whiteboard dieser Seite ist in Word nicht enthalten.", "The whiteboard of this page is not part of the Word file."), props: { i: true } }));
     if (!section.html) return;
     const doc = documentNode(section.html);
-    cited.length = 0;
-    let bibliographies = 0;
-    doc.descendants((node) => {
-      if (node.type.name === "citation") cited.push({ key: String(node.attrs.key || ""), item: String(node.attrs.item || "") });
-      if (node.type.name === "bibliography") bibliographies++;
-    });
     children(doc, base);
-    if (cited.length && !bibliographies) {
-      paragraph(run({ text: ct("Literaturverzeichnis", "References") }), '<w:pStyle w:val="Heading2"/>');
-      for (const item of citedWorks(cited))
-        paragraph(formatReference(item, ct).map((part) => run({ text: part.text, props: { i: !!part.italic } })).join(""));
-    }
   });
   const language = localeTag(contentLocale());
   const document =

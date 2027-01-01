@@ -42,10 +42,7 @@ import * as calendarProfile from "../calendar-profile/handler";
 import * as calendarSyncPath from "../calendar-sync/[...path]/handler";
 import * as clipperAction from "../clipper/[action]/handler";
 import * as contacts from "../contacts/handler";
-import * as exportConfluence from "../export/confluence/handler";
 import * as exportDocx from "../export/docx/handler";
-import * as exportEpub from "../export/epub/handler";
-import * as exportJira from "../export/jira/handler";
 import * as exportPdf from "../export/pdf/handler";
 import * as filesIdHtml from "../files/[id]/html/handler";
 import * as filesIdInk from "../files/[id]/ink/handler";
@@ -76,7 +73,6 @@ import * as mobileIntentsAction from "../mobile/intents/[action]/handler";
 import * as mobileNotifications from "../mobile/notifications/handler";
 import * as mobileWidgetsAction from "../mobile/widgets/[action]/handler";
 import * as movePath from "../move/[...path]/handler";
-import * as openapiJson from "../openapi.json/handler";
 import * as pagesIdInk from "../pages/[id]/ink/handler";
 import * as pagesIdRecordings from "../pages/[id]/recordings/handler";
 import * as printToken from "../print/[token]/handler";
@@ -134,10 +130,7 @@ const routes = apiRoutes([
   ["calendar-sync/[...path]", calendarSyncPath],
   ["clipper/[action]", clipperAction],
   ["contacts", contacts],
-  ["export/confluence", exportConfluence],
   ["export/docx", exportDocx],
-  ["export/epub", exportEpub],
-  ["export/jira", exportJira],
   ["export/pdf", exportPdf],
   ["files/[id]/html", filesIdHtml],
   ["files/[id]/ink", filesIdInk],
@@ -168,7 +161,6 @@ const routes = apiRoutes([
   ["mobile/notifications", mobileNotifications],
   ["mobile/widgets/[action]", mobileWidgetsAction],
   ["move/[...path]", movePath],
-  ["openapi.json", openapiJson],
   ["pages/[id]/ink", pagesIdInk],
   ["pages/[id]/recordings", pagesIdRecordings],
   ["print/[token]", printToken],

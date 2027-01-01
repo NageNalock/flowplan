@@ -12,7 +12,6 @@ import { useLocale, useT } from "./i18n";
 import { MentionPicker, linkJournalDay, type MentionChoice, type ReferenceOptionProps } from "./mention-picker";
 import { localDate as todayLocal } from "@/lib/journal-links";
 import { TaskDue, pickTaskDue } from "@/lib/task-due-plugin";
-import { CalcHint, calcHintShown } from "@/lib/calc-hint-plugin";
 import { atOpensMention, typedMenu } from "@/lib/mention-trigger";
 import type { AnnotationResult } from "./image-annotator";
 import dynamic from "next/dynamic";
@@ -20,7 +19,6 @@ import dynamic from "next/dynamic";
 // Only after "Annotate image": its own chunk, out of the document page's first load.
 const ImageAnnotator = dynamic(() => import("./image-annotator").then((m) => m.ImageAnnotator), { ssr: false });
 const OcclusionEditor = dynamic(() => import("./study/occlusion-editor").then((m) => m.OcclusionEditor), { ssr: false });
-import { FunctionPlotView } from "./function-plot-view";
 import { FlowDiagramView, openNextFlowDiagram } from "./flow-diagram-view";
 import { MetricView } from "./metric-view";
 import { TicketRefs } from "@/lib/ticket-ref-plugin";
@@ -88,8 +86,6 @@ import {
   type DiagramTarget,
 } from "./mermaid-editor";
 import { DEFAULT_DIAGRAM } from "@/lib/mermaid-source";
-import { drawioNodeView, DrawioEditorDialog, type DrawioTarget } from "./drawio-editor";
-import { drawioEditor, drawioOpenQueued, takeDrawioOpen } from "@/lib/drawio-prefs";
 import { DocumentBlockControls } from "./document-block-controls";
 import {
   BlockShortcuts,
@@ -274,8 +270,6 @@ import { imagePlaceholderView } from "./image-placeholder-view";
 import { boardFileName } from "@/lib/whiteboard-import";
 import { Authorship, authorshipKey, type AuthorShares } from "@/lib/authorship-plugin";
 import { authorColor } from "@/lib/authorship";
-import { BibliographyView, CitationView } from "./citation-views";
-import { CitationDialog } from "./citation-dialog";
 import { Footnote, footnoteText, MAX_FOOTNOTE, type FootnoteEdit } from "@/lib/footnotes";
 import { beginUndoStep } from "@/lib/node-target";
 import { applyLinkEdit, linkTarget, removeLink, targetFits, type LinkTarget } from "@/lib/link-edit";
@@ -513,7 +507,6 @@ export default function DocumentEditor({
     [linkText, setLinkText] = useState(""),
     [linkEdit, setLinkEdit] = useState<LinkTarget | null>(null),
     [diagram, setDiagram] = useState<DiagramTarget | null>(null),
-    [drawio, setDrawio] = useState<DrawioTarget | null>(null),
     [math, setMath] = useState<MathTarget | null>(null),
     // The image being marked up (position and its attributes).
     [annotate, setAnnotate] = useState<{ pos: number; src: string; original: string | null; annotations: string | null } | null>(null),
@@ -955,7 +948,6 @@ export default function DocumentEditor({
         // Last of the Tab handlers: Tab never leaves the text (#254).
         TabStaysInText,
         TaskDue,
-        CalcHint.configure({ locale }),
         TicketRefs.configure({ pageId }),
         // The workspace's automatic links (#202) while typing and pasting.
         AutoLinkRules,
@@ -1036,8 +1028,6 @@ export default function DocumentEditor({
         Toggle.configure({ storageKey: embedded || !pageId ? null : toggleDocumentKey(userId, pageId, rowId) }),
         ...mathNodeViews(setMath),
         mermaidNodeView(setDiagram),
-        drawioNodeView(setDrawio),
-        FunctionPlotView,
         FlowDiagramView,
         MetricView.configure({ pageId }),
         PluginBlockView.configure({ pageId, title: () => linkedContext.current?.pages.find((p) => p.id === pageId)?.title || "" }),
@@ -1083,8 +1073,6 @@ export default function DocumentEditor({
         RemoteSelection,
         collaborationCursors({ pageId, rowId, generation }, liveId),
         inlineCommentExtension(generation),
-        CitationView,
-        BibliographyView,
         Authorship.configure({ onShares: (result) => authorSharesRef.current(result) }),
         // Marks the text the writing assistant works on (lib/ai/target.ts) and
         // briefly what it inserted (lib/ai/insert.ts).
@@ -1256,12 +1244,6 @@ export default function DocumentEditor({
           }
           if (_view.state.selection.$from.parent.type.name === "codeBlock")
             return false;
-          // Tab and Escape belong to a visible calculation hint ("3/4 =" also
-          // opened the slash menu with its "/").
-          if ((event.key === "Tab" || event.key === "Escape") && calcHintShown(_view.state)) {
-            setSlash(null);
-            return false;
-          }
           // "@" opens the mention dialog only where a mention can start
           // (lib/mention-trigger.ts) – inside a word, as in an e-mail
           // address, it is typed.
@@ -1387,39 +1369,6 @@ export default function DocumentEditor({
     if (!editor || editor.isDestroyed || !editable || !keyboardOpen) return;
     return followKeyboard(editor.view);
   }, [editor, editable, keyboardOpen]);
-  // A page just created from the "Diagramm-Seite" template: draw.io opens
-  // for its empty diagram as soon as the content is in the editor (the
-  // Yjs binding fills it a moment after the editor exists).
-  useEffect(() => {
-    if (!editor || editor.isDestroyed || !editable || rowId || embedded || !drawioEditor() || !drawioOpenQueued(pageId)) return;
-    const open = () => {
-      let found: number | undefined;
-      editor.state.doc.descendants((node, pos) => {
-        if (found !== undefined) return false;
-        if (node.type.name === "drawioBlock" && !node.attrs.xml) found = pos;
-        return found === undefined;
-      });
-      if (found === undefined) return false;
-      const at = found;
-      takeDrawioOpen(pageId);
-      setDrawio({ xml: "", getPos: () => at });
-      return true;
-    };
-    if (open()) return;
-    const check = () => {
-      if (open()) stop();
-    };
-    const timer = setTimeout(() => {
-      takeDrawioOpen(pageId);
-      stop();
-    }, 10_000);
-    const stop = () => {
-      clearTimeout(timer);
-      editor.off("transaction", check);
-    };
-    editor.on("transaction", check);
-    return stop;
-  }, [editor, editable, pageId, rowId, embedded]);
   // Who wrote what: the people behind the sessions, from the server (only
   // for people who may read the page); this session counts as oneself.
   const loadAuthors = useCallback(async () => {
@@ -2229,30 +2178,6 @@ export default function DocumentEditor({
       icon: ListNumbers,
       run: () => editor?.chain().focus().toggleOrderedList().run(),
     },
-    // Before the quote block, so "/zitat" finds the citation first.
-    {
-      id: "citation",
-      group: "blocks",
-      name: t("Literaturzitat", "Citation"),
-      keywords: ["zitat", "cite", "citation", "doi", "bibtex", "zotero", "literatur", "quelle", "source", "reference"],
-      description: t("Quelle zitieren: DOI, BibTeX oder Zotero", "Cite a source: DOI, BibTeX or Zotero"),
-      icon: Books,
-      run: () => setCiteOpen(true),
-    },
-    {
-      id: "bibliography",
-      group: "blocks",
-      name: t("Literaturverzeichnis", "Bibliography"),
-      keywords: ["bibliography", "literatur", "references", "quellen", "bibliographie", "literaturliste"],
-      description: t("Alle zitierten Werke als Liste", "All cited works as a list"),
-      icon: Books,
-      run: () =>
-        editor
-          ?.chain()
-          .focus()
-          .insertContent({ type: "bibliography", attrs: { title: t("Literaturverzeichnis", "References") } })
-          .run(),
-    },
     {
       id: "quote",
       group: "text",
@@ -2370,19 +2295,6 @@ export default function DocumentEditor({
         editor?.chain().focus().insertContent({ type: "flowDiagram", attrs: { source: "", unit: "" } }).run();
       },
     },
-    ...(drawioEditor()
-      ? [
-          {
-            id: "drawio",
-            group: "media" as const,
-            name: t("draw.io-Diagramm", "draw.io diagram"),
-            keywords: ["drawio", "draw.io", "diagrams.net", "diagramm", "diagram", "flowchart", "uml", "visio", "schema"],
-            description: t("Diagramme zeichnen mit draw.io", "Draw diagrams with draw.io"),
-            icon: FlowArrow,
-            run: () => setDrawio({ xml: "" }),
-          },
-        ]
-      : []),
     {
       id: "math",
       group: "math",
@@ -4022,28 +3934,6 @@ export default function DocumentEditor({
           )}
         </div>
       </Modal>
-      {citeOpen && (
-        <CitationDialog
-          open
-          workspaceId={pages.find((p) => p.id === pageId)?.workspace_id || ""}
-          onClose={() => setCiteOpen(false)}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            editor?.commands.focus();
-          }}
-          onError={onError}
-          onInsert={(item, locator) =>
-            editor
-              ?.chain()
-              .focus()
-              .insertContent({
-                type: "citation",
-                attrs: { key: item.id, item: JSON.stringify(item), locator },
-              })
-              .run()
-          }
-        />
-      )}
       <Modal
         open={boardPicker}
         title={t("Whiteboard einbetten", "Embed whiteboard")}
@@ -4277,7 +4167,6 @@ export default function DocumentEditor({
           onClose={() => setDiagram(null)}
         />
       )}
-      {drawio && <DrawioEditorDialog editor={editor} target={drawio} onClose={() => setDrawio(null)} />}
       {annotate && (
         <ImageAnnotator
           src={annotate.src}
