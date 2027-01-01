@@ -372,6 +372,10 @@ const AgentsWorkspace = dynamic(() => loadView(() => import("./agents/agents-wor
 const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").then((m) => ({ default: m.IcWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
+const InspirationStudioOverlay = dynamic(
+  () => loadView(() => import("./studio/inspiration-studio-overlay").then((m) => ({ default: m.InspirationStudioOverlay }))),
+  { ssr: false },
+);
 type PageData = DatabaseData & {
   dashboard?: unknown;
   journal?: { days: unknown[]; settings?: unknown };
@@ -6937,6 +6941,24 @@ export default function WorkspaceApp({
         workspaceId={boot.workspace.id}
         privacyToken={privacyToken}
         onClose={() => setActiveCapability(null)}
+        onSessionExpired={() => {
+          setActiveCapability(null);
+          setPrivacyToken(null);
+          setPrivacyModalOpen(true);
+          notifyError("隐私解锁会话已过期，请重新输入密码");
+        }}
+      />
+    )}
+    {canAccessPrivacy && privacyToken && activeCapability === "studio" && (
+      <InspirationStudioOverlay
+        workspaceId={boot.workspace.id}
+        privacyToken={privacyToken}
+        onClose={() => setActiveCapability(null)}
+        onLockVault={() => {
+          setActiveCapability(null);
+          setPrivacyToken(null);
+          notify("隐私能力已锁定，内存缓存已清除");
+        }}
         onSessionExpired={() => {
           setActiveCapability(null);
           setPrivacyToken(null);

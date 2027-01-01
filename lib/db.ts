@@ -36,7 +36,7 @@ function outsideAsyncTransaction(write: boolean) {
 // PRAGMA user_version: a restore refuses a backup from a newer version
 // (lib/setup-restore.ts); older ones are brought up to date by migrate().
 // Raise it together with the "Schema NN" step at the end of migrate().
-export const SCHEMA_VERSION = 152;
+export const SCHEMA_VERSION = 153;
 // Tables with an explicit insertion order (schema 94): `ORDER BY …,seq`
 // (pages have one as well, filled by the trigger pages_created_at).
 // Schema 97 (workflows): tables created with their seq column (and its
@@ -1736,6 +1736,9 @@ function migrate(d: DatabaseSync) {
   // online multi-device sync for password-gated private tools (e.g. Resume Studio)
   // without creating visible Flowplan pages or search index entries.
   migratePrivacyVault(d);
+  // Schema 153 – Owner-only Private Inspiration Studio (lib/privacy-studio.ts):
+  // encrypted prompts/drafts, private collections, GCS model catalog & usage ledger.
+  migratePrivacyStudio(d);
   // A database from a newer version keeps its number.
   if (Number((d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < SCHEMA_VERSION)
     d.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
@@ -3882,4 +3885,106 @@ export function migratePrivacyVault(d: DatabaseSync) {
     updated_at INTEGER NOT NULL,
     PRIMARY KEY(workspace_id, user_id, capability)
   );`);
+}
+
+// Schema 153 – Owner-only Private Inspiration Studio (lib/privacy-studio.ts).
+export function migratePrivacyStudio(d: DatabaseSync) {
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS privacy_studio_collections(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pstudio_cols_owner ON privacy_studio_collections(workspace_id, user_id, sort_order);
+
+    CREATE TABLE IF NOT EXISTS privacy_studio_models(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      architecture TEXT NOT NULL,
+      subdir TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT,
+      source_url TEXT,
+      trigger_words TEXT NOT NULL DEFAULT '[]',
+      defaults_json TEXT NOT NULL DEFAULT '{}',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ready',
+      pull_progress INTEGER NOT NULL DEFAULT 100,
+      pull_speed_mbps REAL NOT NULL DEFAULT 0,
+      pull_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(workspace_id, user_id, subdir, filename)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pstudio_models_owner ON privacy_studio_models(workspace_id, user_id, kind, architecture);
+
+    CREATE TABLE IF NOT EXISTS privacy_studio_jobs(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      collection_id TEXT NOT NULL,
+      batch_id TEXT,
+      parent_job_id TEXT,
+      mode TEXT NOT NULL DEFAULT 't2i',
+      architecture TEXT NOT NULL,
+      model_id TEXT,
+      model_filename TEXT NOT NULL,
+      model_name TEXT NOT NULL,
+      prompt_enc TEXT NOT NULL,
+      negative_prompt_enc TEXT NOT NULL DEFAULT '',
+      params_json TEXT NOT NULL DEFAULT '{}',
+      ref_files_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'queued',
+      stage TEXT NOT NULL DEFAULT 'queued',
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      progress_msg TEXT NOT NULL DEFAULT '',
+      error_msg TEXT,
+      image_relpath TEXT,
+      thumb_relpath TEXT,
+      width INTEGER NOT NULL DEFAULT 0,
+      height INTEGER NOT NULL DEFAULT 0,
+      actual_seed INTEGER,
+      starred INTEGER NOT NULL DEFAULT 0,
+      elapsed_ms INTEGER NOT NULL DEFAULT 0,
+      gpu_seconds REAL NOT NULL DEFAULT 0,
+      est_cost_usd REAL NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      started_at INTEGER,
+      finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_pstudio_jobs_owner ON privacy_studio_jobs(workspace_id, user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_pstudio_jobs_status ON privacy_studio_jobs(status, model_filename, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS privacy_studio_drafts(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      payload_enc TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pstudio_drafts_owner ON privacy_studio_drafts(workspace_id, user_id, sort_order);
+
+    CREATE TABLE IF NOT EXISTS privacy_studio_usage(
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      day TEXT NOT NULL,
+      month TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      duration_sec REAL NOT NULL DEFAULT 0,
+      est_cost_usd REAL NOT NULL DEFAULT 0,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pstudio_usage_owner_month ON privacy_studio_usage(workspace_id, user_id, month, day);
+  `);
 }

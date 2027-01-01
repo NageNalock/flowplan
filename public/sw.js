@@ -83,6 +83,8 @@ self.addEventListener("message", (event) => {
 function offlineKind(request, url) {
   if (request.method !== "GET" || url.origin !== self.location.origin)
     return null;
+  // Never cache owner-only Privacy Vault / Inspiration Studio routes or media.
+  if (url.pathname.startsWith("/api/privacy/")) return null;
   // Refreshes of the copy (components/offline.ts) store answers themselves.
   if (request.headers.get("x-flowplan-offline") === "1") return null;
   // draw.io's page (the editor's frame, a navigation) and files.

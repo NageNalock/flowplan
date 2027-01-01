@@ -87,7 +87,7 @@ async function authorizeInteractiveOwner(user: Identity, workspaceId: string) {
   await requireMember(user, workspaceId, "owner");
 }
 
-async function requireUnlockedVault(
+export async function requireUnlockedVault(
   user: Identity,
   workspaceId: string,
   token: string | null | undefined,

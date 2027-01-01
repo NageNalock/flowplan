@@ -8,6 +8,7 @@ import {
   FileText,
   LockKey,
   LockKeyOpen,
+  Sparkle,
   X,
 } from "@phosphor-icons/react";
 import {
@@ -19,6 +20,8 @@ import { api } from "@/components/ui";
 
 export function capabilityIcon(icon: PrivateCapabilityDef["icon"]) {
   switch (icon) {
+    case "studio":
+      return Sparkle;
     case "resume":
     default:
       return FileText;
