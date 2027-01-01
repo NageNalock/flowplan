@@ -12,8 +12,6 @@ import { isFormattedText, toPlain } from "./inline-markdown";
 import type { Field, Identity, Page } from "./types";
 import { footnoteTexts } from "./footnotes";
 import { matchedAlias, pageAliases, recordAliases } from "./aliases";
-import { pageInkSearchText } from "./page-ink-store";
-import { parseRecognizedMap } from "./ink/recognized";
 import { filteredPageIds, pageMetaSearchText, visibleScopes, workspaceProperties, workspaceTags } from "./page-properties-server";
 import { parseSearchTokens, tagFilterIds } from "./page-properties";
 import { taggedRecords } from "./tag-fields";
@@ -112,7 +110,7 @@ async function indexPage(pageId: string) {
     // Handwriting: typed text and what the device recognised (notebook
     // sheets, drawing blocks still in the document).
     // Tags and property values (#70) as words of the page.
-    [documentText(page.html || ""), await pageInkSearchText(pageId, page.kind, page.html || ""), await pageMetaSearchText(pageId)].filter(Boolean).join("\n").slice(0, 400000),
+    [documentText(page.html || ""), await pageMetaSearchText(pageId)].filter(Boolean).join("\n").slice(0, 400000),
   );
 }
 async function indexRow(pageId: string, rowId: string, fields: Field[]) {
@@ -180,14 +178,11 @@ async function indexExtra(pageId: string, key: string) {
             pageId,
           ));
   if (!entry) return;
-  // Handwriting on a PDF the device recognised (JSON: page → text).
-  const recognized =
-    prefix === "f" ? Object.values(parseRecognizedMap((await one<{ recognized: string }>("SELECT recognized FROM file_ink WHERE file_id=?", id))?.recognized)).join("\n") : "";
   await addEntry(
     pageId,
     key,
     entry.title.slice(0, 300),
-    (recognized ? `${entry.body}\n${recognized}` : entry.body).slice(0, 100000),
+    entry.body.slice(0, 100000),
   );
 }
 export async function ensureSearchIndex() {

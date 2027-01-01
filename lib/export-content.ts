@@ -27,7 +27,6 @@ import { cleanHtml, escaped, htmlJson } from "./document-server";
 import { documentSchema } from "./document-schema";
 import { ct } from "./content-locale";
 import { dashboardSummary } from "./dashboard";
-import { inkPicture, notebookExportHtml, type InkPicture } from "./ink-export";
 import { markdownToHtml } from "./markdown-import";
 import type { Identity, Page, Row, Field, Space } from "./types";
 import { filterAsync, mapAsync } from "./each-async";
@@ -75,8 +74,7 @@ export type ExportContent = {
   pageUrl: (id: string) => string;
   // A page's whiteboard picture, for embedded boards.
   boardSvg: (pageId: string) => string | null;
-  // A drawing block of a document or a sheet of a notebook (lib/ink-export.ts).
-  ink: (pageId: string, attrs: { id?: unknown; height?: unknown; paper?: unknown }) => InkPicture | null;
+  ink: (pageId: string, attrs: { id?: unknown; height?: unknown; paper?: unknown }) => { svg: string; width: number; height: number; text: string } | null;
 };
 // The lookups of an export as collectExportContent() answers them: from the
 // database, so they may return a promise. The renderers (EPUB, PDF, Word)
@@ -252,8 +250,7 @@ async function collect(user: Identity, options: ExportSelection): Promise<Collec
         svg: null,
         cover,
       };
-    // A notebook: its sheets as pictures (drawing blocks the exporters draw).
-    if (page.kind === "notebook") return { page, depth, title: page.title, html: await notebookExportHtml(page), svg: null, cover };
+    if (page.kind === "notebook") return { page, depth, title: page.title, html: "", svg: null, cover };
     if (page.kind === "document" || page.kind === "journal" || page.kind === "workflow")
       return { page, depth, title: page.title, html: (await one<{ html: string }>("SELECT html FROM documents WHERE page_id=?", page.id))?.html || "", svg: null, cover };
     // A database: its records as a table, then every record's document.
@@ -294,10 +291,7 @@ async function collect(user: Identity, options: ExportSelection): Promise<Collec
     for (const record of records) if (record.body) html += `<h2>${escaped(record.title)}</h2>${record.body}`;
     return { page, depth, title: page.title, html, svg: null, cover };
   });
-  const ink = async (pageId: string, attrs: { id?: unknown; height?: unknown; paper?: unknown }) => {
-    const page = await readable(pageId);
-    return page && !locked.has(page.id) ? (await inkPicture(page, attrs)) : null;
-  };
+  const ink = async (_pageId: string, _attrs: { id?: unknown; height?: unknown; paper?: unknown }) => null;
   return { root, space, name, pages, fileInfo, file, readable, pageUrl, boardSvg, ink };
 }
 

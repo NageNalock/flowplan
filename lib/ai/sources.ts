@@ -3,9 +3,6 @@
 // is decided elsewhere (lib/ai/access.ts) – callers check before using it.
 import { mapAsync } from "../each-async";
 import { pageMetaSearchText } from "../page-properties-server";
-import { notebookText } from "../notebook";
-import { pageInkSearchText } from "../page-ink-store";
-import { parseRecognizedMap } from "../ink/recognized";
 import { all, one } from "../db";
 import { publicHiddenFieldIds } from "../field-access";
 import { ct } from "../content-locale";
@@ -119,7 +116,7 @@ export async function pageFileText(pageId: string, max = FILE_TEXT_LIMIT): Promi
   const parts: string[] = [];
   let used = 0;
   for (const f of files) {
-    const body = [f.text || "", f.ink || "", ...Object.values(parseRecognizedMap(f.recognized))].map((t) => t.trim()).filter(Boolean).join("\n");
+    const body = [f.text || "", f.ink || ""].map((t) => t.trim()).filter(Boolean).join("\n");
     if (!body) continue;
     const part = `${ct("Datei", "File")} „${f.name || ""}“:\n${body}`.slice(0, max - used);
     parts.push(part);
@@ -151,18 +148,16 @@ export async function sourceText(pageId: string, rowId?: string | null, names = 
     const files = await pageFileText(page.id);
     const fileChunks = files ? chunkPlain(files) : [];
     if (page.kind === "notebook")
-      return { pageId, rowId: null, title: page.title, kind: "document", chunks: [...(await notebookText(page.id)).map((text) => text.slice(0, 4000)), ...fileChunks] };
+      return { pageId, rowId: null, title: page.title, kind: "document", chunks: [...fileChunks] };
     const html = (await one<{ html: string | null }>("SELECT html FROM documents WHERE page_id=?", pageId))?.html || "";
     // Tags and property values (#70) as one short chunk before the text.
     const meta = (await pageMetaSearchText(pageId)).slice(0, 1000);
-    // Drawing blocks still in the document: typed and recognised handwriting.
-    const ink = (await pageInkSearchText(pageId, page.kind, html)).slice(0, 20_000);
     return {
       pageId,
       rowId: null,
       title: page.title,
       kind: page.kind as SourceText["kind"],
-      chunks: [...(meta ? [meta] : []), ...chunkHtml(html), ...(ink ? chunkPlain(ink) : []), ...fileChunks],
+      chunks: [...(meta ? [meta] : []), ...chunkHtml(html), ...fileChunks],
     };
   }
   const row = await one<RowData>(

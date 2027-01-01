@@ -24,7 +24,6 @@ import { officeImageResponse, officePreviewResponse } from "@/lib/office-preview
 import { sheetPreviewResponse } from "@/lib/sheet-preview";
 import { uploadPath, uploadsDir } from "@/lib/storage";
 import { readMultipartStream, sweepIncoming } from "@/lib/multipart-stream";
-import { notebookPeers, sheetTrash } from "@/lib/notebook-organize";
 import { storageOverview } from "@/lib/storage-overview";
 import { backendDiagnostics } from "@/lib/diagnostics";
 import { offlineChanges, parseSince } from "@/lib/offline-changes";
@@ -73,7 +72,6 @@ import { z } from "zod";
 import { storeUpload, storeUploadFile } from "@/lib/page-upload";
 import { createFilePage, filePagePlace } from "@/lib/file-pages";
 import { claimFileId } from "@/lib/client-ids";
-import { createTemplate, libraryFile } from "@/lib/notebook-library";
 import { FONT_LIMITS, fontResponse, uploadWorkspaceFont, workspaceFontFile } from "@/lib/workspace-fonts";
 import {
   requireUser,
@@ -882,15 +880,6 @@ async function handleGET(
       return NextResponse.json(await pageGraph(user, wid, { days }), { headers: { "Cache-Control": "no-store" } });
     }
     // The page overview of a notebook (lib/notebook-organize.ts): pages for
-    // its pickers, or its deleted sheets.
-    if (path.length === 3 && path[0] === "pages" && path[2] === "notebook") {
-      const page = await requirePage(user, z.uuid().parse(path[1]));
-      await requireUnlocked(user, page);
-      if (page.kind !== "notebook") throw new HttpError(400, "Kein Notizbuch.");
-      const part = z.enum(["peers", "trash"]).parse(url.searchParams.get("part"));
-      return NextResponse.json(part === "peers" ? await notebookPeers(user, page) : { trash: await sheetTrash(page) }, { headers: { "Cache-Control": "no-store" } });
-    }
-    // Flashcards (lib/study.ts): the person's own counts and next cards of a
     if (path.length === 3 && path[0] === "pages" && path[2] === "unlinked") {
       const page = await requirePage(user, z.uuid().parse(path[1]));
       await requireUnlocked(user, page);
@@ -1714,19 +1703,7 @@ async function handleGET(
     // A face uploaded for a workspace's look (#196): for its members and guests.
     if (path.length === 2 && path[0] === "workspace-fonts") return fontResponse(await workspaceFontFile(path[1], { user }));
     // Pictures of own stickers and paper templates of notebooks.
-    if (path.length === 2 && path[0] === "notebook-library") {
-      const asset = await libraryFile(user, path[1]);
-      return new Response(new Uint8Array(asset.data), {
-        headers: {
-          "Content-Type": /^image\/(png|jpeg|gif|webp)$/.test(asset.mime) ? asset.mime : "application/octet-stream",
-          "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(asset.name)}`,
-          "Cache-Control": "private, max-age=3600",
-          "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": "default-src 'none'; sandbox",
-          "Cross-Origin-Resource-Policy": "same-origin",
-        },
-      });
-    }
+    if (path.length === 2 && path[0] === "notebook-library") throw new HttpError(404, "Nicht gefunden.");
     if (path[0] === "files" && path[1]) return await fileResponse(req, await readableFile(user, path[1]));
     if (path[0] === "export") {
       const wid = url.searchParams.get("workspace") || "";
@@ -2585,27 +2562,6 @@ async function handlePOST(
       return NextResponse.json(await transaction(async () => await uploadWorkspaceFont(user, workspaceId, { name: data.get("name"), file: { name: file.name, bytes } }), user));
     }
     // A new own paper template of notebooks (lib/notebook-library.ts).
-    if (path.length === 1 && path[0] === "notebook-library") {
-      if (user.demo || user.apiScope === "clipper") throw new HttpError(403, "Hier nicht verfügbar.");
-      requireBodySize(req, 21 * 1024 * 1024, "Maximal 20 MB pro Vorlage.");
-      const data = await readFormData(req);
-      const file = data.get("file");
-      if (!(file instanceof File)) throw new HttpError(400, "Datei fehlt.");
-      const bytes = Buffer.from(await file.arrayBuffer());
-      return NextResponse.json(
-        await transaction(
-          async () =>
-            await createTemplate(user, {
-              pageId: data.get("pageId"),
-              name: data.get("name"),
-              fit: data.get("fit"),
-              pdfPage: data.get("pdfPage"),
-              file: { name: file.name, type: file.type, bytes },
-            }),
-          user,
-        ),
-      );
-    }
     if (path[0] === "upload") {
       // Streamed (lib/multipart-stream.ts): the file goes to a temporary
       // file as it arrives, never into memory – uploads of up to 10 GB.

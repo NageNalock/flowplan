@@ -1,4 +1,3 @@
-import { pageFileIds, serverImageLoader } from "./notebook-library";
 import { withLookups, type Awaitable } from "./resolve-ahead";
 import { isFormattedText, toPlain } from "./inline-markdown";
 import { readableDatabase } from "./field-access";
@@ -35,13 +34,6 @@ type AsyncMarkdownContext = Awaitable<MarkdownContext>;
 import { contentLocale, ct } from "./content-locale";
 import { dayTitle as localDayTitle, dayTitleFormatOf } from "./journal-title";
 import { dashboardSummary } from "./dashboard";
-import { inkPicture } from "./ink-export";
-import { notebookPaper, notebookSheets, notebookText } from "./notebook";
-import { notebookRecordings } from "./notebook-audio";
-import { formatClock } from "./ink/audio-sync";
-import { pageInkDocs } from "./page-ink-store";
-import { emptyInk } from "./ink/model";
-import { notebookPdf, notebookPdfSheets } from "./ink/notebook-pdf";
 import { commentText } from "./comment-content";
 import { toFrontmatter, type Frontmatter, type FrontmatterValue } from "./frontmatter";
 import { aliasList, pageAliases } from "./aliases";
@@ -289,18 +281,7 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
   };
   // Drawing blocks of a page: their picture as SVG next to the attachments
   // (ZIP), and their text.
-  const inkImage = async (page: Page, from: string, attrs: Record<string, unknown>) => {
-    if (locked.has(page.id)) return null;
-    const picture = await inkPicture(page, attrs);
-    if (!picture) return null;
-    let image: string | null = null;
-    if (zip && picture.svg) {
-      const path = `${prefixOfPath(from)}assets/${exportName(page.title)}-${page.id}-${String(attrs.id)}.svg`;
-      add(path, Buffer.from(picture.svg), true);
-      image = relative(from, path);
-    }
-    return { image, text: picture.text };
-  };
+  const inkImage = async (_page: Page, _from: string, _attrs: Record<string, unknown>) => null;
   // Blocks other texts link to keep their id as a marker ("^id", #88).
   let linkedBlocks: Awaited<ReturnType<typeof linkedBlockIds>> | null = null;
   const linked = async (owner: string, blockId: string) => !!(linkedBlocks ??= (await linkedBlockIds(workspaceId))).get(owner)?.has(blockId);
@@ -652,54 +633,7 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
     }
     if (page.kind === "document") await history(path, page.id, null, page.title);
     if (page.kind === "notebook") {
-      // A short stub: the notebook itself as a PDF next to it (ZIP), and the
-      // text typed or recognised on its sheets.
-      const sheets = await notebookSheets(page.id);
-      markdown += `*${markdownText(sheets.length === 1 ? ct("Notizbuch mit einem Blatt", "Notebook with one sheet") : ct(`Notizbuch mit ${sheets.length} Blättern`, `Notebook with ${sheets.length} sheets`))}*\n\n`;
-      if (zip && !locked.has(page.id)) {
-        const pdfPath = `${prefix(page.id)}assets/${exportName(page.title)}-${page.id}.pdf`;
-        const defaults = await notebookPaper(page.id);
-        const inks = await pageInkDocs(page.id);
-        const pdfSheets = notebookPdfSheets(
-          defaults,
-          sheets.map((sheet) => ({ ...sheet, ink: inks.get(sheet.id)?.doc ?? emptyInk() })),
-        );
-        // Background PDFs only when the person could download them.
-        const files = new Set(await flatMapAsync(sheets, async (sheet) => (sheet.background && await fileInfo(sheet.background.file) ? [sheet.background.file] : [])));
-        const pageFiles = await pageFileIds(page.id);
-        // Own paper templates that are PDF pages load like backgrounds.
-        for (const sheet of pdfSheets) if (sheet.paper?.image?.kind === "pdf" && sheet.paper.image.file && pageFiles.has(sheet.paper.image.file)) files.add(sheet.paper.image.file);
-        pending.push({
-          path: pdfPath,
-          build: () =>
-            notebookPdf(
-              pdfSheets,
-              async (file) => {
-                if (!files.has(file)) return null;
-                try {
-                  return readFileSync((await uploadSource(file)));
-                } catch {
-                  return null;
-                }
-              },
-              // Pictures on sheets and own paper: the page's PNG and JPEG files.
-              { title: page.title, loadImage: serverImageLoader(pageFiles) },
-            ),
-        });
-        markdown += markdownLink(ct("Notizbuch als PDF", "Notebook as PDF"), relative(path, pdfPath)) + "\n\n";
-      } else markdown += markdownLink(ct("Notizbuch in Flowplan öffnen", "Open the notebook in Flowplan"), `${appUrl().replace(/\/$/, "")}/#page=${page.id}`) + "\n\n";
-      for (const text of locked.has(page.id) ? [] : (await notebookText(page.id))) markdown += `${markdownText(text)}\n\n`;
-      // Audio recordings (lib/notebook-audio.ts): next to it in a ZIP, linked otherwise.
-      const recordings = locked.has(page.id) ? [] : await notebookRecordings(page.id);
-      if (recordings.length) {
-        markdown += `## ${markdownText(ct("Aufnahmen", "Recordings"))}\n\n`;
-        for (const r of recordings) {
-          const link = await ctx.url(`/api/files/${r.fileId}`);
-          const label = `${r.name} (${formatClock(r.durationMs)})`;
-          markdown += `- ${link ? markdownLink(label, link) : markdownText(label)}\n`;
-        }
-        markdown += "\n";
-      }
+      // Notebooks removed.
     } else if (page.kind === "workflow") {
       // Workflows removed.
     } else if (page.kind === "dashboard") {

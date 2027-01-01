@@ -10,7 +10,7 @@ import { ViewerLoading } from "@/components/viewer-state";
 import { ArrowsOut, FilePdf, SidebarSimple } from "@phosphor-icons/react";
 import { ContextMenu } from "./context-menu";
 import { useT } from "./i18n";
-import { canvasSize } from "@/lib/ink/coords";
+import { canvasSize } from "./pdf-page";
 
 export type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
 // The viewer itself (pages, zoom, annotating) loads on first use, as does

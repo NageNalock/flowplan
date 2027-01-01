@@ -1,16 +1,33 @@
 "use client";
-// A colour picker without a library: saturation/brightness area, hue
-// slider, hex field and a row of recent colours. Pointer events throughout
-// (mouse, finger, Apple Pencil); the area moves with the arrow keys
-// (Shift: in larger steps), the hue is a native range input. Colours are
-// "#rrggbb". `onChange` follows every move; `onCommit` comes at the end of a
-// drag, a key press, a valid hex or a recent colour (to remember it).
-// Where the browser has the EyeDropper API (Chrome, Edge – not Safari), a
-// button picks a colour from the screen; elsewhere it is not shown.
 import { useEffect, useRef, useState } from "react";
 import { Eyedropper } from "@phosphor-icons/react";
-import { useT } from "../i18n";
-import { hexToHsv, hsvToHex, normalizeHex, type Hsv } from "@/lib/ink/color";
+import { useT } from "./i18n";
+
+type Hsv = { h: number; s: number; v: number };
+const HEX = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
+
+function normalizeHex(value: string): string | null {
+  const m = HEX.exec(value.trim());
+  if (!m) return null;
+  const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+  return `#${hex.toLowerCase()}`;
+}
+function hexToHsv(hex: string): Hsv {
+  const c = normalizeHex(hex) || "#000000";
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b),
+    d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: max ? d / max : 0, v: max };
+}
+function hsvToHex({ h, s, v }: Hsv): string {
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6;
+    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 type EyeDropperApi = new () => { open: () => Promise<{ sRGBHex: string }> };
@@ -28,8 +45,6 @@ export function ColorPicker({
   recent?: string[];
 }) {
   const t = useT();
-  // The hue is kept apart: grey and black have none of their own, and the
-  // area should not jump back to red when the colour passes through them.
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value));
   const current = useRef(value);
   useEffect(() => {
@@ -44,7 +59,6 @@ export function ColorPicker({
   useEffect(() => setHex(value), [value]);
   const area = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
-  // After mounting (the server has no window).
   const [canPick, setCanPick] = useState(false);
   useEffect(() => setCanPick(!!eyeDropper()), []);
   const pickFromScreen = async () => {
@@ -57,9 +71,7 @@ export function ColorPicker({
       setHsv(hexToHsv(color));
       onChange(color);
       onCommit?.(color);
-    } catch {
-      // Cancelled (Escape).
-    }
+    } catch {}
   };
 
   const apply = (next: Hsv, commit = false) => {

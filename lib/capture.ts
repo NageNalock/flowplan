@@ -10,7 +10,6 @@ import { journalLocked, lockedPageIds } from "./journal-extras";
 import { cleanHtml } from "./document-server";
 import { replaceRowDocument, selectedRowTemplate } from "./row-documents";
 import { fillNewRecord } from "./record-template-apply";
-import { rowCreated } from "./automations";
 import { indexRowTasks } from "./doc-tasks";
 import { autoDatabaseSnapshot } from "./database-operations";
 import { stripCells, unwritableFieldIds } from "./field-access";
@@ -148,6 +147,5 @@ export async function captureRecord(user: Identity, raw: unknown) {
     // A captured task (the desktop app's "As a task for today") counts at once.
     if (html.includes('data-type="taskItem"')) await indexRowTasks(user, page, rid);
   }
-  await rowCreated(user, page, rid);
   return { id: page.id, rowId: rid };
 }

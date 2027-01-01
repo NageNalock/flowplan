@@ -86,8 +86,6 @@ export async function register() {
     await startReminderWorker(() => void dispatchPush());
     const { startTaskWorker } = await import("./lib/doc-tasks");
     await startTaskWorker(() => void dispatchPush());
-    const { startAutomationWorker } = await import("./lib/automations");
-    startAutomationWorker(() => void dispatchPush());
     // Page owners are reminded once a review date has passed.
     const { startReviewWorker } = await import("./lib/page-review");
     startReviewWorker(() => void dispatchPush());

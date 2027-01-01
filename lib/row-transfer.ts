@@ -24,7 +24,6 @@ import { replaceRowDocument } from "./row-documents";
 import { hiddenFileIds } from "./row-files";
 import { maintainRowOrders } from "./row-order-server";
 import { ROWS_BULK_MAX } from "./bulk-limits";
-import { rowCreated } from "./automations";
 import { cellText } from "./cell-text";
 import type { Field, Identity, Page, Row } from "./types";
 import { filterAsync, mapAsync } from "./each-async";
@@ -264,7 +263,6 @@ export async function transferRows(user: Identity, sourcePageId: string, raw: un
   await run("UPDATE pages SET updated_at=? WHERE id IN (?,?)", nowText(), source.id, target.id);
   await maintainRowOrders(target.id);
   if (b.mode === "move") await maintainRowOrders(source.id);
-  for (const rid of results) await rowCreated(user, target, rid);
   return { ids: results, created, target: target.id, count: results.length };
 }
 

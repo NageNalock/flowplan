@@ -23,7 +23,6 @@ import { parseAffine, type AffineOptions } from "./affine";
 import { isSnapshotZip, isSqlite, readAffineFile, readSnapshotZip } from "./affine-read";
 import { parseEnex } from "./evernote";
 import { isGoogleTakeout, parseGoogleDocs, resolveDocx } from "./google-docs";
-import { isPdf, isPdfArchive, parseGoodNotesUpload, refuseGoodNotes } from "./goodnotes";
 import { isObsidianVault, parseObsidian, type ObsidianOptions } from "./obsidian";
 import { isWordArchive, parseWord, refuseLegacyOffice } from "./word";
 import { previewImport, requireSpace, writeImport, type ImportMode, type ImportPreview, type ImportResult } from "./write";
@@ -65,7 +64,7 @@ export async function zipFileEntries(path: string) {
 export function detectSource(name: string, bytes: Buffer, entries?: Map<string, Buffer>): ImportSource | null {
   if (isSqlite(bytes)) return /\.(affine|db)$/i.test(name) || !entries ? "affine" : null;
   if (/\.enex$/i.test(name) || (!isZip(bytes) && /<en-export[\s>]/.test(bytes.subarray(0, 4096).toString("utf8")))) return "evernote";
-  if (!entries) return /\.docx$/i.test(name) ? "word" : /\.html?$/i.test(name) ? "gdocs" : isPdf(bytes) ? "goodnotes" : null;
+  if (!entries) return /\.docx$/i.test(name) ? "word" : /\.html?$/i.test(name) ? "gdocs" : null;
   const names = [...entries.keys()];
   if (names.length && names.every((n) => /\.enex$/i.test(n))) return "evernote";
   if (names.includes("word/document.xml")) return "word";
@@ -74,7 +73,6 @@ export function detectSource(name: string, bytes: Buffer, entries?: Map<string, 
   if (isObsidianVault(entries)) return "obsidian";
   if (isWordArchive(entries)) return "word";
   if (isGoogleTakeout(entries)) return "gdocs";
-  if (isPdfArchive(entries)) return "goodnotes";
   return null;
 }
 
@@ -98,7 +96,6 @@ export async function parseImport(name: string, input: Buffer | { path: string }
   if (!Buffer.isBuffer(input)) {
     const head = fileHead(input.path);
     refuseLegacyOffice(name, head);
-    refuseGoodNotes(name, head);
     // The workspace file stays on disk, however large it is.
     if (isSqlite(head) && (!chosen || chosen === "auto" || chosen === "affine")) {
       const ws = readAffineFile(input.path, importTitle(name));
@@ -129,7 +126,6 @@ export async function parseImport(name: string, input: Buffer | { path: string }
   }
   const bytes = input;
   refuseLegacyOffice(name, bytes);
-  refuseGoodNotes(name, bytes);
   const budget = { left: 512 * 1024 * 1024 };
   const zipped = isZip(bytes);
   const entries = zipped ? await zipEntries(bytes, budget) : undefined;
@@ -162,8 +158,7 @@ export async function parseImport(name: string, input: Buffer | { path: string }
       return resolveDocx(parseGoogleDocs(docEntries, title), docEntries, budget);
     }
     case "goodnotes":
-      // A PDF, or a ZIP of PDFs: one notebook each.
-      return parseGoodNotesUpload(name, bytes, entries, title);
+      throw new HttpError(400, "GoodNotes-Import ist nicht verfügbar.");
     case "anki":
       // Anki packages have their own path (importFromSource → lib/importers/anki.ts).
       throw new HttpError(400, "Anki-Pakete bitte als .apkg- oder .colpkg-Datei importieren.");

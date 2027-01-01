@@ -1,4 +1,3 @@
-import { createNotebook } from "./notebook";
 import { id, run, all, one, transaction } from "./db";
 import { ct } from "./content-locale";
 import { databaseKinds, databaseSetup as setupDatabase, defaultFields as setupDefaultFields, defaultViews as setupDefaultViews, flashcardsSetup as setupFlashcards, type DatabaseKind } from "./database-setup";
@@ -72,8 +71,6 @@ export async function createPage(
   }
   else await run("INSERT INTO documents(page_id) VALUES(?)", pid);
   if (kind === "dashboard") await run("INSERT INTO dashboards(page_id) VALUES(?)", pid);
-  // Notebooks start with one sheet of the default paper (lib/notebook.ts).
-  if (kind === "notebook") await createNotebook(pid);
   return pid;
 }
 // The built-in first page of a personal workspace ("Willkommen bei Flowplan").

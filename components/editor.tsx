@@ -61,9 +61,6 @@ import {
 import { BlockIds, HeadingLinks } from "@/lib/block-ids-plugin";
 import { showToast, showUndo } from "./toast";
 import { copyImage } from "@/lib/copy-image";
-import { drawBlockNode } from "./ink/draw-block";
-import { queueDrawingStart } from "./ink/drawing-start";
-import { newDrawBlockId } from "@/lib/draw-block-node";
 import { Select } from "./select";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import {
@@ -990,8 +987,6 @@ export default function DocumentEditor({
         LinkCard,
         linkedDatabaseNode(() => linkedContext.current),
         syncedBlockNode(() => syncedContext.current),
-        // Handwriting; the ink is stored per page (not in record documents).
-        drawBlockNode({ pageId, enabled: !rowId }),
         Footnote.configure({ edit: (target) => openFootnote.current(target) }),
         BlockDirectionExtension.configure({ auto: true }),
         BlockColorAttribute,
@@ -2327,28 +2322,6 @@ export default function DocumentEditor({
     ...(rowId
       ? []
       : [
-          {
-            id: "draw",
-            group: "media" as const,
-            name: t("Zeichnen", "Draw"),
-            keywords: ["zeichnen", "draw", "dessin", "dessiner", "handschrift", "handwriting", "sketch", "skizze", "croquis", "stift", "pencil", "ink", "tinte", "scribble"],
-            description: t("Handschrift und Skizzen mit Stift oder Finger", "Handwriting and sketches with a pen or finger"),
-            icon: Scribble,
-            run: () => {
-              const id = newDrawBlockId();
-              // The new block starts in drawing mode (#311): no tap first.
-              queueDrawingStart(id);
-              editor
-                ?.chain()
-                .focus()
-                .command(({ tr, state }) => {
-                  if (state.selection instanceof NodeSelection) tr.setSelection(Selection.near(tr.doc.resolve(state.selection.to)));
-                  return true;
-                })
-                .insertContent([{ type: "drawBlock", attrs: { id, page: pageId, height: 300, paper: "lined" } }, { type: "paragraph" }])
-                .run();
-            },
-          },
         ]),
     {
       // A meeting with recording, transcript and AI notes (#199).

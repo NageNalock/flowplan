@@ -607,8 +607,6 @@ async function pageTemplatePayload(user: Identity, p: Page): Promise<string> {
               "SELECT html FROM documents WHERE page_id=?",
               p.id,
             ))?.html || "",
-          // Notebooks: their sheets' paper and handwriting.
-          ...(p.kind === "notebook" ? { notebook: await notebookArchive(p.id) } : {}),
           meta: await portableMeta(p.id),
         })
   );
@@ -756,7 +754,6 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
       snapshots,
       present,
       backlinks,
-      notebook: await notebookData(user, p),
       html: "",
     };
   let doc = await one<{ state: Uint8Array | null; html: string; generation: string }>(
@@ -2983,7 +2980,6 @@ async function runCommand(
             "<p></p>",
             uuid.parse(b.documentGeneration),
           );
-        await rowCreated(user, await requirePage(user, pid()), rid);
         result = { id: rid };
         break;
       }
@@ -3055,7 +3051,6 @@ async function runCommand(
             user.id,
             row.id,
           );
-          await rowChanged(user, p, row.id, before, cells, fieldsNow);
         }
         result = { document: applied.document, cells: Object.keys(applied.cells) };
         break;
@@ -3178,7 +3173,6 @@ async function runCommand(
           user.id,
           rid,
         );
-        await rowChanged(user, p, rid, before, cells, fieldsNow);
         const titleField = fieldsNow[0]?.id || "title";
         const [oldTitle, newTitle] = [cellText(before[titleField]), cellText(cells[titleField])];
         if (oldTitle !== newTitle)
@@ -3228,59 +3222,6 @@ async function runCommand(
       }
       case "dashboard.save":
         result = await saveDashboard(await write(), b.tiles);
-        break;
-      // Notebooks: sheets, their order and paper, PDF import (lib/notebook.ts).
-      case "notebook.paper":
-      case "notebook.sheet.add":
-      case "notebook.sheet.duplicate":
-      case "notebook.sheet.delete":
-      case "notebook.sheet.move":
-      case "notebook.sheet.paper":
-      case "notebook.import":
-      // PDFs kept beside the sheets (#392).
-      case "notebook.attach":
-      case "notebook.detach":
-      // The page overview (lib/notebook-organize.ts).
-      case "notebook.sheet.meta":
-      case "notebook.sheet.links":
-      case "notebook.outline":
-      case "notebook.outline.add":
-      case "notebook.sheets.duplicate":
-      case "notebook.sheets.delete":
-      case "notebook.trash.restore":
-        result = await notebookCommand(user, await write(), action, b);
-        break;
-      // Pictures, own stickers and paper templates of notebooks (lib/notebook-library.ts).
-      case "notebook.pictures":
-        result = { pictures: await notebookPictures(user, b.pageId) };
-        break;
-      case "notebook.stickers":
-        result = { stickers: await listStickers(user, b.pageId) };
-        break;
-      case "notebook.sticker.save":
-        result = await saveSticker(user, b);
-        break;
-      case "notebook.sticker.rename":
-        result = await renameSticker(user, b);
-        break;
-      case "notebook.sticker.delete":
-        result = await deleteSticker(user, b);
-        break;
-      case "notebook.sticker.insert":
-        result = await insertSticker(user, b);
-        break;
-      case "notebook.templates":
-        result = { templates: await listTemplates(user, b.pageId) };
-        break;
-      case "notebook.template.update":
-        result = await updateTemplate(user, b);
-        break;
-      case "notebook.template.delete":
-        result = await deleteTemplate(user, b);
-        break;
-      // Copy or move sheets into another notebook: rights on both checked there.
-      case "notebook.sheets.transfer":
-        result = await transferSheets(user, b);
         break;
       case "row.access":
         result = await setRowAccess(user, b);
@@ -4547,12 +4488,8 @@ import { purgeTrashedRow, restoreTrashedRow, trashRow } from "./row-trash";
 import { purgeTrashedFile, restoreFile, trashFiles, trashUnusedFiles } from "./file-trash";
 import { emptyTrash, purgeTemplate, purgeTrashedPage, restoreTrashedPage, trashDays } from "./trash";
 import { dashboardData, saveDashboard } from "./dashboard";
-import { notebookArchive, notebookCommand, notebookData } from "./notebook";
 import { discardTemplateDraft, openTemplateDraft, replaceTemplateContent, requireEditableTemplate, templateDraftInfo } from "./template-drafts";
-import { deleteSticker, deleteTemplate, insertSticker, listStickers, listTemplates, notebookPictures, renameSticker, saveSticker, updateTemplate } from "./notebook-library";
-import { transferSheets } from "./notebook-organize";
 import { quotaCheckpoint, setWorkspaceQuota } from "./instance-ops";
-import { rowChanged, rowCreated } from "./automations";
 import { applyDatabaseProposal, forgetAiFields, prepareAiFields } from "./ai/database-fields";
 import { ct, contentLocale } from "./content-locale";
 import { TABLE_DATABASE_LIMITS, tableToDatabase } from "./table-database";

@@ -40,7 +40,6 @@ import * as banners from "../banners/handler";
 import * as exportDocx from "../export/docx/handler";
 import * as exportPdf from "../export/pdf/handler";
 import * as filesIdHtml from "../files/[id]/html/handler";
-import * as filesIdInk from "../files/[id]/ink/handler";
 import * as filesIdOffice from "../files/[id]/office/handler";
 import * as filesIdOfficeImage from "../files/[id]/office/image/handler";
 import * as filesIdSheet from "../files/[id]/sheet/handler";
@@ -58,23 +57,19 @@ import * as mobileIntentsAction from "../mobile/intents/[action]/handler";
 import * as mobileNotifications from "../mobile/notifications/handler";
 import * as mobileWidgetsAction from "../mobile/widgets/[action]/handler";
 import * as movePath from "../move/[...path]/handler";
-import * as pagesIdInk from "../pages/[id]/ink/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
 import * as related from "../related/handler";
 import * as scimV2Path from "../scim/v2/[...path]/handler";
 import * as setupRestore from "../setup/restore/handler";
 import * as shareTokenFilesFileIdHtml from "../share/[token]/files/[fileId]/html/handler";
-import * as shareTokenFilesFileIdInk from "../share/[token]/files/[fileId]/ink/handler";
 import * as shareTokenFilesFileIdOffice from "../share/[token]/files/[fileId]/office/handler";
 import * as shareTokenFilesFileIdOfficeImage from "../share/[token]/files/[fileId]/office/image/handler";
 import * as shareTokenFilesFileIdSheet from "../share/[token]/files/[fileId]/sheet/handler";
 import * as shareTokenFilesFileId from "../share/[token]/files/[fileId]/handler";
 import * as shareTokenFiles from "../share/[token]/files/handler";
 import * as shareTokenFontsFontId from "../share/[token]/fonts/[fontId]/handler";
-import * as shareTokenInk from "../share/[token]/ink/handler";
 import * as shareTokenLive from "../share/[token]/live/handler";
-import * as shareTokenNotebook from "../share/[token]/notebook/handler";
 import * as shareToken from "../share/[token]/handler";
 import * as shareTokenUnlock from "../share/[token]/unlock/handler";
 import * as siteInfo from "../site-info/handler";
@@ -104,7 +99,6 @@ const routes = apiRoutes([
   ["export/docx", exportDocx],
   ["export/pdf", exportPdf],
   ["files/[id]/html", filesIdHtml],
-  ["files/[id]/ink", filesIdInk],
   ["files/[id]/office", filesIdOffice],
   ["files/[id]/office/image", filesIdOfficeImage],
   ["files/[id]/sheet", filesIdSheet],
@@ -122,23 +116,19 @@ const routes = apiRoutes([
   ["mobile/notifications", mobileNotifications],
   ["mobile/widgets/[action]", mobileWidgetsAction],
   ["move/[...path]", movePath],
-  ["pages/[id]/ink", pagesIdInk],
   ["print/[token]", printToken],
   ["print", print],
   ["related", related],
   ["scim/v2/[...path]", scimV2Path],
   ["setup/restore", setupRestore],
   ["share/[token]/files/[fileId]/html", shareTokenFilesFileIdHtml],
-  ["share/[token]/files/[fileId]/ink", shareTokenFilesFileIdInk],
   ["share/[token]/files/[fileId]/office", shareTokenFilesFileIdOffice],
   ["share/[token]/files/[fileId]/office/image", shareTokenFilesFileIdOfficeImage],
   ["share/[token]/files/[fileId]/sheet", shareTokenFilesFileIdSheet],
   ["share/[token]/files/[fileId]", shareTokenFilesFileId],
   ["share/[token]/files", shareTokenFiles],
   ["share/[token]/fonts/[fontId]", shareTokenFontsFontId],
-  ["share/[token]/ink", shareTokenInk],
   ["share/[token]/live", shareTokenLive],
-  ["share/[token]/notebook", shareTokenNotebook],
   ["share/[token]", shareToken],
   ["share/[token]/unlock", shareTokenUnlock],
   ["site-info", siteInfo],

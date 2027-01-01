@@ -248,7 +248,6 @@ import type {
   Space,
 } from "@/lib/types";
 import { PageExportDialog } from "./page-export";
-import { queueNotebookImport } from "./notebook/pending-import";
 import { MobileTabBar, guardChromeTouches, useShellDocument, useSoftKeyboard } from "./mobile-tab-bar";
 import { HideKeyboardButton } from "./hide-keyboard-button";
 import {
@@ -385,7 +384,6 @@ function Loading({ what }: { what: "document" | "whiteboard" }) {
 // (preloadOfflineViews) would not be the code the view then asks for.
 const loadEditor = () => import("./editor");
 const loadDatabaseView = () => import("./database-view");
-const loadNotebookView = () => import("./notebook/notebook-view");
 const DocumentEditor = dynamic(() => loadView(loadEditor), {
   ssr: false,
   loading: () => <Loading what="document" />,
@@ -401,8 +399,6 @@ const DashboardView = dynamic(() => loadView(() => import("./dashboard-view")), 
 const LibraryView = dynamic(() => loadView(() => import("./library-view")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
 // The workspace's library with all shelves and its search (#library).
 const LibraryHome = dynamic(() => loadView(() => import("./library-home")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
-// Notebooks bring the ink engine: loaded with the first notebook.
-const NotebookView = dynamic(() => loadView(loadNotebookView), { ssr: false, loading: () => <PageSkeleton compact /> });
 // The introduction (with its import and admin steps) and the checklist
 // "Erste Schritte": loaded only for the people who see them.
 const Onboarding = dynamic(() => import("./onboarding").then((m) => m.Onboarding), { ssr: false });
@@ -435,7 +431,6 @@ const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-wor
 const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
 type PageData = DatabaseData & {
   dashboard?: import("./dashboard-view").DashboardPayload;
-  notebook?: import("@/lib/notebook").NotebookPayload;
   journal?: { days: JournalDay[]; settings?: JournalSettings };
   journalDay?: {
     journalId: string;
@@ -2354,7 +2349,7 @@ export default function WorkspaceApp({
       void offlineMarker().then((marker) => {
         const build = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_META}"]`)?.content;
         if (stopped || !marker || deviceOffline() || appCopyHolds(marker.app, build)) return;
-        for (const load of [loadEditor, loadDatabaseView, loadNotebookView]) void load().catch(() => {});
+        for (const load of [loadEditor, loadDatabaseView]) void load().catch(() => {});
       }).catch(() => {});
     }, 4000);
     return () => {
@@ -2797,7 +2792,6 @@ export default function WorkspaceApp({
       !(
         data.page.kind === "database" ||
         (data.page.kind === "journal" && !!data.journal) ||
-        (data.page.kind === "notebook" && !!data.notebook) ||
         (data.page.kind === "dashboard" && !!data.dashboard)
       ),
     canCreate = boot.workspace.role !== "viewer" && !boot.workspace.guest,
@@ -6336,8 +6330,6 @@ export default function WorkspaceApp({
                       onChanged={refresh}
                       onError={notifyError}
                     />
-                  ) : data.page.kind === "notebook" && data.notebook ? (
-                    <NotebookView key={data.page.id} pageId={data.page.id} userId={boot.user.id} title={data.page.title} notebook={data.notebook} editable={editable && !data.page.locked} onError={(message) => notifyError(message)} />
                   ) : data.page.kind === "dashboard" && data.dashboard ? (
                     <DashboardView key={data.page.id} pageId={data.page.id} dashboard={data.dashboard} editable={editable} userId={boot.user.id} members={boot.members} pages={activePages} onRefresh={refresh} onError={notifyError} />
                   ) : (
@@ -7154,7 +7146,6 @@ export default function WorkspaceApp({
               notifyError(error);
             }
           if (result?.id) {
-            if (newKind === "notebook" && notebookPdf && !savedTemplate) queueNotebookImport(String(result.id), notebookPdf);
             setNotebookPdf(null);
             if (newKind === "database" && !starterTemplate && !savedTemplate && !aiCreate) rememberDatabaseKind(databaseChoice);
             setCreate(false);

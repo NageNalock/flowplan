@@ -395,7 +395,6 @@ export async function bulkRows(
         user.id,
         row.id,
       );
-      await rowChanged(user, page, row.id, JSON.parse(row.cells), cells, fields);
     } else if (operation === "delete") {
       await trashRow(user, page, row.id);
     } else {
@@ -444,7 +443,6 @@ export async function bulkRows(
   };
 }
 import { exportInlineComments } from "./inline-comment-archive";
-import { rowChanged } from "./automations";
 import { databaseSettings } from "./database-settings";
 import { versionSettings } from "./database-version-settings";
 import { isTagField, tagCell } from "./tag-fields";

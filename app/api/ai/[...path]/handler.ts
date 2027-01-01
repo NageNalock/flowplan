@@ -41,7 +41,6 @@ import { runPlan, undoPlan } from "@/lib/ai/plan";
 import { planResponse } from "@/lib/ai/plan-read";
 import { checkDeviceSuggestion, suggestCapture, SUGGEST_LIMITS } from "@/lib/ai/capture-suggest";
 import { improveCapture, IMPROVE_LIMITS } from "@/lib/ai/capture-improve";
-import { HANDWRITING_BODY_LIMIT, recognizeHandwriting } from "@/lib/ai/handwriting";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -265,9 +264,6 @@ async function handlePOST(req: Request, { params }: { params: Promise<{ path: st
       // "Text verbessern" with the shorthand kept (lib/ai/capture-improve.ts, #172).
       if (path[1] === "improve") return NextResponse.json(await improveCapture(user, await body(req, IMPROVE_LIMITS.text * 3 * 4 + 10_000), req.signal), noStore);
     }
-    // Handwriting of a lasso selection → text (lib/ai/handwriting.ts).
-    if (path.length === 1 && path[0] === "handwriting")
-      return NextResponse.json(await recognizeHandwriting(user, await body(req, HANDWRITING_BODY_LIMIT), req.signal), noStore);
     // AI in databases.
     if (path.length === 2 && path[0] === "database") {
       if (path[1] === "propose") {

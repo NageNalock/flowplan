@@ -17,11 +17,6 @@ import type { MediaItem } from "@/lib/media-library";
 import { compressImage } from "@/lib/image-compress";
 import { idempotencyHeaders } from "@/lib/idempotency-key";
 import { primePlaceholder } from "./image-placeholder";
-import { COVER_DRAWING_NAME, inkFromPng, isCoverDrawing } from "@/lib/cover-drawing";
-import type { InkDoc } from "@/lib/ink/model";
-
-// The drawing canvas, loaded only when "Zeichnen" is chosen.
-const CoverDraw = dynamic(() => import("./cover-draw"), { ssr: false });
 
 // Whether each of the page's images is used, from the media library
 // (GET /api/media?page=…, lib/file-usage.ts): at most this many calls of 60.
@@ -84,8 +79,7 @@ export function CoverPicker({
     [removing, setRemoving] = useState(false),
     [notice, setNotice] = useState(""),
     list = useRef<HTMLUListElement>(null),
-    justRemoved = useRef(false),
-    [drawing, setDrawing] = useState<{ ink: InkDoc | null } | null>(null);
+    justRemoved = useRef(false);
   const canRemove = !!removeImage;
   useEffect(() => {
     if (!canRemove) return;
@@ -177,22 +171,6 @@ export function CoverPicker({
       setBusy(false);
     }
   }
-  // "Zeichnen": a new drawing, or the chosen drawn cover again with its ink
-  // (kept inside its PNG, lib/cover-drawing.ts).
-  const chosenItem = image ? existing.find((item) => item.url === cover) : undefined;
-  const redraw = isCoverDrawing(chosenItem?.name);
-  async function startDrawing() {
-    if (!redraw || !chosenItem) return setDrawing({ ink: null });
-    setBusy(true);
-    try {
-      const response = await fetch(chosenItem.url, { cache: "no-store" });
-      setDrawing({ ink: response.ok ? inkFromPng(new Uint8Array(await response.arrayBuffer())) : null });
-    } catch {
-      setDrawing({ ink: null });
-    } finally {
-      setBusy(false);
-    }
-  }
   async function save(value = cover) {
     setBusy(true);
     setError("");
@@ -268,10 +246,6 @@ export function CoverPicker({
             <UploadSimple size={16} aria-hidden />
             {t("Coverbild hochladen", "Upload cover image")}
           </label>
-          <button type="button" className="button cover-draw-start" onClick={() => void startDrawing()}>
-            <PencilSimple size={16} aria-hidden />
-            {redraw ? t("Zeichnung bearbeiten", "Edit drawing") : t("Zeichnen", "Draw")}
-          </button>
           <span id={`${uploadId}-name`} className="file-pick-name muted">
             {fileName || t("Keine Datei ausgewählt", "No file chosen")}
           </span>
@@ -376,13 +350,6 @@ export function CoverPicker({
           {busy ? t("Bitte warten …", "Please wait …") : t("Speichern", "Save")}
         </button>
       </div>
-      {drawing && (
-        <CoverDraw
-          initial={drawing.ink}
-          onClose={() => setDrawing(null)}
-          onSave={(png) => upload(new File([png], COVER_DRAWING_NAME, { type: "image/png" }), { rethrow: true })}
-        />
-      )}
       <Modal
         open={!!confirm}
         title={t("Bild entfernen", "Remove image")}

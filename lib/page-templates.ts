@@ -27,7 +27,6 @@ import {
   flushRelationChanges,
   validateRelationGraph,
 } from "./relation-sync";
-import { importNotebook, notebookArchiveSchema } from "./notebook";
 import type { Identity, Page, Field, Space } from "./types";
 import { filterAsync, flatMapAsync, mapAsync } from "./each-async";
 import { cleanRecordLayout, parseRecordLayout } from "./record-layout";
@@ -211,10 +210,7 @@ export async function applyPageTemplate(
       page.id,
     );
   } else if (page.kind === "notebook") {
-    // Paper and handwriting of the sheets; imported PDF pages become plain
-    // paper of their size (the PDFs are not part of templates).
-    const source = z.object({ notebook: notebookArchiveSchema }).parse(JSON.parse(payload));
-    await importNotebook(page.id, source.notebook, new Map(), user.id);
+    // Notebooks removed.
   } else {
     const source = savedDatabaseTemplateSchema.parse(JSON.parse(payload));
     const fields: Field[] = source.database.fields;

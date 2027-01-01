@@ -19,7 +19,6 @@ import { enforceQuota } from "./instance-ops";
 import { enforceUserStorage } from "./user-limits";
 import { cellText } from "./cell-text";
 import { autoDatabaseSnapshot } from "./database-operations";
-import { rowCreated } from "./automations";
 import { assertRowAccess } from "./row-access";
 import { replaceRowDocument, snapshotRow } from "./row-documents";
 import { splitFrontmatter, type FrontmatterValue } from "./frontmatter";
@@ -370,7 +369,6 @@ export async function importMarkdownRecords(
       created.push(rid);
     });
     await run("UPDATE pages SET updated_at=? WHERE id=?", nowText(), page.id);
-    for (const rid of created) await rowCreated(user, page, rid);
     return {
       ...plan,
       created: created.length,

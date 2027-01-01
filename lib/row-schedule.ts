@@ -16,7 +16,6 @@ import { calendarChangeSchema, calendarPatch } from "./database-calendar";
 import { assertNoNewTimes } from "./database-operations";
 import { assertFieldsWritable } from "./field-access";
 import type { Field, Identity, View } from "./types";
-import { rowChanged } from "./automations";
 // The properties a write changes: property write rules apply to them as
 // they do for row.update (lib/field-access.ts, #488).
 const changedKeys = (before: Record<string, unknown>, after: Record<string, unknown>) =>
@@ -123,7 +122,6 @@ export async function scheduleRow(
           user.id,
           sid,
         );
-        await rowChanged(user, page, sid, successor.cells, next, db.fields);
       }
       moved = shifts.size;
     }
@@ -134,7 +132,6 @@ export async function scheduleRow(
     user.id,
     rid,
   );
-  await rowChanged(user, page, rid, cells, JSON.parse(nextCells), db.fields);
   return { ok: true, moved };
 }
 
@@ -185,7 +182,6 @@ export async function linkTimeline(
     user.id,
     to,
   );
-  await rowChanged(user, page, to, cells, next, fields);
   return { ok: true, added: true };
 }
 
@@ -222,7 +218,6 @@ export async function unlinkTimeline(user: Identity, pageId: string, input: Reco
     user.id,
     to,
   );
-  await rowChanged(user, page, to, cells, next, fields);
   return { ok: true, removed: true };
 }
 
@@ -282,7 +277,6 @@ export async function restoreTimeline(user: Identity, pageId: string, input: Rec
       user.id,
       row.id,
     );
-    await rowChanged(user, page, row.id, cells, next, fields);
   }
   return { ok: true, restored: rows.length };
 }
@@ -348,7 +342,6 @@ export async function cascadeTimeline(
       user.id,
       rid,
     );
-    await rowChanged(user, page, rid, row.cells, next, fields);
   }
   return { ok: true, moved: shifts.size };
 }

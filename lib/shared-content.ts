@@ -28,7 +28,6 @@ import {
   MAX_CELL_FILES,
 } from "./file-cells";
 import { documentChanged } from "./document-live";
-import { rowChanged, rowCreated } from "./automations";
 import { GUEST_LIVE_MB, takeAnonymousBudget } from "./anonymous-budget";
 import { flatMapAsync, mapAsync } from "./each-async";
 import { recordCells, recordFileIds, recordScope, recordSharePages, type RecordScope } from "./record-share";
@@ -586,7 +585,6 @@ export async function mutateSharedContent(token: string, input: unknown) {
         `Neuer Gasteintrag in „${s.page.title}“`,
         s.page.id,
       );
-      await rowCreated(null, s.page, rid);
       await audit("guest", "share.create", s.page.id, rid);
       return { ...(await sharedContent(token, b.pageId)), createdRowId: rid };
     }
@@ -604,7 +602,6 @@ export async function mutateSharedContent(token: string, input: unknown) {
         JSON.stringify(cells), nowText(),
         s.row.id,
       );
-      await rowChanged(null, s.page, s.row.id, s.stored, cells, s.fields);
       await audit("guest", "share.cells", s.page.id, s.row.id);
       return await sharedContent(token, b.pageId, b.rowId);
     }
@@ -643,7 +640,6 @@ export async function mutateSharedContent(token: string, input: unknown) {
           JSON.stringify(cells), nowText(),
           s.row.id,
         );
-        await rowChanged(null, s.page, s.row.id, s.stored, cells, s.fields);
       } else if (
         b.html !== undefined &&
         (s.page.kind === "document" || s.row)
@@ -687,7 +683,6 @@ export async function mutateSharedContent(token: string, input: unknown) {
             canonical, nowText(),
             s.row.id,
           );
-          await rowChanged(null, s.page, s.row.id, s.stored, cells, s.fields);
         } else {
           await run(
             "INSERT INTO snapshots(id,page_id,state,html,title,created_by) VALUES(?,?,?,?,?,?)",

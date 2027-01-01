@@ -8,8 +8,6 @@ import { imageFileId } from "@/lib/page-appearance";
 import { shownPageIcon } from "@/lib/page-link-icons";
 import { pageLocationHash } from "@/lib/page-location";
 import { ReadOnlyDocument } from "./read-only-document";
-import { PublicNotebook } from "./notebook/public-notebook";
-import { publicNotebookSheets, withInkPictures } from "@/lib/ink-export";
 import { rowOrderRanks } from "@/lib/row-order";
 import { PageIcon } from "./ui";
 import { notFound } from "next/navigation";
@@ -399,9 +397,7 @@ async function renderPublishedPage({
           ))}
         </nav>
       )}
-      {page.kind === "notebook" ? (
-        canvas(<PublicNotebook label={page.title} sheets={await publicNotebookSheets(page, token)} />)
-      ) : d && !record && activeView?.type === "calendar" ? (
+      {d && !record && activeView?.type === "calendar" ? (
         <PublicCalendar
           records={records}
           fields={d.fields}
@@ -595,7 +591,7 @@ async function renderPublishedPage({
             shareToken={token}
             linkPages={linkPages}
             title={page.title}
-            html={await (record ? async (value: string) => value : (value: string) => withInkPictures(value, page))(
+            html={
               shortLinks(
                 withPlugins(
                   await withPublicEmbeds(
@@ -606,8 +602,8 @@ async function renderPublishedPage({
                     record ? { database: page.id, row: record.id } : undefined,
                   ),
                 ),
-              ),
-            )}
+              )
+            }
           />
         </>
       )}

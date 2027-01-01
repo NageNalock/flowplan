@@ -6,10 +6,6 @@ import { importLinkRules, workspaceLinkRules } from "./auto-link-rules";
 import { importPrintPresets, workspacePrintPresets } from "./print-settings";
 import { reconcileTagFields } from "./tag-fields";
 import { copyDashboard, dashboardTiles } from "./dashboard";
-import { importNotebook, notebookArchive, notebookArchiveSchema } from "./notebook";
-import { restoreRecordings } from "./notebook-audio";
-import { pageInkDocs, writeSurface, inkBlockIds } from "./page-ink-store";
-import { emptyInk, hasInk, parseInk, serializeInk } from "./ink/model";
 import { aliasList, pageAliases, storedAliases } from "./aliases";
 import { MAX_TILES, parseTiles } from "./dashboard-schema";
 import { parseRecordLayout, recordLayoutSchema } from "./record-layout";
@@ -199,13 +195,8 @@ const databaseSchema = z.object({
   ...databaseExtrasShape,
 });
 // The handwriting of a document's drawing blocks still in it.
-async function inkBlocksArchive(pageId: string) {
-  const html = (await one<{ html: string }>("SELECT html FROM documents WHERE page_id=?", pageId))?.html || "";
-  const blocks = new Set(inkBlockIds(html));
-  const inkBlocks: Record<string, { ink: string; recognized?: string }> = {};
-  for (const [surface, ink] of await pageInkDocs(pageId))
-    if (blocks.has(surface) && hasInk(ink.doc)) inkBlocks[surface] = { ink: serializeInk(ink.doc), ...(ink.recognized ? { recognized: ink.recognized } : {}) };
-  return Object.keys(inkBlocks).length ? { inkBlocks } : {};
+async function inkBlocksArchive(_pageId: string) {
+  return {};
 }
 export const archiveSchema = z.object({
   format: z.literal("flowplan-2"),
@@ -352,8 +343,7 @@ export const archiveSchema = z.object({
         database: databaseSchema.optional(),
         // Dashboards: their tiles (checked again on import).
         dashboard: z.array(z.unknown()).max(MAX_TILES).optional(),
-        // Notebooks: paper and sheets with their ink (lib/notebook.ts).
-        notebook: notebookArchiveSchema.optional(),
+        notebook: z.unknown().optional(),
         // Handwriting of drawing blocks in documents: block id → stored ink.
         inkBlocks: z.record(z.string().regex(/^[\w-]{1,40}$/), z.object({ ink: z.string().max(6_500_000), recognized: z.string().max(10000).optional() })).optional(),
         form: z
@@ -694,7 +684,6 @@ async function snapshotFor(user: Identity, wid: string) {
                 (await one("SELECT html FROM documents WHERE page_id=?", p.id))?.html ||
                 "",
               ...(p.kind === "dashboard" ? { dashboard: await dashboardTiles(p.id) } : {}),
-              ...(p.kind === "notebook" ? { notebook: await notebookArchive(p.id) } : {}),
               ...(p.kind === "document" || p.kind === "journal" ? (await inkBlocksArchive(p.id)) : {}),
             }),
         // Versions of a database hold all its records: only for those who
@@ -1610,11 +1599,6 @@ async function importEntries(
           if ((p.kind === "document" || p.kind === "journal") && !p.deleted_at && html.includes('data-type="taskItem"')) await indexPageTasks(pid, false);
           if (p.kind === "dashboard")
             await copyDashboard(parseTiles(JSON.stringify(p.dashboard || [])), pid, pageMap);
-          if (p.kind === "notebook") await importNotebook(pid, p.notebook!, fileMap, user.id);
-          for (const [block, entry] of Object.entries(p.inkBlocks || {})) {
-            const items = Object.values(parseInk(entry.ink).pages)[0] || [];
-            if (items.length) await writeSurface(pid, block, { ...emptyInk(), pages: { [block]: items } }, entry.recognized || "", user.id);
-          }
         }
         await importPageExtras(pid, p, rewriteHtml);
         // Attachments refer to the imported files (#450); others are left out.
@@ -1765,8 +1749,6 @@ async function importEntries(
           user.id,
         );
       for (const f of data.files) await importFileInk(fileMap.get(f.id)!, f.ink, user.id);
-      // Notebook recordings once their files are there (lib/notebook-audio.ts).
-      for (const p of data.pages) if (p.kind === "notebook" && p.notebook?.recordings) await restoreRecordings(pageMap.get(p.id)!, p.notebook.recordings, fileMap, user.id);
       for (const p of data.pages) {
         await validateCover(pageMap.get(p.id)!, rewriteUrl(p.cover));
         await validateIcon(pageMap.get(p.id)!, rewriteUrl(p.icon));
@@ -1813,7 +1795,7 @@ async function importEntries(
               html: rewriteHtml(z.string().max(2_000_000).parse(payload.html)),
             };
           else if (template.kind === "notebook")
-            payload = { appearance: rewrittenAppearance, html: "", notebook: notebookArchiveSchema.parse(payload.notebook) };
+            payload = { appearance: rewrittenAppearance, html: "" };
           else {
             const parsed = savedDatabaseTemplateSchema.parse(payload);
             const fields = parsed.database.fields;

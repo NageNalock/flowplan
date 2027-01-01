@@ -10,7 +10,7 @@ import { useT } from "../../i18n";
 import { confirmDanger } from "../../confirm-dialog";
 import { Select } from "../../select";
 import { CONTROL, EmptyState, SaveBar, SettingGroup, SettingRow } from "../../settings-ui";
-import { ColorPicker } from "../../ink/color-picker";
+import { ColorPicker } from "../../color-picker";
 import { api } from "../../ui";
 import { idempotencyHeaders } from "@/lib/idempotency-key";
 import {

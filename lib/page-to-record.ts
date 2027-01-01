@@ -16,7 +16,6 @@ import { rewriteDocument } from "./document-rewrite";
 import { htmlState } from "./document-server";
 import { selectedRowTemplate } from "./row-documents";
 import { fillTemplateCells } from "./record-template-apply";
-import { rowCreated } from "./automations";
 import { autoDatabaseSnapshot } from "./database-operations";
 import { captureTargets } from "./capture";
 import type { Field, Identity } from "./types";
@@ -215,7 +214,6 @@ export async function pageToRecord(user: Identity, pageId: string, databaseId: s
       const result = await rewriteDocument(source.page_id, source.row_id, user.id, (d) => relinked(d, page.id, target));
       if (result) publish.push(result.publish);
     }
-    await rowCreated(user, database, rid);
     return rid;
   })();
   return { result: { id: database.id, rowId }, publish };

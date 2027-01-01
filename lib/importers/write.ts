@@ -17,7 +17,6 @@ import { journalDayTitle } from "../journal";
 import { journalLocked } from "../journal-extras";
 import { isEncryptedPage } from "../e2ee-server";
 import { appendHtmlToPage } from "../mcp";
-import { importNotebook } from "../notebook";
 import { cleanHtml, cleanHtmlState, htmlState } from "../document-server";
 import { withToggleIds } from "../block-ids";
 import { enforceQuota } from "../instance-ops";
@@ -624,14 +623,6 @@ export async function writeImport(
           return;
         }
         if (page.kind === "notebook") {
-          // Each sheet with its page of the PDF as background (lib/notebook.ts):
-          // the stored file's id stands for itself.
-          const sheets = (page.notebook?.sheets || []).flatMap((sheet) => {
-            const file = fileUrls.get(sheet.file);
-            const fid = file?.url.slice("/api/files/".length);
-            return fid ? [{ background: { file: fid, page: sheet.page, width: sheet.width, height: sheet.height } }] : [];
-          });
-          if (sheets.length) await importNotebook(pid, { paper: {}, sheets }, new Map(sheets.map((s) => [s.background.file, s.background.file])), user.id);
           return;
         }
         if (page.kind === "database" && page.database) {

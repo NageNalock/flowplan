@@ -4,8 +4,6 @@
 // (IndexedDB, also in the iPhone/iPad and Android app's web view), the
 // handwriting of a notebook made offline (localStorage) and the names of
 // the IndexedDB stores the editor and the whiteboard keep their content in.
-import type { InkItem } from "@/lib/ink/model";
-
 const DB = "flowplan-offline-uploads";
 const STORE = "files";
 type Stored = { fileId: string; userId: string; blob: Blob; name: string; type: string; at: number };
@@ -76,24 +74,11 @@ export const boardStore = (userId: string, pageId: string) => `flowplan:${userId
 
 // Handwriting on the sheets of a notebook made offline, per sheet.
 const inkKey = (pageId: string) => `flowplan:offline-ink:${pageId}`;
-export function keptInk(pageId: string): Record<string, InkItem[]> {
-  try {
-    const value = JSON.parse(localStorage.getItem(inkKey(pageId)) || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch {
-    return {};
-  }
+export function keptInk(_pageId: string): Record<string, unknown[]> {
+  return {};
 }
-export function keepInk(pageId: string, surface: string, items: InkItem[]) {
-  const all = keptInk(pageId);
-  all[surface] = items;
-  localStorage.setItem(inkKey(pageId), JSON.stringify(all));
-}
-export function dropInk(pageId: string) {
-  try {
-    localStorage.removeItem(inkKey(pageId));
-  } catch {}
-}
+export function keepInk(_pageId: string, _surface: string, _items: unknown[]) {}
+export function dropInk(_pageId: string) {}
 export function dropStore(name: string) {
   try {
     indexedDB.deleteDatabase(name);

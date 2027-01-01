@@ -1,4 +1,3 @@
-import { DrawBlock } from "./draw-block-node";
 import { Suggestion } from "./suggestions";
 import { BlockReactionAttribute } from "./block-reactions";
 import { BlockIdAttribute } from "./block-ids";
@@ -990,7 +989,6 @@ export const documentExtensions = [
   MathInline,
   LinkedDatabase,
   WhiteboardEmbed,
-  DrawBlock,
   Footnote,
   BlockDirectionExtension,
   BlockColorAttribute,

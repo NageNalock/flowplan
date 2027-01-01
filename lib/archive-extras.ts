@@ -12,8 +12,6 @@ import { settingsSchema, type DatabaseSettings } from "./database-settings-schem
 import { rowAccessModes } from "./row-access-modes";
 import { journalOptionsSchema, trackerSchema } from "./journal-extras";
 import { parseLayout, layoutBytes, MAX_LAYOUT_BYTES } from "./home-layout-schema";
-import { parseInk, serializeInk, inkText, INK_LIMITS } from "./ink/model";
-import { cleanRecognizedMap, parseRecognizedMap } from "./ink/recognized";
 import type { Field } from "./types";
 
 // ---- Manifest parts ----
@@ -102,13 +100,8 @@ export async function exportPageExtras(page: { id: string; kind: string; synced?
   return out;
 }
 
-export async function exportFileInk(fileId: string) {
-  const row = await one<{ data: string; recognized: string }>("SELECT data,recognized FROM file_ink WHERE file_id=?", fileId);
-  if (!row) return {};
-  const doc = parseInk(row.data);
-  if (!Object.values(doc.pages).some((items) => items.length)) return {};
-  const recognized = parseRecognizedMap(row.recognized);
-  return { ink: { data: serializeInk(doc), ...(Object.keys(recognized).length ? { recognized: JSON.stringify(recognized) } : {}) } };
+export async function exportFileInk(_fileId: string) {
+  return {};
 }
 
 // The exporter's own start page of this workspace, if they set one up.
@@ -235,25 +228,7 @@ export async function importPageExtras(
     );
 }
 
-export async function importFileInk(fileId: string, ink: z.infer<typeof fileInkSchema> | undefined, user: string) {
-  if (!ink) return;
-  const doc = parseInk(ink.data);
-  const data = serializeInk(doc);
-  if (!Object.values(doc.pages).some((items) => items.length) || data.length > INK_LIMITS.bytes) return;
-  const recognized = cleanRecognizedMap(safeJson(ink.recognized || "{}", {}));
-  for (const key of Object.keys(recognized)) if (!doc.pages[key]?.length) delete recognized[key];
-  const now = Date.now();
-  await run(
-    "INSERT INTO file_ink(file_id,data,text,recognized,version,updated_by,updated_at) VALUES(?,?,?,?,1,?,?)",
-    fileId,
-    data,
-    inkText(doc).slice(0, 100000),
-    JSON.stringify(recognized),
-    user,
-    now,
-  );
-  await run("INSERT INTO file_ink_versions(file_id,version,data,created_by,created_at) VALUES(?,1,?,?,?)", fileId, data, user, now);
-}
+export async function importFileInk(_fileId: string, _ink: z.infer<typeof fileInkSchema> | undefined, _user: string) {}
 
 // The start page comes along only for someone who has not set one up yet
 // (neither for this workspace nor as their own default); "Reset" undoes it.
