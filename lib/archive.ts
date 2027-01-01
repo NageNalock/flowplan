@@ -49,7 +49,6 @@ import {
   insertRelationPair,
   validateRelationGraph,
 } from "./relation-sync";
-import { formConfigSchema } from "./form-settings";
 import { indexPageTasks } from "./doc-tasks";
 import {
   databaseExtrasShape,
@@ -361,7 +360,7 @@ export const archiveSchema = z.object({
           .object({
             internal: z.number().int().min(0).max(1),
             anonymous: z.number().int().min(0).max(1),
-            config: formConfigSchema.optional(),
+            config: z.unknown().optional(),
           })
           .nullable()
           .optional(),
@@ -635,7 +634,7 @@ async function snapshotFor(user: Identity, wid: string) {
           return form
             ? {
                 ...form,
-                config: formConfigSchema.parse(JSON.parse(form.config)),
+                config: JSON.parse(form.config),
               }
             : null;
         })(),
@@ -1504,7 +1503,7 @@ async function importEntries(
             id(),
             p.form.internal,
             p.form.anonymous,
-            JSON.stringify(p.form.config || formConfigSchema.parse({})),
+            JSON.stringify(p.form.config || {}),
           );
         if (p.parent_id)
           await run(
@@ -1709,8 +1708,6 @@ async function importEntries(
                     cells: rewriteCells(t.cells, fields),
                     html: rewriteHtml(t.html),
                   }));
-              if (payload.formConfig)
-                payload.formConfig = formConfigSchema.parse(payload.formConfig);
               // Settings kept in a version name another workspace's people
               // and templates: an imported version leaves them as they are.
               delete payload.settings;

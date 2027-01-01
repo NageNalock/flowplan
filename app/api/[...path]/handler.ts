@@ -12,14 +12,9 @@ import { contentLocale, withRequestLocale } from "@/lib/content-locale";
 import { notePresence } from "@/lib/page-presence";
 import { domainAllowed, domainRobots, domainSettings, domainSitemap, verifyDomain } from "@/lib/custom-domains";
 import { aiAllowedUsers, instanceAiSettings } from "@/lib/ai/settings";
-import { teamThread } from "@/lib/service-desk";
-import { readablePrefixes, resolveTicket } from "@/lib/ticket-refs";
 import { recordTime, timeReport } from "@/lib/time-tracking";
 import { sprintCharts } from "@/lib/sprints";
-import { gitConfig, gitLinks } from "@/lib/git-integration";
 import { crossRecords, recordViews } from "@/lib/cross-records";
-import { hasCalDavAccess } from "@/lib/caldav";
-import { withMeetingNotes } from "@/lib/meeting-notes";
 import { transferTargets } from "@/lib/row-transfer";
 import { computeMetric, metricSchema, metricSources } from "@/lib/dashboard-metric";
 import { limitedRequest, readFormData, readJsonLimited, readTextLimited } from "@/lib/request-body";
@@ -63,9 +58,7 @@ import { withShareRequest } from "@/lib/share-access";
 import { requireRow, rowDocumentData } from "@/lib/row-documents";
 import { documentKey, publishCursor, publishPresence, watchDocument } from "@/lib/document-live";
 import { watchWorkspace } from "@/lib/workspace-live";
-import { calendarFeed, hasCalendarFeed } from "@/lib/calendar-feed";
 import { listApiTokens } from "@/lib/api-tokens";
-import { createWebhook, listWebhooks, testWebhook, updateWebhook, webhookEvents } from "@/lib/webhooks";
 import { listSsoMappings, ssoSources } from "@/lib/sso-mappings";
 import { mailStatus, sendTestMail } from "@/lib/mail";
 import { runScheduledBackup, scheduledBackupStatus } from "@/lib/scheduled-backup";
@@ -74,7 +67,6 @@ import { recordActivity, userActivity } from "@/lib/user-activity";
 import { pageShares } from "@/lib/page-share";
 import { documentLog, encryptedArchive, identityOf, isEncryptedPage, requirePlaintext, requirePlaintextSpace, spaceKeys } from "@/lib/e2ee-server";
 import { exportablePages, markdownExportStatus, runMarkdownExports, setMarkdownExport } from "@/lib/scheduled-markdown-export";
-import { runSpaceGitExport, spaceGitOverview, spaceGitStatus } from "@/lib/space-git-export";
 import { libraryOverview, searchLibrary, spaceLibrary } from "@/lib/library-server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -118,7 +110,6 @@ import { importMarkdownRecords, markdownEntries } from "@/lib/markdown-records";
 import { captureTargets } from "@/lib/capture";
 import { captureUndo, capturePreview, desktopCaptureSave, desktopCaptureTargets } from "@/lib/desktop-capture";
 import { MAX_CAPTURE_FILES } from "@/lib/mobile-capture";
-import { listInboundAddresses } from "@/lib/inbound-mail";
 import { endMySessions, mySessions } from "@/lib/my-sessions";
 import { SIGNED_OUT_HEADERS } from "@/lib/sign-out";
 import { sessionSettings } from "@/lib/session-policy";
@@ -302,8 +293,6 @@ import { emergencyDenied, emergencyDenyPage } from "@/lib/emergency-deny-page";
 import { deadmanForcedOff, deadmanOverview } from "@/lib/dead-man-switch";
 import { deadmanHere, deadmanHerePage } from "@/lib/dead-man-page";
 import { ssoGroupReports } from "@/lib/sso-group-report";
-import { studyAnkiExport, studyExport, studyOffline, studyQueue } from "@/lib/study";
-import { studyDue, studyStats } from "@/lib/study-stats";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function error(e: unknown) {
@@ -393,15 +382,6 @@ async function handleGET(
         if (path.length === 5 && path[4] === "sheet") return await sheetPreviewResponse(req, file);
       }
     }
-    // Calendar subscriptions: the secret link is the authorization.
-    if (path.length === 2 && path[0] === "calendar" && path[1].endsWith(".ics"))
-      return new Response(await calendarFeed(path[1].slice(0, -4)), {
-        headers: {
-          "Content-Type": "text/calendar; charset=utf-8",
-          "Cache-Control": "private, no-store",
-          "Content-Disposition": 'inline; filename="flowplan.ics"',
-        },
-      });
     // Denying a request for emergency access from the e-mail (#281,
     // lib/emergency-access.ts): the signed link is the authorization; this
     // page only asks, the button below sends the denial.
@@ -724,20 +704,6 @@ async function handleGET(
       return NextResponse.json(await domainSettings(user, z.uuid().parse(url.searchParams.get("page"))), {
         headers: { "Cache-Control": "no-store" },
       });
-    if (path.length === 1 && path[0] === "webhooks")
-      return NextResponse.json({
-        webhooks: await listWebhooks(user, z.uuid().parse(url.searchParams.get("workspace"))),
-        events: webhookEvents,
-      });
-    if (path.length === 1 && path[0] === "calendar-feed")
-      return NextResponse.json({
-        active: await hasCalendarFeed(
-          user,
-          z.uuid().parse(url.searchParams.get("page")),
-          z.string().max(100).parse(url.searchParams.get("view")),
-        ),
-        caldav: await hasCalDavAccess(user, z.uuid().parse(url.searchParams.get("page")), z.string().max(100).parse(url.searchParams.get("view"))),
-      });
     if (path.length === 2 && path[0] === "admin" && path[1] === "audit.csv") {
       requireAdmin(user);
       const cell = (v: unknown) => {
@@ -925,61 +891,6 @@ async function handleGET(
       return NextResponse.json(part === "peers" ? await notebookPeers(user, page) : { trash: await sheetTrash(page) }, { headers: { "Cache-Control": "no-store" } });
     }
     // Flashcards (lib/study.ts): the person's own counts and next cards of a
-    // deck – the command study.queue as a read, for read tokens too. With
-    // offline=1 the whole deck for the offline copy (lib/offline-plan.ts).
-    if (path.length === 3 && path[0] === "pages" && path[2] === "study") {
-      // Flashcards switched off for the instance (#386): no studying.
-      await requireModule("flashcards");
-      if (url.searchParams.get("offline") === "1")
-        return NextResponse.json(await studyOffline(user, { pageId: path[1], zone: url.searchParams.get("zone") || undefined }), { headers: { "Cache-Control": "no-store" } });
-      const limit = url.searchParams.get("limit");
-      return NextResponse.json(
-        await studyQueue(user, {
-          pageId: path[1],
-          viewId: url.searchParams.get("view") || undefined,
-          zone: url.searchParams.get("zone") || undefined,
-          limit: limit === null ? undefined : Number(limit),
-          ahead: url.searchParams.get("ahead") === "1" || undefined,
-        }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
-    // A deck's cards as CSV, with the person's own learning state on
-    // request – or (format=apkg) as an Anki package, without it.
-    if (path.length === 4 && path[0] === "pages" && path[2] === "study" && path[3] === "export") {
-      if (url.searchParams.get("format") === "apkg") {
-        const out = await studyAnkiExport(user, { pageId: path[1], zone: url.searchParams.get("zone") || undefined, viewId: url.searchParams.get("view") || undefined });
-        return new Response(new Uint8Array(out.bytes), {
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(out.name)}`,
-            "Cache-Control": "no-store",
-          },
-        });
-      }
-      const out = await studyExport(user, {
-        pageId: path[1],
-        state: url.searchParams.get("state") === "1",
-        zone: url.searchParams.get("zone") || undefined,
-        viewId: url.searchParams.get("view") || undefined,
-      });
-      return new Response(out.csv, {
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(out.name)}`,
-          "Cache-Control": "no-store",
-        },
-      });
-    }
-    // All decks of a workspace: what is due, and the statistics.
-    if (path.length === 2 && path[0] === "study" && (path[1] === "due" || path[1] === "stats")) {
-      const zone = url.searchParams.get("zone") || undefined;
-      const workspaceId = url.searchParams.get("workspace") || undefined;
-      return NextResponse.json(
-        path[1] === "due" ? await studyDue(user, { workspaceId, zone }) : await studyStats(user, { workspaceId, pageId: url.searchParams.get("page") || undefined, zone }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     if (path.length === 3 && path[0] === "pages" && path[2] === "unlinked") {
       const page = await requirePage(user, z.uuid().parse(path[1]));
       await requireUnlocked(user, page);
@@ -1030,9 +941,6 @@ async function handleGET(
         { headers: { "Cache-Control": "no-store" } },
       );
     }
-    // E-mail inbound addresses of a workspace (owners, lib/inbound-mail.ts).
-    if (path.length === 1 && path[0] === "inbound-mail")
-      return NextResponse.json(await listInboundAddresses(user, z.uuid().parse(url.searchParams.get("workspace"))), { headers: { "Cache-Control": "no-store" } });
     // Quick capture of the desktop app: targets with what the shorthand can
     // fill there (lib/desktop-capture.ts).
     if (path.length === 2 && path[0] === "capture" && path[1] === "targets")
@@ -1173,7 +1081,7 @@ async function handleGET(
         calendarError = e instanceof HttpError ? e.message : "Der Kalender konnte nicht geladen werden.";
       }
       events.sort((a, b) => Number(a.timed) - Number(b.timed) || a.start.localeCompare(b.start));
-      return NextResponse.json({ events: await withMeetingNotes(user, day, events), calendarError }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ events, calendarError }, { headers: { "Cache-Control": "no-store" } });
     }
     // A pasted block link: title and start of the block (#88).
     if (path[0] === "pages" && path[1] && path[2] === "blocks" && path[3] && !path[4]) {
@@ -1458,15 +1366,6 @@ async function handleGET(
     // A space as a library (#329): books, chapters and pages one may see.
     if (path.length === 3 && path[0] === "spaces" && path[2] === "library")
       return NextResponse.json(await spaceLibrary(user, z.uuid().parse(path[1])), { headers: { "Cache-Control": "no-store" } });
-    // Git export of a space: only its owner sees the settings (no token).
-    if (path.length === 3 && path[0] === "spaces" && path[2] === "git-export")
-      return NextResponse.json(await spaceGitStatus(user, z.uuid().parse(path[1])), { headers: { "Cache-Control": "no-store" } });
-    if (path[0] === "git-config")
-      return NextResponse.json(await gitConfig(user, z.uuid().parse(url.searchParams.get("page"))), { headers: { "Cache-Control": "no-store" } });
-    if (path[0] === "git-links")
-      return NextResponse.json(await gitLinks(user, z.uuid().parse(url.searchParams.get("page")), z.uuid().parse(url.searchParams.get("row"))), {
-        headers: { "Cache-Control": "no-store" },
-      });
     if (path[0] === "sprint-charts") {
       return NextResponse.json(
         await sprintCharts(user, z.uuid().parse(url.searchParams.get("page")), z.string().max(60).parse(url.searchParams.get("sprint"))),
@@ -1476,21 +1375,6 @@ async function handleGET(
     if (path[0] === "time-report") {
       const weeks = Math.min(26, Math.max(1, Number(url.searchParams.get("weeks")) || 8));
       return NextResponse.json(await timeReport(user, z.uuid().parse(url.searchParams.get("page")), weeks), { headers: { "Cache-Control": "no-store" } });
-    }
-    if (path[0] === "ticket-refs" || path[0] === "ticket-ref") {
-      // Ticket numbers (WEB-123) in the workspace of a page.
-      const page = await requirePage(user, z.uuid().parse(url.searchParams.get("page")));
-      if (path[0] === "ticket-refs")
-        return NextResponse.json(await readablePrefixes(user, page.workspace_id), { headers: { "Cache-Control": "no-store" } });
-      const found = await resolveTicket(user, page.workspace_id, z.string().max(30).parse(url.searchParams.get("key")));
-      if (!found) throw new HttpError(404, "Eintrag nicht gefunden.");
-      return NextResponse.json(found, { headers: { "Cache-Control": "no-store" } });
-    }
-    if (path[0] === "ticket-thread") {
-      // The customer conversation of a record (service desk).
-      const pageId = z.uuid().parse(url.searchParams.get("page")),
-        rowId = z.uuid().parse(url.searchParams.get("row"));
-      return NextResponse.json(await teamThread(user, pageId, rowId), { headers: { "Cache-Control": "no-store" } });
     }
     if (path[0] === "dashboard-sources") {
       // The workspace of the page the dashboard is on.
@@ -1705,7 +1589,7 @@ async function handleGET(
         mail: await mailStatus(),
         backup: await scheduledBackupStatus(),
         markdownExport: await markdownExportStatus(),
-        spaceGitExport: await spaceGitOverview(),
+        spaceGitExport: [],
         encryption: await encryptionOverview(),
         // With the people who own each workspace (owner role; usually one).
         workspaces: (await all<{ id: string; name: string; members: number; pages: number; owners: string }>(
@@ -2262,14 +2146,6 @@ async function handlePOST(
     // Custom domains: checks the DNS TXT record (the only proof accepted).
     if (path.length === 2 && path[0] === "domains" && path[1] === "verify")
       return NextResponse.json(await verifyDomain(user, await req.json()));
-    // Owners register webhooks, also with a write API token (n8n trigger).
-    if (path.length === 1 && path[0] === "webhooks")
-      return NextResponse.json(await createWebhook(user, await req.json()));
-    // Changing a webhook (format, templates, …) and its test message.
-    if (path.length === 2 && path[0] === "webhooks" && path[1] === "update")
-      return NextResponse.json(await updateWebhook(user, await req.json()));
-    if (path.length === 2 && path[0] === "webhooks" && path[1] === "test")
-      return NextResponse.json(await testWebhook(user, await req.json()));
     if (path.length === 2 && path[0] === "admin" && path[1] === "mail-test") {
       requireAdmin(user);
       const to = z.email().parse((await req.json()).to);
@@ -2286,9 +2162,6 @@ async function handlePOST(
       requireAdmin(user);
       return NextResponse.json(await encryptExisting(user));
     }
-    // "Run now" in the Git export settings of a space.
-    if (path.length === 4 && path[0] === "spaces" && path[2] === "git-export" && path[3] === "run")
-      return NextResponse.json(await trackJob(user, "git", "Git", () => runSpaceGitExport(user, z.uuid().parse(path[1]))));
     if (path.length === 2 && path[0] === "admin" && path[1] === "backup-run") {
       requireAdmin(user);
       const backup = await runScheduledBackup();

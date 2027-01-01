@@ -3,7 +3,6 @@
 // automations, status rules, the time report and the Git connection. They
 // load with the first one opened, not with every database.
 import { TimeReport } from "./time-report";
-import { GitSettings } from "./git-settings";
 import { useT } from "./i18n";
 import { Modal } from "./ui";
 import { DatabaseAutomations } from "./database-automations";
@@ -38,9 +37,6 @@ export default function DatabaseToolPanels({
     <>
       <Modal open={panel === "automations"} onClose={() => setPanel(null)} title={t(`Automationen · ${page.title}`, `Automations · ${page.title}`)} wide>
         <DatabaseAutomations fields={database.fields} settings={settings} members={members} editable={editable} save={save} templates={templates} pageId={page.id} databases={databases} />
-      </Modal>
-      <Modal open={panel === "git"} onClose={() => setPanel(null)} title={t("Git-Anbindung", "Git connection")} wide>
-        {panel === "git" && <GitSettings pageId={page.id} hasIds={database.fields.some((f) => f.type === "id" && !!f.prefix)} editable={editable} act={act} />}
       </Modal>
       <Modal open={panel === "time"} onClose={() => setPanel(null)} title={t(`Zeiten · ${page.title}`, `Time · ${page.title}`)} wide>
         {panel === "time" && <TimeReport pageId={page.id} workspaceId={page.workspace_id} title={page.title} />}

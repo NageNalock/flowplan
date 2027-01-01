@@ -498,10 +498,6 @@ export async function mobileSummary(user: Identity, todayInput?: unknown, zone?:
     today,
   );
   const due = tasks.filter((t) => t.due && t.due <= today);
-  // Flashcards (docs/specs/flashcards.md §10.2): only for a person with
-  // decks – the field is optional, older apps ignore it.
-  const { studyDueEverywhere } = await import("./study-stats");
-  const cards = await studyDueEverywhere(user, typeof zone === "string" && zone.length <= 100 ? zone : undefined);
   return {
     name: user.name,
     unread,
@@ -517,9 +513,6 @@ export async function mobileSummary(user: Identity, todayInput?: unknown, zone?:
       })),
     },
     timer: await runningTimer(user),
-    // deck: the one with the most left (the widget names it); remindAt: the
-    // daily reminder, for the app's own reminder without push.
-    ...(cards.decks.length ? { study: { due: cards.due, new: cards.new, streak: cards.streak, deck: (cards.decks.find((d) => d.new + d.learning + d.review > 0)?.title || "").slice(0, 80), remindAt: cards.remindAt } } : {}),
     today,
     at: Date.now(),
     // The person administers the instance: the app also shows the

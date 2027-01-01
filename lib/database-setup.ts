@@ -5,7 +5,6 @@
 // Client-safe: plain data only; `tr` is ct() on the server, the reader's
 // language in the browser.
 import type { Field, View } from "./types";
-import { studySettingsSchema } from "./study-schema";
 
 export type Translate = (de: string, en: string) => string;
 // The fixed property ids of contacts databases (lib/contacts.ts).
@@ -108,7 +107,7 @@ export function flashcardsSetup(tr: Translate) {
       { id: "study", name: tr("Lernen", "Study"), type: "study", filters: [], sorts: [], default: true },
       { id: "table", name: tr("Alle Karten", "All cards"), type: "table", filters: [], sorts: [] },
     ] as View[],
-    settings: { study: studySettingsSchema.parse({ version: 1, type: { field: "type" }, front: { field: "title" }, back: { field: "back" }, tags: { field: "tags" } }) },
+    settings: {},
   };
 }
 export function databaseSetup(kind: DatabaseKind, tr: Translate): { fields: Field[]; views: View[]; recordLayout?: object; settings?: object } {

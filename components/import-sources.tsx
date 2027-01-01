@@ -22,8 +22,6 @@ import { Switch } from "./settings-ui";
 import { ImportNotion } from "./import-notion";
 import { ImportBookStack } from "./import-bookstack";
 
-const StudyAnkiImport = dynamic(() => import("./study/anki-import"), { ssr: false });
-
 type Preview = {
   source: string;
   title: string;
@@ -326,18 +324,6 @@ export function ImportSources({
           </div>
         )}
       </div>
-      {source === "anki" && anki && (
-        <StudyAnkiImport
-          open={anki}
-          onClose={() => {
-            setAnki(false);
-            void onRefresh();
-          }}
-          workspaceId={workspaceId}
-          spaces={spaces}
-          spaceId={space || spaces[0]?.id || ""}
-        />
-      )}
       {source === "notion" && (
         <ImportNotion workspaceId={workspaceId} spaceId={space || spaces[0]?.id || ""} canWrite={canWrite} busy={busy} onJob={runNotion} onError={onError} />
       )}

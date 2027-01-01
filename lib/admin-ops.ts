@@ -28,7 +28,6 @@ import type { Identity } from "./types";
 import { securityRules, type SecurityRule } from "./security-kinds";
 import { sweepSecurityEvents } from "./security-events";
 import { sweepPendingDomains } from "./custom-domains";
-import { opsMessengerAdmins, queueOpsAlert } from "./messengers";
 import { openWebhookUrl } from "./sealed-values";
 import { mapAsync } from "./each-async";
 import { leaderDuty } from "./cluster/leader";
@@ -432,18 +431,16 @@ const alertTitleIn = (event: AlertEvent) => (say: (de: string, en: string) => st
 export async function checkHealthAlerts(now = Date.now()) {
   const config = await storedAlerts();
   const webhook = config?.plainSecret ? config : null;
-  const admins = (await opsMessengerAdmins()).length > 0;
-  if (!webhook && !admins) return [];
+  if (!webhook) return [];
   const day = localDay(now);
   const sent: { event: AlertEvent; status: number | null; error: string | null }[] = [];
   for (const alert of await activeAlerts(now)) {
     // Sent once per incident when it is found (sendIncidentAlert).
     if (alert.event === "litestream_stuck" || alert.event === "unexpected_restart") continue;
     const toWebhook = !!webhook && webhook.events.includes(alert.event);
-    if (!toWebhook && !admins) continue;
+    if (!toWebhook) continue;
     // Claimed before sending, so two runs at once do not both send.
     if (!(await run("INSERT INTO ops_alerts(event,day,sent_at) VALUES(?,?,?) ON CONFLICT DO NOTHING", alert.event, day, now)).changes) continue;
-    if (admins) await queueOpsAlert(alertTitleIn(alert.event), alert.detail, now);
     if (!toWebhook) continue;
     const result = await deliver(webhook, alert.event, alert.detail, now);
     await run("UPDATE ops_alerts SET status=?,error=? WHERE event=? AND day=?", result.status, result.error, alert.event, day);
@@ -459,11 +456,8 @@ export async function checkHealthAlerts(now = Date.now()) {
 export async function sendIncidentAlert(event: AlertEvent, key: string, detail: string, now = Date.now()) {
   const config = await storedAlerts();
   const webhook = config?.plainSecret && config.events.includes(event) ? config : null;
-  const admins = (await opsMessengerAdmins()).length > 0;
-  if (!webhook && !admins) return null;
+  if (!webhook) return null;
   if (!(await run("INSERT INTO ops_alerts(event,day,sent_at) VALUES(?,?,?) ON CONFLICT DO NOTHING", event, key.slice(0, 80), now)).changes) return null;
-  if (admins) await queueOpsAlert(alertTitleIn(event), detail, now);
-  if (!webhook) return { status: null, error: null };
   const result = await deliver(webhook, event, detail, now);
   await run("UPDATE ops_alerts SET status=?,error=? WHERE event=? AND day=?", result.status, result.error, event, key.slice(0, 80));
   return result;

@@ -47,8 +47,6 @@ import { FlowDiagram } from "./flow-diagram-node";
 import { MetricBlock } from "./metric-node";
 import { PageBreak } from "./page-break-node";
 import { FlowCodeBlock } from "./code-block";
-import { meetingExtensions } from "./meeting-schema";
-import { Cloze } from "./cloze-mark";
 import { Footnote } from "./footnotes";
 import { BlockDirectionExtension } from "./text-direction";
 import { BlockColorAttribute } from "./block-colors";
@@ -984,7 +982,6 @@ export const documentExtensions = [
   Superscript,
   Subscript,
   Spoiler,
-  Cloze,
   Indent,
   TextAlign.configure({ types: ["heading", "paragraph"] }),
   Callout,
@@ -1384,4 +1381,4 @@ export const LinkCard = Node.create({
     ];
   },
 });
-documentExtensions.push(Mention, PageLink, Columns, Column, Tabs, Tab, Media, LinkCard, ...meetingExtensions);
+documentExtensions.push(Mention, PageLink, Columns, Column, Tabs, Tab, Media, LinkCard);

@@ -9,7 +9,6 @@ import { parseRecognizedMap } from "../ink/recognized";
 import { all, one } from "../db";
 import { publicHiddenFieldIds } from "../field-access";
 import { ct } from "../content-locale";
-import { ticketId } from "../ticket-ids";
 import type { Field, Page } from "../types";
 import { chunkHtml, chunkPlain, chunkParagraphs } from "./chunks";
 import { htmlText } from "./content";
@@ -38,7 +37,7 @@ export async function cellPlain(
 ): Promise<string> {
   switch (field.type) {
     case "id":
-      return ticketId(field, row.number);
+      return row.number ? String(row.number) : "";
     case "created_at":
       return String(row.created_at || "").slice(0, 16);
     case "updated_at":

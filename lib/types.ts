@@ -263,7 +263,7 @@ export type View = {
     | "feed"
     | "sprint"
     | "study";
-  study?: import("./study-schema").StudyViewConfig;
+  study?: Record<string, unknown>;
   gallery?: import("./database-gallery").GalleryConfig;
   feed?: import("./database-feed").FeedConfig;
   timeline?: import("./database-timeline").TimelineConfig;

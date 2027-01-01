@@ -8,7 +8,6 @@
 import { one, run } from "./db";
 import { databaseSettings, stampAutomation } from "./database-settings";
 import { settingsSchema, type DatabaseSettings } from "./database-settings-schema";
-import { issueSyncConfigSchema } from "./issue-sync";
 import type { Identity } from "./types";
 
 const KEPT = ["done", "workflow", "automations"] as const;
@@ -46,18 +45,4 @@ export async function restoreVersionSettings(user: Identity, pageId: string, dat
       await run("UPDATE databases SET settings=? WHERE page_id=?", JSON.stringify(parsed.data), pageId);
     }
   }
-  if (data.issueSyncStatus === undefined) return;
-  const sync = await one<{ config: string }>("SELECT config FROM issue_sync_maps WHERE page_id=?", pageId);
-  if (!sync) return;
-  const status = issueSyncConfigSchema.shape.status.safeParse(data.issueSyncStatus);
-  let config: { status?: { field: string } | null };
-  try {
-    config = JSON.parse(sync.config);
-  } catch {
-    return;
-  }
-  // Only the mapping of the same property: a sync set up on another
-  // property since then keeps its own.
-  if (!status.success || !status.data || !config.status || config.status.field !== status.data.field) return;
-  await run("UPDATE issue_sync_maps SET config=? WHERE page_id=?", JSON.stringify({ ...config, status: status.data }), pageId);
 }

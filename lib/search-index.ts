@@ -6,10 +6,8 @@ import { all, one, run, sql, transaction } from "./db";
 import { addEntry, clearIndex, entryId, entryIdIn, entryOrder, foldText, refreshSearchStats, removeEntry, snippet, textMatch } from "./search-store";
 import { personalBoost, personalSignals, titleScore } from "./search-visits";
 import { cellText } from "./cell-text";
-import { clozeFilled } from "./study-cloze";
 import { isGuest, pageRole, workspaceRoles } from "./permissions";
 import { hiddenRowIds } from "./row-access";
-import { ticketId } from "./ticket-ids";
 import { isFormattedText, toPlain } from "./inline-markdown";
 import type { Field, Identity, Page } from "./types";
 import { footnoteTexts } from "./footnotes";
@@ -65,7 +63,7 @@ const INLINE_TAG = /<\/?(?:a|b|i|u|s|em|strong|span|mark|sub|sup|code)(?:\s[^>]*
 // words they stand for ("Zelle", lib/study-cloze.ts); the editor's mark is a
 // span and its text a word already.
 export function htmlText(html: string) {
-  return clozeFilled(markupText(html));
+  return markupText(html);
 }
 function markupText(html: string) {
   return html
@@ -95,7 +93,7 @@ function cellWords(value: unknown): string {
       .filter(([key]) => !["id", "fileId", "url"].includes(key))
       .map(([, v]) => cellWords(v))
       .join(" ");
-  return value === true ? "" : clozeFilled(String(value));
+  return value === true ? "" : String(value);
 }
 
 async function indexPage(pageId: string) {
@@ -134,14 +132,14 @@ async function indexRow(pageId: string, rowId: string, fields: Field[]) {
   const values = rest
     .filter((f) => !IGNORED.includes(f.type) && f.type !== "aliases")
     // Formatted text (#126) as the words people read, without "**" or "\\_".
-    .map((f) => (f.type === "id" ? ticketId(f, row.number) : isFormattedText(f, fields) ? clozeFilled(toPlain(cells[f.id])) : cellWords(cells[f.id])))
+    .map((f) => (f.type === "id" ? (row.number ? String(row.number) : "") : isFormattedText(f, fields) ? toPlain(cells[f.id]) : cellWords(cells[f.id])))
     .filter(Boolean);
   const content = row.html ?? row.content ?? "";
   await addEntry(
     pageId,
     rowId,
     titleColumn(title || "Ohne Titel", recordAliases(fields, cells)),
-    [...values, content.startsWith("<") ? documentText(content) : clozeFilled(content)]
+    [...values, content.startsWith("<") ? documentText(content) : content]
       .join(" · ")
       .slice(0, 400000),
   );

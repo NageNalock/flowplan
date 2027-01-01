@@ -32,7 +32,6 @@ import { applyQueue } from "@/lib/offline-queue";
 import { isOfflinePageKind, localPage as localPageOf, localPageChange, offlineTemplate, pageChange, withLocalPages, type LocalState } from "@/lib/offline-create";
 import { isPendingPage, sendPendingNow } from "@/lib/offline-pending";
 import { OfflineFailedUploads, OfflineMark, OfflinePageNotice } from "./offline-mark";
-import { STUDY_PENDING, studyPendingFlag } from "@/lib/study-pending-flag";
 import { draftKey, draftSent, keyed, newIdempotencyKey } from "@/lib/idempotency-key";
 import {
   parsePageLocation,
@@ -89,7 +88,6 @@ import { proposalPayload, type DatabaseProposal } from "./ai-database";
 import { AiProvider, useAiRoute } from "./ai-context";
 import type { AiSummaryTarget } from "./ai-summary";
 import { aiUsable } from "@/lib/ai/client";
-import type { AiCardsStart } from "./study/ai-cards";
 import { CommandPalette, type CommandAction, type CommandPaletteProps, type PaletteDeck, type PaletteHandle, type PaletteOpenOptions } from "./command-palette";
 import { PageIconPicker } from "./page-icon-picker";
 import { VersionChanges } from "./version-changes";
@@ -398,18 +396,11 @@ const DocumentEditor = dynamic(() => loadView(loadEditor), {
 const DatabaseView = dynamic(() => loadView(loadDatabaseView), { ssr: false, loading: () => <ViewSkeleton /> });
 // The collection editor with its filter builder (#86): loaded when opened.
 const CollectionEditor = dynamic(() => loadView(() => import("./collection-editor")), { ssr: false });
-// The page's QR code (#448): loaded when opened.
-const ItemQrDialog = dynamic(() => loadView(() => import("./item-qr")), { ssr: false });
 const DashboardView = dynamic(() => loadView(() => import("./dashboard-view")), { ssr: false });
 // A space as a library (#329): loaded when a library opens.
 const LibraryView = dynamic(() => loadView(() => import("./library-view")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
 // The workspace's library with all shelves and its search (#library).
 const LibraryHome = dynamic(() => loadView(() => import("./library-home")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
-const StudyScreen = dynamic(() => loadView(() => import("./study/screen")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
-// "Lernkarten mit KI erstellen" (lib/ai/flashcards.ts): loaded when opened.
-const StudyAiCards = dynamic(() => import("./study/ai-cards"), { ssr: false });
-// "Lernen: <Stapel>" of the command palette: a session started from there.
-const StudyFocus = dynamic(() => import("./study/focus").then((m) => m.StudyFocus), { ssr: false });
 // Notebooks bring the ink engine: loaded with the first notebook.
 const NotebookView = dynamic(() => loadView(loadNotebookView), { ssr: false, loading: () => <PageSkeleton compact /> });
 // The introduction (with its import and admin steps) and the checklist
@@ -628,11 +619,6 @@ export default function WorkspaceApp({
     [mobile, setMobile] = useState(false),
     // The keyboard shortcut overlay ("?", ⌘/, command, sidebar).
     [shortcuts, setShortcuts] = useState(false),
-    // The AI flashcards dialog and where it was opened from (the study
-    // view, a selection in the editor, the command palette).
-    [aiCards, setAiCards] = useState<AiCardsStart | null>(null),
-    // The study session started from "Lernen: <Stapel>" in the palette.
-    [studyDeck, setStudyDeck] = useState<{ pageId: string; title: string } | null>(null),
     // The page that is the Tab stop of its space's tree (roving tabindex).
     [treeFocus, setTreeFocus] = useState<string | null>(null),
     // "KI fragen", the panel on the right (components/ai-ask.tsx): null while
@@ -1263,24 +1249,6 @@ export default function WorkspaceApp({
   // The open page, when it was made offline and is not on the server yet.
   const localOpen = data?.offlineNew ? localPageChange(offlineQueue.queue, offlineQueue.failed, data.page.id) : null;
   // Flashcard ratings made offline (components/study/sync.ts): sent once
-  // the connection is back. The sending is loaded only while some wait on
-  // this device and the device is online (lib/study-pending-flag.ts).
-  useEffect(() => {
-    const userId = boot.user.id;
-    const run = () => {
-      if (!studyPendingFlag() || deviceOffline()) return;
-      void import("./study/sync").then((m) => m.syncStudyReviews(userId)).catch(() => undefined);
-    };
-    run();
-    window.addEventListener(STUDY_PENDING, run);
-    window.addEventListener("online", run);
-    const timer = setInterval(run, 30_000);
-    return () => {
-      window.removeEventListener(STUDY_PENDING, run);
-      window.removeEventListener("online", run);
-      clearInterval(timer);
-    };
-  }, [boot.user.id]);
   const dataRef = useRef(data);
   dataRef.current = data;
   const missingRef = useRef(missingPage);
@@ -1473,16 +1441,11 @@ export default function WorkspaceApp({
   useEffect(() => {
     const open = () => setOnboarding(true);
     const keys = () => setShortcuts(true);
-    // "flowplan:flashcards-ai" (the study view, the editor's text menu, the
-    // PDF viewer).
-    const cards = (event: Event) => setAiCards((event as CustomEvent<AiCardsStart>).detail || {});
     window.addEventListener("flowplan:onboarding", open);
     window.addEventListener("flowplan:shortcuts", keys);
-    window.addEventListener("flowplan:flashcards-ai", cards);
     return () => {
       window.removeEventListener("flowplan:onboarding", open);
       window.removeEventListener("flowplan:shortcuts", keys);
-      window.removeEventListener("flowplan:flashcards-ai", cards);
     };
   }, []);
   // The PDF viewer (outside the workspace's tree) asks whether to offer
@@ -4421,28 +4384,6 @@ export default function WorkspaceApp({
       { label: t("Tags", "Tags"), keywords: t("tags schlagwörter eigenschaften", "tags labels properties schlagwörter"), icon: TagIcon, run: () => go("tags") },
       ...(hasLibrary ? [{ label: t("Bibliothek öffnen", "Open library"), keywords: t("bibliothek regale bücher wissen", "bibliothek regale bücher library shelves books knowledge"), icon: Books, run: openLibraryHome }] : []),
       { label: t("Medien", "Media"), keywords: t("bilder dateien", "bilder dateien images files media"), icon: ImageSquare, run: () => go("media") },
-      { label: t("Lernen: fällige Karten", "Study: due cards"), keywords: t("lernkarten karteikarten wiederholen stapel vokabeln", "lernkarten karteikarten flashcards cards review decks spaced repetition study"), icon: Cards, run: () => go("study"), module: "flashcards", place: "study" },
-      // Each deck with something left today (#study's counts, loaded when the
-      // palette opens).
-      ...paletteDecks.map((d) => ({ label: t(`Lernen: ${d.title || t("Ohne Titel", "Untitled")}`, `Study: ${d.title || t("Ohne Titel", "Untitled")}`), keywords: t(`lernkarten stapel fällig ${d.left}`, `lernkarten stapel flashcards deck due ${d.left}`), icon: Cards, run: () => setStudyDeck({ pageId: d.pageId, title: d.title }), module: "flashcards" as const, place: "study" as const })),
-      // From the open page (a deck: into it), else from pasted text or a file.
-      ...(aiUsable(uiAi, "flashcards") && !boot.workspace.guest && featureShown("flashcards")
-        ? [
-            {
-              label: t("Lernkarten mit KI erstellen", "Create flashcards with AI"),
-              keywords: t("ki karteikarten lernen generieren vorschlagen pdf", "ki karteikarten lernen generieren vorschlagen pdf ai flashcards generate cards quiz"),
-              icon: Cards,
-              run: () =>
-                setAiCards(
-                  openPageData && !openPageData.encrypted
-                    ? openPageData.page.kind === "database"
-                      ? { deckId: openPageData.page.id }
-                      : { pageId: openPageData.page.id, pageTitle: openPageData.page.title }
-                    : {},
-                ),
-            },
-          ]
-        : []),
       { label: t("Graph der Verlinkungen", "Graph of links"), keywords: "graph netz verbindungen links karte", icon: Graph, run: () => go("graph"), place: "graph" },
       { label: t("Papierkorb", "Trash"), keywords: t("trash gelöscht wiederherstellen", "trash gelöscht wiederherstellen papierkorb deleted restore"), icon: Trash, run: () => go("trash") },
       { label: t("Einstellungen", "Settings"), keywords: t("settings konto mitglieder profil sprache", "settings konto mitglieder preferences account members profile language"), icon: GearSix, run: () => go("settings") },
@@ -6581,11 +6522,6 @@ export default function WorkspaceApp({
               onPurgeSpace={(space) => setSpaceManager({ space, purge: true })}
             />
           )}
-          {screen === "study" && <StudyScreen workspaceId={boot.workspace.id} userId={boot.user.id} spaces={boot.spaces} onOpenPage={(id) => void openPage(id)} />}
-          {studyDeck && <StudyFocus key={studyDeck.pageId} pageId={studyDeck.pageId} title={studyDeck.title || t("Lernen", "Study")} onClose={() => setStudyDeck(null)} />}
-          {aiCards && (
-            <StudyAiCards open onClose={() => setAiCards(null)} workspaceId={boot.workspace.id} spaces={boot.spaces} start={aiCards} onOpenPage={(id) => void openPage(id)} />
-          )}
           {screen === "media" && (
             <MediaLibrary
               workspaceId={boot.workspace.id}
@@ -8009,9 +7945,6 @@ export default function WorkspaceApp({
           return true;
         }}
       />
-      {pageQr && data && (
-        <ItemQrDialog pageId={data.page.id} title={data.page.title || t("Ohne Titel", "Untitled")} onClose={() => setPageQr(false)} />
-      )}
       {pageExport && data && (
         <PageExportDialog
           page={data.page}

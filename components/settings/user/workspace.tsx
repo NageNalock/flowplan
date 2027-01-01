@@ -6,7 +6,6 @@ import { useState } from "react";
 import { useT } from "../../i18n";
 import { CONTROL, SaveState, SettingGroup, SettingRow, useSaveState, type SaveStatus } from "../../settings-ui";
 import { WorkspaceIconPicker } from "../../workspace-icon";
-import { InboundMailSettings } from "../../inbound-mail-settings";
 import { WorkspaceLifecycle } from "../../workspace-lifecycle";
 import { useUserSettings } from "../user-context";
 import { WorkspaceLibrarySettings } from "./workspace-library";
@@ -67,7 +66,6 @@ export default function WorkspaceSection() {
       </SettingGroup>
       {/* The workspace as a library (#564): members see what applies. */}
       {!boot.workspace.guest && <WorkspaceLibrarySettings />}
-      {owner && <InboundMailSettings workspaceId={boot.workspace.id} pages={boot.pages} onError={onError} />}
       <WorkspaceLifecycle key={boot.workspace.id} boot={boot} onExit={onWorkspaceExit} />
     </>
   );

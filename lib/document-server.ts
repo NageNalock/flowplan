@@ -11,15 +11,11 @@ import { fenceLanguage } from "./code-languages";
 import { importedCodeAttributes } from "./code-block-options";
 import { cleanFlowSource, cleanFlowUnit } from "./flow-diagram";
 import { isPageBreakStyle } from "./page-break-node";
-import { occlusionAttribute } from "./study-occlusion";
-import { MEETING_LANGUAGES } from "./meeting-core";
 import { COLUMN_WIDTH_VALUES } from "./columns-block";
 const dir = { name: "dir", multiple: false, values: ["ltr", "rtl", "auto"] };
 // Block and cell colours (#238, #240, lib/block-colors.ts) and toggle headings: only their names.
 const blockColorAttr = { name: "data-block-color", multiple: false, values: BLOCK_COLOR_VALUES };
 const toggleHeadingAttr = { name: "data-heading", multiple: false, values: ["1", "2", "3", "4"] };
-// A meeting's language (lib/meeting-schema.ts): only the languages it offers.
-const meetingLanguageAttr = { name: "data-meeting-language", multiple: false, values: [...MEETING_LANGUAGES] };
 // A column's width in percent (lib/columns-block.ts): only the whole numbers it may have.
 const columnWidthAttr = { name: "data-width", multiple: false, values: COLUMN_WIDTH_VALUES };
 // cleanHtml with a transform that awaits (database lookups, #127): the
@@ -198,7 +194,7 @@ export function cleanHtml(html: string, transform?: sanitize.Transformer) {
       details: ["open", dir, blockColorAttr, toggleHeadingAttr],
       // The meeting block's language (on its <div data-meeting>), a
       // column's width.
-      div: [meetingLanguageAttr, columnWidthAttr],
+      div: [columnWidthAttr],
       video: ["src", "controls", "preload"],
       audio: ["src", "controls", "preload"],
       iframe: ["src", "title", "allowfullscreen", "sandbox", "loading"],
@@ -221,12 +217,6 @@ export function cleanHtml(html: string, transform?: sanitize.Transformer) {
       "*": (tagName, attribs) => {
         const result = transform ? transform(tagName, attribs) : { tagName, attribs };
         if (result.tagName === "div" && isPageBreakStyle(result.attribs.style)) result.attribs = { ...result.attribs, "data-page-break": "", class: "page-break" };
-        // Image occlusion masks only as Flowplan writes them (lib/study-occlusion.ts).
-        if ("data-occlusion" in result.attribs) {
-          const { "data-occlusion": raw, ...rest } = result.attribs;
-          const masks = result.tagName === "img" ? occlusionAttribute(raw) : null;
-          result.attribs = masks ? { ...rest, "data-occlusion": masks } : rest;
-        }
         if ("data-flow-diagram" in result.attribs || "data-flow-unit" in result.attribs) result.attribs = flowAttributes(result);
         return result;
       },

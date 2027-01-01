@@ -19,7 +19,6 @@ import { bucketFetch, storageConfig } from "./storage";
 import { withContentLocale } from "./content-locale";
 import { retryWhenBusy } from "./worker-pool";
 import { fixedLanguage, userLocale } from "./user-locale";
-import { gitConfig, syncGit, type GitRun } from "./git-export";
 import { encryptionEnabled, seal } from "./encryption";
 import type { Identity, Page, User } from "./types";
 import { filterAsync, mapAsync } from "./each-async";
@@ -85,25 +84,7 @@ export async function markdownExportStatus() {
     pages: (config?.pageIds || []).map((pid) => ({ id: pid, title: titles.get(pid) })),
     owner: owner?.name || null,
     runs: await state<ExportRun[]>("markdownExportRuns") || [],
-    git: await gitStatus(),
-  };
-}
-
-async function gitStatus() {
-  let config: Awaited<ReturnType<typeof gitConfig>> = null;
-  let problem = "";
-  try {
-    config = gitConfig();
-  } catch (error) {
-    problem = (error as Error).message;
-  }
-  return {
-    configured: !!config,
-    url: config?.url || null,
-    branch: config?.branch || null,
-    importChanges: !!config?.importChanges,
-    problem: problem || (config && !config.token ? "EXPORT_GIT_TOKEN fehlt." : null),
-    last: await state<GitRun>("gitExportRun"),
+    git: { configured: false, url: null, branch: null, importChanges: false, problem: null, last: null },
   };
 }
 // The stored administrator as they would be signed in, without SSO groups:
@@ -177,13 +158,5 @@ export async function runMarkdownExports(now = Date.now(), busy: { attempts?: nu
     }
   }
   await store("markdownExportRuns", runs);
-  // Into the Git repository, when one is configured (lib/git-export.ts).
-  let config_: Awaited<ReturnType<typeof gitConfig>> = null;
-  try {
-    config_ = gitConfig();
-  } catch (error) {
-    await store("gitExportRun", { at: now, commit: null, pushed: false, imported: 0, error: (error as Error).message } satisfies GitRun);
-  }
-  if (config_ && user && done.length) await store("gitExportRun", await syncGit(user, done, await state<GitRun>("gitExportRun")));
   return runs;
 }

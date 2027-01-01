@@ -3,7 +3,6 @@
 // throws and so undoes the change; automations add their changes in one
 // pass (their own changes do not trigger further automations, so rules
 // cannot loop). Overdue rules are checked by a background tick.
-import { assertContactWritable } from "./contacts";
 import { all, id, inSavepoint, one, run, transaction, nowText } from "./db";
 import { HttpError } from "./auth";
 import { pageRole } from "./permissions";
@@ -19,8 +18,6 @@ import { groupKey, groupingField } from "./database-groups";
 import type { Field, Identity, Page, Row, View } from "./types";
 import { latestSlot } from "./automation-schedule";
 import { spawnNextRecord } from "./repeat-records";
-import { emitWebhook } from "./webhooks";
-import { queueIssuePush } from "./issue-sync-queue";
 import { leaderDuty } from "./cluster/leader";
 import { workersPaused } from "./instance-read-only";
 import { reportTaskFailure, runTaskActions } from "./automation-task";
@@ -132,27 +129,16 @@ export async function recordStatusChange(pageId: string, rowId: string, fields: 
 export async function rowChanged(user: Identity | null | "system", page: Page, rowId: string, before: Cells, after: Cells, fields?: Field[]) {
   const settings = await databaseSettings(page.id);
   const props = fields || (JSON.parse((await one<{ fields: string }>("SELECT fields FROM databases WHERE page_id=?", page.id))!.fields) as Field[]);
-  // Properties an LDAP directory keeps stay as it says (lib/contacts.ts).
-  if (user !== "system") await assertContactWritable(page.id, rowId, before, after);
   await checkParent(page, rowId, props, before, after);
   await checkWipLimits(page, props, before, after);
   await checkWorkflow(user, page, props, settings, before, after);
   await recordStatusChange(page.id, rowId, props, settings, before, after, user && user !== "system" ? user.id : null);
-  // Webhooks: "record done" when it just became done.
-  const rule = doneRule(props, settings);
-  const done = !!rule && isDone(rule, after) && !isDone(rule, before);
-  if (done)
-    await emitWebhook(page.workspace_id, "row.done", { pageId: page.id, rowId, cells: after }, user && user !== "system" ? user.name : null);
   // A repeating record that became done gets its successor.
   const actor = user === "system" ? null : user;
   const next = await spawnNextRecord(actor, page.id, rowId, props, settings, before, after);
   if (next) await rowCreatedRules(actor, page, next);
-  // The issue sync (lib/issue-sync.ts) pushes the change.
-  await queueIssuePush(page.id, rowId);
 }
-export async function rowCreated(_user: Identity | null, page: Page, rowId: string, _viaForm = false) {
-  await queueIssuePush(page.id, rowId);
-}
+export async function rowCreated(_user: Identity | null, _page: Page, _rowId: string, _viaForm = false) {}
 
 async function rowCreatedRules(_actor: Identity | null, _page: Page, _rowId: string) {}
 

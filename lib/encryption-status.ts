@@ -2,16 +2,12 @@
 // still plain, and what leaves the server unencrypted regardless.
 import { encryptionKeyStatus } from "./encryption";
 import { encryptExistingObjects, storageConfig, storageEncryption } from "./storage";
-import { gitConfig } from "./git-export";
 import { HttpError } from "./auth";
 import type { Identity } from "./types";
 
 export async function encryptionOverview() {
   const key = encryptionKeyStatus();
-  let git = false;
-  try {
-    git = !!gitConfig();
-  } catch {}
+  const git = false;
   return {
     ...key,
     bucket: !!storageConfig(),

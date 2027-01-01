@@ -106,8 +106,7 @@ export async function completedOn(
   );
   const locked = await lockedPageIds(user, workspaceId);
   const tasks = await completedTasks(user, workspaceId, start, end, locked, dayId);
-  const { studiedOn } = await import("./study-stats");
-  const studied = await studiedOn(user, workspaceId, start, end, locked);
+  const studied: { pageId: string; title: string; icon: string; count: number; again: number; at: number }[] = [];
   if (!entries.length && !tasks.length && !studied.length) return { items: [], more: 0, mine, all: 0 };
   const byPage = new Map<string, Map<string, { at: number; by: string | null }>>();
   for (const e of entries) {

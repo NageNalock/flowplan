@@ -12,11 +12,9 @@ import { EmptyState, ResponsiveTable, SettingGroup, SettingRow, StatusBadge } fr
 import { when } from "./settings/admin/format";
 import type { ScimOverview } from "@/lib/scim";
 import type { LdapStatus } from "@/lib/ldap-auth";
-import type { ContactsLdapStatus } from "@/lib/contacts-ldap";
 import type { ProxyAuthStatus } from "@/lib/proxy-auth";
-import { AdminContactsLdap } from "./admin-contacts-ldap";
 
-export type DirectoryOverview = { scim: ScimOverview; ldap: LdapStatus; contacts?: ContactsLdapStatus; proxy?: ProxyAuthStatus };
+export type DirectoryOverview = { scim: ScimOverview; ldap: LdapStatus; proxy?: ProxyAuthStatus };
 
 // /api/admin/directory, loaded once; `act` runs a command and keeps its answer.
 export function useDirectory(onError: (message: string) => void) {
@@ -35,7 +33,7 @@ export function useDirectory(onError: (message: string) => void) {
     setBusy(action);
     try {
       const result = await api<DirectoryOverview & { token?: string }>("/api/admin/directory", { action, ...extra });
-      setData({ scim: result.scim, ldap: result.ldap, contacts: result.contacts, proxy: result.proxy });
+      setData({ scim: result.scim, ldap: result.ldap, proxy: result.proxy });
       return result;
     } catch (e) {
       report.current((e as Error).message);
@@ -285,7 +283,6 @@ export function AdminDirectory({ directory }: { directory: Awaited<ReturnType<ty
         )}
       </SettingGroup>
       {data.proxy && <AdminProxyAuth status={data.proxy} />}
-      {data.contacts && <AdminContactsLdap status={data.contacts} busy={busy} act={act} />}
     </>
   );
 }

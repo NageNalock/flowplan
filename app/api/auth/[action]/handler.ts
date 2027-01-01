@@ -28,7 +28,6 @@ import { ensureWorkspace } from "@/lib/seed";
 import { syncSsoMemberships } from "@/lib/sso-mappings";
 import { command } from "@/lib/api";
 import { confirmsWithPassword, deleteOwnAccount } from "@/lib/account-deletion";
-import { sweepSpaceGitCopies } from "@/lib/space-git-export";
 import { directoryPasswordLogin } from "@/lib/ldap-auth";
 import type { User } from "@/lib/types";
 import {
@@ -824,9 +823,6 @@ async function handlePOST(
         confirm = (await one<{ email: string }>("SELECT email FROM users WHERE id=?", user.id))?.email;
       }
       const result = await transaction(async () => await deleteOwnAccount(user, { confirm, successors: input.successors }, !!local && !user.demo && await confirmsWithPassword(user.id)));
-      // The Git exports of their spaces ended with the account: their
-      // working copies go with them (lib/space-git-export.ts).
-      await sweepSpaceGitCopies();
       (await cookies()).delete(cookieName);
       return NextResponse.json(result, { headers: SIGNED_OUT_HEADERS });
     }

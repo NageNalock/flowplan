@@ -25,7 +25,6 @@ import { parseEnex } from "./evernote";
 import { isGoogleTakeout, parseGoogleDocs, resolveDocx } from "./google-docs";
 import { isPdf, isPdfArchive, parseGoodNotesUpload, refuseGoodNotes } from "./goodnotes";
 import { isObsidianVault, parseObsidian, type ObsidianOptions } from "./obsidian";
-import { isAnkiPackage } from "./anki-read";
 import { isWordArchive, parseWord, refuseLegacyOffice } from "./word";
 import { previewImport, requireSpace, writeImport, type ImportMode, type ImportPreview, type ImportResult } from "./write";
 import { maxImportEntries, type ImportSource, type ImportTree } from "./types";
@@ -70,7 +69,6 @@ export function detectSource(name: string, bytes: Buffer, entries?: Map<string, 
   const names = [...entries.keys()];
   if (names.length && names.every((n) => /\.enex$/i.test(n))) return "evernote";
   if (names.includes("word/document.xml")) return "word";
-  if (isAnkiPackage(entries)) return "anki";
   if (isSnapshotZip(entries)) return "affine";
   if (isConfluence(entries)) return "confluence";
   if (isObsidianVault(entries)) return "obsidian";
@@ -222,11 +220,6 @@ export async function importFromSource(
 ): Promise<ImportPreview | ImportResult> {
   // Rights first: reading a large archive costs time.
   await requireSpace(user, workspaceId, spaceId);
-  // Anki packages: flashcard databases with a mapping of their own.
-  if (options.source === "anki" || ((!options.source || options.source === "auto") && /\.(apkg|colpkg)$/i.test(file.name))) {
-    const { importAnki } = await import("./anki");
-    return await importAnki(user, workspaceId, spaceId, file, { dryRun: options.dryRun, anki: options.anki, zone: options.zone });
-  }
   // Read in a worker thread (lib/importers/parse-transfer.ts).
   const tree = await parseImportOffThread(file.name, "bytes" in file ? file.bytes : { path: file.path }, options.source, {
     nestLinked: options.nestLinked !== false && options.mode !== "database",

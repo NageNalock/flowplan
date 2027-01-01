@@ -20,7 +20,6 @@ import { encryptionEnabled } from "./encryption";
 import { backupName, beyondKeep, copyPath, databaseCopy } from "./backup-copy";
 import { DELETED_UPLOADS, oldestBackup, parseDeleted, purgeable } from "./deleted-uploads";
 import { sendToSftp, sftpBackupActive, sftpBackupStatus } from "./sftp-backup";
-import { runDueSpaceGitExports } from "./space-git-export";
 import { firstAccount } from "./local-auth";
 import { leaderDuty } from "./cluster/leader";
 import { workersPaused } from "./instance-read-only";
@@ -207,9 +206,6 @@ export function startBackupWorker() {
         if (!exported || Date.now() - exported >= DAY_MS - 30 * 60_000)
           await runMarkdownExports().catch((error) => console.error("Markdown export failed", error));
       }
-      // The Git export of spaces whose interval has passed, also when
-      // backups are off (lib/space-git-export.ts).
-      await runDueSpaceGitExports().catch((error) => console.error("Space Git export failed", error));
     } catch (error) {
       // Nothing here may become an unhandled rejection of the interval.
       console.error("Scheduled backup check failed", error);

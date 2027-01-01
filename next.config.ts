@@ -128,7 +128,6 @@ const config: NextConfig = {
     "pdf-lib",
     "happy-dom",
     "@simplewebauthn/server",
-    "isomorphic-git",
     "emojibase-data",
   ],
   outputFileTracingIncludes: {

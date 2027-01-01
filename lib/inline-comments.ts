@@ -1,6 +1,5 @@
 import { hiddenRowIds } from "./row-access";
 import { commentRecipients, mayHear } from "./comment-recipients";
-import { mentionWebhook } from "./webhooks";
 import {
   richCommentSchema,
   commentText,
@@ -296,7 +295,7 @@ async function notify(
   const encrypted = await isEncryptedPage(page);
   for (const uid of new Set([...recipients, ...mentions]))
     if (uid !== user.id && await mayHear(uid, page, rowId)) {
-      if (mentions.includes(uid)) await mentionWebhook(page.workspace_id, page.id, rowId, uid, user.name, user.id);
+      if (mentions.includes(uid)) { /* webhooks removed */ }
       await run(
         `INSERT INTO notifications(id,user_id,body,page_id,row_id,thread_id,kind,${NOTIFICATION_FIELDS}) VALUES(?,?,?,?,?,?,?,${NOTIFICATION_FIELD_VALUES})`,
         id(),

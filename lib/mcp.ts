@@ -21,8 +21,6 @@ import { all, one } from "./db";
 import { captureHandledError } from "./error-details";
 import { HttpError, appUrl } from "./auth";
 import { pageRole, requireMember, requirePage, spaceRole } from "./permissions";
-import { studyDecks } from "./study-stats";
-import { studyOptimize } from "./study";
 import { command, database } from "./api";
 import { relatedData } from "./related-data";
 import { computedCells } from "./database";
@@ -1150,60 +1148,6 @@ const tools: Tool[] = [
     run: tasks as Tool["run"],
   },
   {
-    name: "study_decks",
-    title: "Flashcard decks and due cards",
-    description:
-      "Your flashcard decks (databases set up for studying) in a workspace with what is left to study today: new cards, cards in learning steps and reviews due, within your daily limits, and the number of cards. Counts are your own; nobody sees another person's learning state. timeZone (IANA) decides the study day, which starts at 04:00 local.",
-    input: z.object({
-      workspaceId: id("Workspace ID"),
-      timeZone: z.string().max(100).optional().describe("IANA time zone, e.g. Europe/Berlin"),
-    }),
-    write: false,
-    thirdParty: true,
-    run: (async (user: Identity, args: { workspaceId: string; timeZone?: string }) => {
-      await requireMember(user, args.workspaceId);
-      return { decks: (await studyDecks(user, args.workspaceId, args.timeZone)).map((d) => ({ ...d, link: pageLink(d.pageId) })) };
-    }) as Tool["run"],
-  },
-  // FSRS parameters (#344, lib/study.ts study.optimize / study.params):
-  // fitting only reads (the person's own ratings); storing is a separate
-  // tool, so a client can show the result before it applies.
-  {
-    name: "optimize_flashcard_parameters",
-    title: "Optimise flashcard parameters",
-    description:
-      "Fits the FSRS-6 memory model to your own ratings of a flashcard deck (or of all your decks, or one part of the deck: group subdeck:<value> or type:<card type>, see the deck's groups) and recommends a desired retention, simulated with the deck's cards within your daily limits and an optional time budget (minutesPerDay). Nothing is stored: pass the weights to set_flashcard_parameters to use them. Needs at least 1000 ratings; at most 50,000 reviews count; one run per server at a time, a few per person in ten minutes. Answers the weights, how well they and the current ones predict your ratings (log loss, RMSE), whether they are better, and per desired retention 70–95 % the cards and minutes per day.",
-    input: z.object({
-      pageId: id("Database ID of the deck"),
-      scope: z.enum(["deck", "all"]).optional().describe("deck (default) or all your decks"),
-      group: z.string().max(110).optional().describe("A part of the deck: subdeck:<value> or type:<basic|cloze|typed|choice|occlusion>"),
-      minutesPerDay: z.number().int().min(1).max(1440).optional().describe("Time budget per day for the recommended retention"),
-      timeZone: z.string().max(100).optional().describe("IANA time zone, e.g. Europe/Berlin"),
-    }),
-    write: false,
-    // Straight to the domain (it only reads; read tokens may not send commands).
-    run: (async (user: Identity, args: { pageId: string; scope?: "deck" | "all"; group?: string; minutesPerDay?: number; timeZone?: string }) =>
-      await studyOptimize(user, { pageId: args.pageId, scope: args.scope, group: args.group, minutesPerDay: args.minutesPerDay, zone: args.timeZone, apply: false })) as Tool["run"],
-  },
-  {
-    name: "set_flashcard_parameters",
-    title: "Set flashcard parameters",
-    description:
-      "Stores your own FSRS-6 weights (21 numbers, e.g. from optimize_flashcard_parameters) for a flashcard deck, for all your decks (scope all) or for one part of the deck (group), or with weights null goes back to FSRS-6's defaults (the deck's weights for a part). The stability and difficulty of your cards there are computed again from their log; due dates stay. Only your own learning state changes.",
-    input: z.object({
-      pageId: id("Database ID of the deck"),
-      scope: z.enum(["deck", "all"]).optional(),
-      group: z.string().max(110).optional().describe("A part of the deck: subdeck:<value> or type:<card type>"),
-      weights: z.array(z.number()).length(21).nullable().describe("The 21 weights, or null for the defaults"),
-      timeZone: z.string().max(100).optional(),
-    }),
-    write: true,
-    run: (async (user: Identity, args: { pageId: string; scope?: "deck" | "all"; group?: string; weights: number[] | null; timeZone?: string }) => {
-      const answer = (await command(user, { action: "study.params", pageId: args.pageId, scope: args.scope, group: args.group, weights: args.weights, zone: args.timeZone })) as { model?: unknown; recomputed?: number };
-      return { model: answer.model, recomputed: answer.recomputed };
-    }) as Tool["run"],
-  },
-  {
     name: "create_page",
     title: "Create a page",
     description:
@@ -1337,45 +1281,6 @@ const tools: Tool[] = [
     run: trashRecord as Tool["run"],
   },
   {
-    name: "create_meeting_note",
-    title: "Create a meeting note",
-    description:
-      "Creates a meeting block (title, date, attendees, summary, agenda, transcript) at the end of a document page, or as a new record of a database (e.g. a \"Meetings\" database; its date, attendees, duration and status properties are filled when present). Give the recording as base64 audio (one file with everyone in `audio`, or the microphone and the call as separate tracks `me` and `others`; webm, ogg, m4a, mp3, wav, aac) or an existing transcript as text (`transcript`, one passage per line, optionally \"Name: text\"). Transcription and the summary (action items with owner and due date as tasks, topics, open points, each with numbered citations of the transcript) run in the background: poll get_meeting_note with the returned id. Needs a token with the permission \"AI and transcription\".",
-    input: z.object({
-      pageId: id("Document page to append the meeting to").optional(),
-      databaseId: id("Database to create the meeting as a record in").optional(),
-      title: z.string().max(300).optional(),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD, default today"),
-      attendees: z.array(z.string().max(200)).max(100).optional().describe("Names or e-mail addresses; members become mentions"),
-      instructions: z.enum(["auto", "status", "oneonone", "workshop", "customer", "custom"]).optional(),
-      prompt: z.string().max(4000).optional().describe("Own instructions for the summary (with instructions \"custom\")"),
-      audio: z.string().max(40_000_000).optional().describe("Base64 audio with everyone"),
-      me: z.string().max(40_000_000).optional().describe("Base64 audio of the microphone track"),
-      others: z.string().max(40_000_000).optional().describe("Base64 audio of the call (system sound) track"),
-      mime: z.string().max(100).optional().describe("Audio type, e.g. audio/webm or audio/mpeg"),
-      transcript: z.string().max(MAX_TEXT).optional(),
-      consent: z.boolean().optional().describe("Everyone recorded agreed (required when the workspace asks for consent)"),
-    }),
-    write: true,
-    ai: true,
-    // Audio and transcript go to the transcription and AI providers.
-    openWorld: true,
-    run: createMeetingNote as Tool["run"],
-  },
-  {
-    name: "get_meeting_note",
-    title: "Status of a meeting note",
-    description: "The processing status of a meeting created with create_meeting_note, and once done its summary (Markdown), agenda and transcript.",
-    input: z.object({ meetingId: id("Meeting ID from create_meeting_note") }),
-    write: false,
-    ai: true,
-    thirdParty: true,
-    run: (async (user: Identity, args: { meetingId: string }) => {
-      const { meetingStatus } = await import("./meetings");
-      return await meetingStatus(user, args.meetingId, { content: true });
-    }) as Tool["run"],
-  },
-  {
     name: "get_diagnostics",
     title: "Installation details for a bug report",
     description:
@@ -1385,20 +1290,6 @@ const tools: Tool[] = [
     run: async (user) => await backendDiagnostics(user),
   },
 ];
-
-async function createMeetingNote(
-  user: Identity,
-  args: { pageId?: string; databaseId?: string; title?: string; date?: string; attendees?: string[]; instructions?: string; prompt?: string; audio?: string; me?: string; others?: string; mime?: string; transcript?: string; consent?: boolean },
-) {
-  const { audioMime, createMeetingFromUpload } = await import("./meetings");
-  const tracks = (["audio", "me", "others"] as const).filter((t) => args[t]);
-  const mime = tracks.length ? audioMime(args.mime || "audio/webm", "") : null;
-  if (tracks.length && !mime) throw new HttpError(415, "Dieses Audioformat wird nicht unterstützt.");
-  const audio = Object.fromEntries(
-    tracks.map((t) => [t === "audio" ? "mixed" : t, { data: new Uint8Array(Buffer.from(args[t]!, "base64")), mime: mime!, name: `${t}.webm` }]),
-  );
-  return await createMeetingFromUpload(user, { ...args, audio });
-}
 
 // ---- Protocol ----
 

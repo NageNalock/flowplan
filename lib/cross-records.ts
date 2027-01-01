@@ -12,7 +12,6 @@ import { hiddenFieldsFor } from "./field-access";
 import { cellText } from "./cell-text";
 import { databaseSettings } from "./database-settings";
 import { doneRule, dueField, isDone } from "./database-settings-schema";
-import { ticketId } from "./ticket-ids";
 import { DUE_RANGES, inDueRange, ISO_DAY } from "./due-range";
 import type { Field, Identity, Page, Row } from "./types";
 
@@ -125,7 +124,7 @@ export async function crossRecords(user: Identity, workspaceId: string, input: u
       const date = due && typeof r.cells[due.id] === "string" && r.cells[due.id] ? String(r.cells[due.id]).slice(0, 10) : null;
       if (!inDueRange(date, done, filter.due, today)) continue;
       const title = titleField ? cellText(r.cells[titleField.id]) : "";
-      const key = idField ? ticketId(idField, r.number) : "";
+      const key = idField && r.number ? (idField.prefix ? `${idField.prefix}-${r.number}` : String(r.number)) : "";
       if (filter.query && !`${title} ${key}`.toLowerCase().includes(filter.query.toLowerCase())) continue;
       const status = rule && rule.field.type === "select" ? cellText(r.cells[rule.field.id]) : "";
       out.push({

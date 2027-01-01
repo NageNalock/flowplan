@@ -79,7 +79,6 @@ export const TOOLBAR_BUTTON_ICONS: Record<Exclude<ToolbarButton, "heading" | "al
   superscript: () => <TextSuperscript />,
   subscript: () => <TextSubscript />,
   spoiler: () => <EyeSlash />,
-  cloze: () => <Cards />,
   suggest: () => <PencilLine />,
   authors: () => <UsersThree />,
   link: () => <LinkIcon />,

@@ -143,16 +143,6 @@ export async function proxy(request: NextRequest) {
   if (custom.status !== "none") return customHostResponse(request, custom, host);
   // The custom domain marker is set here only; nobody brings their own.
   const forged = request.headers.has(CUSTOM_HOST_HEADER);
-  // CalDAV speaks PROPFIND and REPORT, which route handlers do not accept.
-  if (path.startsWith("/api/caldav") || path.startsWith("/.well-known/caldav")) {
-    const { handleCalDav } = await import("./lib/caldav");
-    return handleCalDav(request);
-  }
-  // CardDAV (contacts databases, lib/carddav.ts) for the same reason.
-  if (path.startsWith("/api/carddav") || path.startsWith("/.well-known/carddav")) {
-    const { handleCardDav } = await import("./lib/carddav");
-    return handleCardDav(request);
-  }
   // Signed in (or out) by a trusted reverse proxy: the request goes on with
   // the new session cookie, and the answer sets it.
   const auth = await proxySignIn(request, path);

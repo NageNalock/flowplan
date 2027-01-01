@@ -29,7 +29,6 @@ import { computedCells, needsRelatedRows, queryRows, rowComparator, type QueryLa
 import { effectiveFilterGroup, filterCount, matchesFilterGroup } from "./database-filters";
 import { calendarDay } from "./relative-dates";
 import { isFormattedText } from "./inline-markdown";
-import { ticketId } from "./ticket-ids";
 import { relatedData } from "./related-data";
 import { rowRoleResolver } from "./row-access";
 import { hiddenFieldsFor, stripCells } from "./field-access";
@@ -461,7 +460,7 @@ export async function queryDatabaseRows(
     for (const id of reads) {
       const field = byId.get(id);
       if (field && COLUMN.has(field.type))
-        cells[id] = field.type === "id" ? ticketId(field, r.number) : r[field.type as "created_at"];
+        cells[id] = field.type === "id" ? (r.number ? (field.prefix ? `${field.prefix}-${r.number}` : String(r.number)) : "") : r[field.type as "created_at"];
     }
     candidates.push({ id: r.id, position: r.position, cells });
   }

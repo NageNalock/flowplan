@@ -27,7 +27,6 @@ import * as general from "./handler";
 import * as adminDirectory from "../admin/directory/handler";
 import * as adminInstanceBackup from "../admin/instance-backup/handler";
 import * as adminInstanceMove from "../admin/instance-move/handler";
-import * as adminMessengers from "../admin/messengers/handler";
 import * as adminMonitoring from "../admin/monitoring/handler";
 import * as adminOperations from "../admin/operations/handler";
 import * as adminPush from "../admin/push/handler";
@@ -38,10 +37,6 @@ import * as aiPath from "../ai/[...path]/handler";
 import * as authAction from "../auth/[action]/handler";
 import * as backup from "../backup/handler";
 import * as banners from "../banners/handler";
-import * as calendarProfile from "../calendar-profile/handler";
-import * as calendarSyncPath from "../calendar-sync/[...path]/handler";
-import * as clipperAction from "../clipper/[action]/handler";
-import * as contacts from "../contacts/handler";
 import * as exportDocx from "../export/docx/handler";
 import * as exportPdf from "../export/pdf/handler";
 import * as filesIdHtml from "../files/[id]/html/handler";
@@ -49,23 +44,13 @@ import * as filesIdInk from "../files/[id]/ink/handler";
 import * as filesIdOffice from "../files/[id]/office/handler";
 import * as filesIdOfficeImage from "../files/[id]/office/image/handler";
 import * as filesIdSheet from "../files/[id]/sheet/handler";
-import * as formsTokenFontsFontId from "../forms/[token]/fonts/[fontId]/handler";
-import * as formsToken from "../forms/[token]/handler";
-import * as formsTokenSuggestions from "../forms/[token]/suggestions/handler";
-import * as gitToken from "../git/[token]/handler";
 import * as healthLive from "../health/live/handler";
 import * as healthReady from "../health/ready/handler";
 import * as health from "../health/handler";
-import * as inboundMailToken from "../inbound-mail/[token]/handler";
-import * as issueSyncHookToken from "../issue-sync/hook/[token]/handler";
-import * as issueSyncPreview from "../issue-sync/preview/handler";
-import * as issueSync from "../issue-sync/handler";
 import * as maintenance from "../maintenance/handler";
 import * as markdownExport from "../markdown-export/handler";
 import * as mcp from "../mcp/handler";
 import * as desktopMcp from "../mcp/desktop/handler";
-import * as meetingsPath from "../meetings/[[...path]]/handler";
-import * as messengers from "../messengers/handler";
 import * as metrics from "../metrics/handler";
 import * as mobileAction from "../mobile/[action]/handler";
 import * as mobileCaptureAction from "../mobile/capture/[action]/handler";
@@ -74,7 +59,6 @@ import * as mobileNotifications from "../mobile/notifications/handler";
 import * as mobileWidgetsAction from "../mobile/widgets/[action]/handler";
 import * as movePath from "../move/[...path]/handler";
 import * as pagesIdInk from "../pages/[id]/ink/handler";
-import * as pagesIdRecordings from "../pages/[id]/recordings/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
 import * as related from "../related/handler";
@@ -94,10 +78,8 @@ import * as shareTokenNotebook from "../share/[token]/notebook/handler";
 import * as shareToken from "../share/[token]/handler";
 import * as shareTokenUnlock from "../share/[token]/unlock/handler";
 import * as siteInfo from "../site-info/handler";
-import * as ticketsToken from "../tickets/[token]/handler";
 import * as timeReports from "../time-reports/handler";
 import * as transcribePath from "../transcribe/[...path]/handler";
-import * as webhooksSlackId from "../webhooks/slack/[id]/handler";
 
 // Every handler ran as nodejs and dynamic (most said so, the others are
 // dynamic by their [params] and use the request); none sets more route
@@ -109,7 +91,6 @@ const routes = apiRoutes([
   ["admin/directory", adminDirectory],
   ["admin/instance-backup", adminInstanceBackup],
   ["admin/instance-move", adminInstanceMove],
-  ["admin/messengers", adminMessengers],
   ["admin/monitoring", adminMonitoring],
   ["admin/operations", adminOperations],
   ["admin/push", adminPush],
@@ -120,10 +101,6 @@ const routes = apiRoutes([
   ["auth/[action]", authAction],
   ["backup", backup],
   ["banners", banners],
-  ["calendar-profile", calendarProfile],
-  ["calendar-sync/[...path]", calendarSyncPath],
-  ["clipper/[action]", clipperAction],
-  ["contacts", contacts],
   ["export/docx", exportDocx],
   ["export/pdf", exportPdf],
   ["files/[id]/html", filesIdHtml],
@@ -131,23 +108,13 @@ const routes = apiRoutes([
   ["files/[id]/office", filesIdOffice],
   ["files/[id]/office/image", filesIdOfficeImage],
   ["files/[id]/sheet", filesIdSheet],
-  ["forms/[token]/fonts/[fontId]", formsTokenFontsFontId],
-  ["forms/[token]", formsToken],
-  ["forms/[token]/suggestions", formsTokenSuggestions],
-  ["git/[token]", gitToken],
   ["health/live", healthLive],
   ["health/ready", healthReady],
   ["health", health],
-  ["inbound-mail/[token]", inboundMailToken],
-  ["issue-sync/hook/[token]", issueSyncHookToken],
-  ["issue-sync/preview", issueSyncPreview],
-  ["issue-sync", issueSync],
   ["maintenance", maintenance],
   ["markdown-export", markdownExport],
   ["mcp", mcp],
   ["mcp/desktop", desktopMcp],
-  ["meetings/[[...path]]", meetingsPath],
-  ["messengers", messengers],
   ["metrics", metrics],
   ["mobile/[action]", mobileAction],
   ["mobile/capture/[action]", mobileCaptureAction],
@@ -156,7 +123,6 @@ const routes = apiRoutes([
   ["mobile/widgets/[action]", mobileWidgetsAction],
   ["move/[...path]", movePath],
   ["pages/[id]/ink", pagesIdInk],
-  ["pages/[id]/recordings", pagesIdRecordings],
   ["print/[token]", printToken],
   ["print", print],
   ["related", related],
@@ -176,10 +142,8 @@ const routes = apiRoutes([
   ["share/[token]", shareToken],
   ["share/[token]/unlock", shareTokenUnlock],
   ["site-info", siteInfo],
-  ["tickets/[token]", ticketsToken],
   ["time-reports", timeReports],
   ["transcribe/[...path]", transcribePath],
-  ["webhooks/slack/[id]", webhooksSlackId],
 ] as [string, RouteModule][]);
 
 type Context = { params: Promise<{ path: string[] }> };

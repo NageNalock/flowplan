@@ -1213,17 +1213,14 @@ async function incidentData(ctx: Context) {
 // all decks of the person's workspaces (or the chosen ones) – the same
 // counts as #study (lib/study-stats.ts) – the next deck first. A tap opens
 // #study; a deck's row opens the deck.
-async function studyData(ctx: Context, config: WidgetConfig<"study">) {
-  const { studyDueEverywhere } = await import("./study-stats");
-  const due = await studyDueEverywhere(ctx.user, ctx.zone, config.pageIds);
-  const open = due.decks.filter((d) => d.new + d.learning + d.review > 0);
+async function studyData(_ctx: Context, _config: WidgetConfig<"study">) {
   return {
     title: ct("Karten fällig", "Cards due"),
-    due: due.due,
-    new: due.new,
-    streak: due.streak,
-    decks: open.slice(0, 5).map((d) => ({ pageId: d.pageId, title: clip(d.title || untitled(), 40), due: d.new + d.learning + d.review, new: d.new, url: url(d.pageId) })),
-    more: Math.max(0, open.length - 5),
+    due: 0,
+    new: 0,
+    streak: 0,
+    decks: [],
+    more: 0,
     url: "/#study",
   };
 }
@@ -1410,10 +1407,8 @@ export async function widgetOptions(user: Identity, kind: WidgetKind, query: { p
       return { kind };
     case "incident":
       return { kind, available: await isInstanceAdmin(user) };
-    case "study": {
-      const { studyDueEverywhere } = await import("./study-stats");
-      return { kind, decks: (await studyDueEverywhere(user)).decks.slice(0, 100).map((d) => ({ id: d.pageId, name: clip(d.title || untitled()), icon: d.icon })) };
-    }
+    case "study":
+      return { kind, decks: [] };
     case "event":
     case "reading":
     case "metric":

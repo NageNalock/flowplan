@@ -24,7 +24,6 @@ import { Modal } from "./ui";
 import { useMedia } from "./use-media";
 import { PHONE_MEDIA } from "@/lib/phone-media";
 import { dragCursor, usePointerDrag } from "./pointer-drag";
-import { CalendarSubscribe } from "./calendar-subscribe";
 import DateInput from "./date-input";
 import {
   OCCURRENCE_SEPARATOR,
@@ -712,7 +711,6 @@ export default function DatabaseCalendar({
               <Globe size={15} /> {t("Zeitzone", "Time zone")}
             </button>
           )}
-          <CalendarSubscribe pageId={pageId} viewId={view.id} />
         </div>
       </div>
       {/* The time zone matters when it is not the device's own: then its

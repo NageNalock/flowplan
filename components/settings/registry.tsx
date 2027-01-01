@@ -58,9 +58,6 @@ const NotificationsSection = dynamic(() => loadView(() => import("./user/notific
 const AiSection = dynamic(() => loadView(() => import("./user/ai")), { ssr: false, loading: Loading });
 const DevicesSection = dynamic(() => loadView(() => import("./user/devices")), { ssr: false, loading: Loading });
 const ApiSection = dynamic(() => loadView(() => import("./user/api")), { ssr: false, loading: Loading });
-const WebhooksSection = dynamic(() => loadView(() => import("./user/webhooks")), { ssr: false, loading: Loading });
-const ConnectionsSection = dynamic(() => loadView(() => import("./user/connections")), { ssr: false, loading: Loading });
-const ClipperSection = dynamic(() => loadView(() => import("./user/clipper")), { ssr: false, loading: Loading });
 const WorkspaceSection = dynamic(() => loadView(() => import("./user/workspace")), { ssr: false, loading: Loading });
 const WorkspaceLookSection = dynamic(() => loadView(() => import("./user/workspace-look")), { ssr: false, loading: Loading });
 const LinkRulesSection = dynamic(() => loadView(() => import("./user/link-rules")), { ssr: false, loading: Loading });
@@ -72,7 +69,6 @@ const SpacesSection = dynamic(() => loadView(() => import("./user/spaces")), { s
 const TagsSection = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
 const DataSection = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
 const TimeSection = dynamic(() => loadView(() => import("./user/time")), { ssr: false, loading: Loading });
-const MeetingsSection = dynamic(() => loadView(() => import("./user/meetings")), { ssr: false, loading: Loading });
 const AboutSection = dynamic(() => loadView(() => import("./user/about")), { ssr: false, loading: Loading });
 const UsersSection = dynamic(() => loadView(() => import("./admin/users")), { ssr: false, loading: Loading });
 const SigninSection = dynamic(() => loadView(() => import("./admin/signin")), { ssr: false, loading: Loading });
@@ -81,7 +77,6 @@ const StorageSection = dynamic(() => loadView(() => import("./admin/storage")), 
 const ExportSection = dynamic(() => loadView(() => import("./admin/export")), { ssr: false, loading: Loading });
 const MailSection = dynamic(() => loadView(() => import("./admin/mail")), { ssr: false, loading: Loading });
 const PushSection = dynamic(() => loadView(() => import("./admin/push")), { ssr: false, loading: Loading });
-const MessengersSection = dynamic(() => loadView(() => import("./admin/messengers")), { ssr: false, loading: Loading });
 const AdminAiSection = dynamic(() => loadView(() => import("./admin/ai")), { ssr: false, loading: Loading });
 const SecuritySection = dynamic(() => loadView(() => import("./admin/security")), { ssr: false, loading: Loading });
 const SecurityCenterSection = dynamic(() => loadView(() => import("./admin/security-center")), { ssr: false, loading: Loading });
@@ -138,9 +133,6 @@ const USER_COMPONENTS: Record<string, ComponentType> = {
   ai: AiSection,
   devices: DevicesSection,
   api: ApiSection,
-  webhooks: WebhooksSection,
-  connections: ConnectionsSection,
-  clipper: ClipperSection,
   workspace: WorkspaceSection,
   look: WorkspaceLookSection,
   autolinks: LinkRulesSection,
@@ -152,7 +144,6 @@ const USER_COMPONENTS: Record<string, ComponentType> = {
   tags: TagsSection,
   data: DataSection,
   time: TimeSection,
-  meetings: MeetingsSection,
   about: AboutSection,
 };
 
@@ -164,7 +155,6 @@ const ADMIN_COMPONENTS: Record<string, ComponentType> = {
   export: ExportSection,
   mail: MailSection,
   push: PushSection,
-  messengers: MessengersSection,
   ai: AdminAiSection,
   security: SecuritySection,
   threats: SecurityCenterSection,

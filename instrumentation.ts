@@ -84,9 +84,6 @@ export async function register() {
     startPushWorker();
     const { startReminderWorker } = await import("./lib/date-reminders");
     await startReminderWorker(() => void dispatchPush());
-    // The daily study reminder of flashcards (lib/study-reminders.ts).
-    const { startStudyReminderWorker } = await import("./lib/study-reminders");
-    startStudyReminderWorker(() => void dispatchPush());
     const { startTaskWorker } = await import("./lib/doc-tasks");
     await startTaskWorker(() => void dispatchPush());
     const { startAutomationWorker } = await import("./lib/automations");
@@ -108,15 +105,6 @@ export async function register() {
     await startRetentionWorker();
     const { startMailWorker } = await import("./lib/mail");
     startMailWorker();
-    // Chat apps (Telegram, Gotify, ntfy, Matrix) and the Telegram bot's
-    // connection codes (lib/messengers.ts).
-    const { startMessengerWorker } = await import("./lib/messengers");
-    startMessengerWorker();
-    const { startWebhookWorker } = await import("./lib/webhooks");
-    startWebhookWorker();
-    // GitHub/GitLab issue sync: the 10-minute poll and quick pushes.
-    const { startIssueSyncWorker } = await import("./lib/issue-sync");
-    startIssueSyncWorker();
     const { startBackupWorker } = await import("./lib/scheduled-backup");
     startBackupWorker();
     // SQLite with Litestream: a stuck replica in the bucket, every 15 minutes,
@@ -131,24 +119,9 @@ export async function register() {
     // LDAP groups and account state, hourly (only with LDAP_URL).
     const { startLdapSyncWorker } = await import("./lib/ldap-auth");
     startLdapSyncWorker();
-    // Contacts from the LDAP directory (lib/contacts-ldap.ts), hourly by default.
-    const { startContactsSyncWorker } = await import("./lib/contacts-ldap");
-    startContactsSyncWorker();
     // AI properties (automatic updates, queued values) and the semantic index.
     const { startAiWorker } = await import("./lib/ai/database");
     startAiWorker();
-    // Meeting notes (#199): kept audio past the workspace's retention.
-    const { startMeetingWorker } = await import("./lib/meetings");
-    startMeetingWorker();
-    // … and the reminder when a meeting block's calendar event starts.
-    const { startMeetingReminderWorker } = await import("./lib/meeting-reminders");
-    startMeetingReminderWorker(() => void dispatchPush());
-    // E-mail inbound capture over IMAP (INBOUND_IMAP_*), every two minutes.
-    const { startInboundMailWorker } = await import("./lib/inbound-mail");
-    startInboundMailWorker();
-    // Google / Microsoft 365 calendar sync (lib/calendar-sync.ts), every ten minutes.
-    const { startCalendarSyncWorker } = await import("./lib/calendar-sync");
-    startCalendarSyncWorker();
     // Operations dashboard: refusal counters, daily sweep and health alerts.
     const { startOpsWorker } = await import("./lib/admin-ops");
     startOpsWorker();

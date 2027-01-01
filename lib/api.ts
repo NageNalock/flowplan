@@ -32,7 +32,6 @@ import { requireDocumentSize } from "./document-size";
 import { patchStillApplies } from "./row-patch";
 import { bannersFor } from "./instance-banners";
 import type { TransactionHook } from "./idempotency";
-import { teamReply } from "./service-desk";
 import { addDomain, removeDomain, savePublicationTheme } from "./custom-domains";
 import { afterEncryptedPageCreate, e2eeCommand, encryptedPageData, guardEncryptedCommand, isEncryptedPage, makeSpaceEncrypted, requirePlaintext } from "./e2ee-server";
 import { emergencyCommand } from "./emergency-access";
@@ -58,23 +57,13 @@ import { exportLimitsFile, importLimitsFile } from "./limits-file";
 import { exportSettingsFile, importSettingsFile } from "./settings-file";
 import { instanceSettingsChanged } from "./instance-settings-events";
 import { fixedLanguage, setFixedLanguage } from "./user-locale";
-import { validateTicketPrefix } from "./ticket-refs";
 import { prepareSubtaskFields } from "./subtasks-server";
 import { timeCommand } from "./time-tracking";
 import { sprintCommand } from "./sprints";
-import { saveStudySettings, studyCommand, studyOptimize } from "./study";
 import { clearHtmlScripts, htmlScriptsHash, setHtmlScripts } from "./html-scripts-trust";
-import { gitSetup } from "./git-integration";
-import { gitAccessCommand } from "./git-backlinks";
-import { issueSyncCommand } from "./issue-sync";
-import { queueIssuePush } from "./issue-sync-queue";
 import { deleteRecordView, saveRecordView } from "./cross-records";
-import { createCalDavAccess, revokeCalDavAccess } from "./caldav";
-import { deleteCalendarMapping, disconnectCalendar, saveCalendarMapping } from "./calendar-sync";
-import { createMeetingNote } from "./meeting-notes";
 import { createMonthSummary, saveAiSummary } from "./journal-summary";
 import { restoreBlock } from "./restore-block";
-import { saveSurvey } from "./survey-server";
 import { transferRows } from "./row-transfer";
 import { clientSettings, databaseSettings, updateDatabaseSettings } from "./database-settings";
 import { journalDate, openJournalDay, rollJournal, rollJournals } from "./journal";
@@ -93,7 +82,6 @@ import { syncedUsage } from "./synced-blocks";
 import { linkMention } from "./page-graph";
 import { followRename } from "./link-titles";
 import { captureRecord, setCaptureTarget } from "./capture";
-import { deleteInboundAddress, rotateInboundToken, saveInboundAddress } from "./inbound-mail";
 import { pageToRecord } from "./page-to-record";
 import { recordToPage } from "./record-to-page";
 import { textBacklinks } from "./text-backlinks";
@@ -138,7 +126,6 @@ import { cleanRequired } from "./field-required";
 import { isLdapAccount } from "./ldap-auth";
 import { validWorkspaceIcon } from "./workspace-icon";
 import { cleanRecordLayout, parseRecordLayout, recordLayoutSchema } from "./record-layout";
-import { afterContactWrite, contactCellsFor, contactsPageData } from "./contacts";
 import {
   assertRowAccess,
   canManageRow,
@@ -174,7 +161,6 @@ import {
   requireSpaceManager,
   removeFromWorkspace,
 } from "./workspace-lifecycle";
-import { saveSpaceGitExport, sweepSpaceGitCopies } from "./space-git-export";
 import { reorderSpaces, SPACE_ORDER, visibleSpaces } from "./space-order";
 import {
   coverSchema,
@@ -237,9 +223,6 @@ import {
   stripSpaceRefs,
   templateSpaceRefs,
 } from "./page-templates";
-import { formSettings, saveFormSubmission } from "./forms";
-import { formConfigSchema } from "./form-settings";
-import { cleanFormConfigTexts } from "./form-text";
 import {
   bulkRows,
   databaseSnapshot,
@@ -744,9 +727,8 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
             )),
       reminders: await listDateReminders(user, pid),
       ...relations,
-      form: await formSettings(pid),
-      // Contacts databases: records kept by the LDAP directory (lib/contacts.ts).
-      contacts: await contactsPageData(pid),
+      form: null,
+      contacts: undefined,
     };
   }
   if (p.kind === "dashboard")
@@ -980,9 +962,6 @@ async function runCommand(
   // Features switched off for the instance (#386, lib/instance-modules.ts):
   // their commands are refused, whoever sends them.
   await refuseOffCommand(action);
-  // Fitting FSRS parameters takes up to half a minute (#344): never inside
-  // a transaction – it reads, and stores its result in one of its own.
-  if (action === "study.optimize" && !withinTransaction) return await studyOptimize(user, b);
   // "Bei dieser Datei immer zulassen" (#425): the file's hash is read from
   // disk before the transaction, not inside it.
   const htmlHash = action === "profile.htmlScripts" && b.allow === true && !withinTransaction ? await htmlScriptsHash(user, b) : undefined;
@@ -1646,10 +1625,6 @@ async function runCommand(
       // The order of the spaces in the sidebar (lib/space-order.ts).
       case "space.reorder":
         result = await reorderSpaces(user, b);
-        break;
-      // Git export of the space, by its owner (lib/space-git-export.ts).
-      case "space.gitExport":
-        result = await saveSpaceGitExport(user, b);
         break;
       case "space.create": {
         // Not while the creator is being removed: no space of a departed member.
@@ -2458,7 +2433,6 @@ async function runCommand(
                 p.id,
                 ...notificationFields({ actorId: user.id, subtype: "mention", params: { actor: user.name, page: p.title } }),
               );
-              await mentionWebhook(p.workspace_id, p.id, null, uid, user.name, user.id);
             }
           }
           await run(
@@ -2684,14 +2658,6 @@ async function runCommand(
             }
             await importInlineComments(p.id, restoredThreads, restoredRows, user.id);
           }
-          if (data.formConfig)
-            await run(
-              "UPDATE forms SET config=? WHERE page_id=?",
-              JSON.stringify(cleanFormConfigTexts(formConfigSchema.parse(data.formConfig))),
-              p.id,
-            );
-          // Done rule, workflow, automations and the issue sync's status
-          // mapping as they were with these options (#173).
           await restoreVersionSettings(user, p.id, data);
           if (Array.isArray(data.comments))
             for (const c of data.comments)
@@ -2841,7 +2807,6 @@ async function runCommand(
         // "Pflichtfeld" (#443): only where the property can be required.
         cleanRequired(fields);
         await validateDatabaseRelations(user, await write(), fields, d.fields);
-        await validateTicketPrefix(await write(), fields);
         for (const v of views) {
           try {
             if (v.calculations)
@@ -2961,7 +2926,7 @@ async function runCommand(
           timeZone: typeof b.timeZone === "string" ? b.timeZone : undefined,
           now: creationTime(b.createdAt),
         });
-        const cells = await contactCellsFor(pid(), (await database(pid())).fields, {}, withDefault, Object.keys(given));
+        const cells = { ...withDefault };
         // People in their property's shape (#535): a list with "Mehrere
         // Personen", else one id – whatever the template or caller gave.
         for (const f of (await database(pid())).fields)
@@ -3018,7 +2983,6 @@ async function runCommand(
             "<p></p>",
             uuid.parse(b.documentGeneration),
           );
-        await afterContactWrite(pid(), rid);
         await rowCreated(user, await requirePage(user, pid()), rid);
         result = { id: rid };
         break;
@@ -3084,7 +3048,7 @@ async function runCommand(
         });
         if (Object.keys(applied.cells).length) {
           const before = JSON.parse(String(row.cells));
-          const cells = await contactCellsFor(pid(), fieldsNow, before, { ...before, ...applied.cells }, Object.keys(applied.cells));
+          const cells = { ...before, ...applied.cells };
           await run(
             "UPDATE rows SET cells=?,updated_at=?,updated_by=?,version=version+1 WHERE id=?",
             JSON.stringify(cells), nowText(),
@@ -3092,7 +3056,6 @@ async function runCommand(
             row.id,
           );
           await rowChanged(user, p, row.id, before, cells, fieldsNow);
-          await afterContactWrite(pid(), row.id);
         }
         result = { document: applied.document, cells: Object.keys(applied.cells) };
         break;
@@ -3203,7 +3166,7 @@ async function runCommand(
           );
         const fieldsNow = (await database(pid())).fields;
         const patch = await validateCellPatch(user, p, fieldsNow, b.cells || {}, before);
-        const cells = await contactCellsFor(pid(), fieldsNow, before, { ...before, ...patch }, Object.keys(patch));
+        const cells = { ...before, ...patch };
         if (JSON.stringify(cells).length > 200000)
           throw new HttpError(413, "Datensatz zu groß.");
         await run(
@@ -3216,7 +3179,6 @@ async function runCommand(
           rid,
         );
         await rowChanged(user, p, rid, before, cells, fieldsNow);
-        await afterContactWrite(pid(), rid);
         const titleField = fieldsNow[0]?.id || "title";
         const [oldTitle, newTitle] = [cellText(before[titleField]), cellText(cells[titleField])];
         if (oldTitle !== newTitle)
@@ -3439,9 +3401,6 @@ async function runCommand(
           formatted?.serialized ?? null,
         );
         result = { id: commentId };
-        const attachments = commentAttachments(formatted?.content).length;
-        await emitWebhook(p.workspace_id, "comment.created", { pageId: p.id, rowId: b.rowId ? uuid.parse(b.rowId) : null, text: body, ...(attachments ? { attachments } : {}) }, user.name);
-        if (b.rowId) await queueIssuePush(p.id, uuid.parse(b.rowId));
         // Followers, the owner, the record's people, earlier commenters and
         // whoever "@Name" names – not the whole workspace, and only who may
         // read the page and the record (lib/comment-recipients.ts). A
@@ -3466,7 +3425,6 @@ async function runCommand(
             mention ? "mention" : "comment",
             ...notificationFields({ actorId: user.id, subtype: mention ? "comment_mention" : "comment", params: { actor: user.name, page: p.title }, excerpt }),
           );
-          if (mention) await mentionWebhook(p.workspace_id, p.id, commentRow, recipient, user.name, user.id);
         }
         break;
       }
@@ -3543,7 +3501,6 @@ async function runCommand(
                 "mention",
                 ...notificationFields({ actorId: user.id, subtype: "comment_mention", params: { actor: user.name, page: p.title }, excerpt: (await isEncryptedPage(p)) ? null : body }),
               );
-              await mentionWebhook(p.workspace_id, p.id, comment.row_id, recipient, user.name, user.id);
             }
           await trashDroppedAttachments(user, p, stored, formatted?.content ?? null);
           result = { id: commentId, version: Number(comment.version) + 1 };
@@ -3685,33 +3642,6 @@ async function runCommand(
       case "domain.remove":
         result = await removeDomain(user, b);
         break;
-      case "form.update": {
-        await write();
-        await database(pid());
-        const previous = await formSettings(pid()),
-          config =
-            b.config === undefined
-              ? previous?.config || formConfigSchema.parse({})
-              : cleanFormConfigTexts(formConfigSchema.parse(b.config));
-        const enabled = b.enabled === undefined ? previous?.enabled || 0 : b.enabled ? 1 : 0,
-          internal = b.internal === undefined ? (previous?.internal ?? 1) : b.internal ? 1 : 0;
-        // No public form in a journal with a PIN (lib/journal-extras.ts).
-        if (enabled && !internal && await inPinJournal({ id: pid() })) throw new HttpError(423, PIN_JOURNAL_NOT_SHARED);
-        await run(
-          "INSERT INTO forms(page_id,token,enabled,internal,anonymous,config) VALUES(?,?,?,?,?,?) ON CONFLICT(page_id) DO UPDATE SET enabled=excluded.enabled,internal=excluded.internal,anonymous=excluded.anonymous,config=excluded.config",
-          pid(),
-          id(),
-          enabled,
-          internal,
-          b.anonymous === undefined
-            ? previous?.anonymous || 0
-            : b.anonymous
-              ? 1
-              : 0,
-          JSON.stringify(config),
-        );
-        break;
-      }
       case "sprint.setup":
       case "sprint.create":
       case "sprint.update":
@@ -3725,77 +3655,17 @@ async function runCommand(
         result = await sprintCommand(user, p, action, b);
         break;
       }
-      // Flashcards (docs/specs/flashcards.md, lib/study.ts): the card
-      // mapping needs write access; studying only read access – a rating
-      // changes the person's own learning state, not the database.
-      case "study.settings": {
-        const p = await write();
-        if (p.kind !== "database") throw new HttpError(400, "Keine Datenbank.");
-        result = await saveStudySettings(p, b);
-        break;
-      }
-      case "study.queue":
-      case "study.review":
-      case "study.reviews":
-      case "study.reminder":
-      case "study.undo":
-      case "study.prefs":
-      case "study.history":
-      case "study.params":
-      case "study.optimize":
-      case "study.due":
-      case "study.stats":
-        result = await studyCommand(user, action, b);
-        break;
-      case "survey.save": {
-        // The survey builder saves questions (properties) and settings at once.
-        const p = await write();
-        if (p.kind !== "database") throw new HttpError(400, "Keine Datenbank.");
-        await autoDatabaseSnapshot(user, p);
-        result = await saveSurvey(p, b);
-        break;
-      }
       case "recordView.save":
         result = await saveRecordView(user, b);
         break;
       case "recordView.delete":
         result = await deleteRecordView(user, b);
         break;
-      case "git.setup":
-      case "git.disable":
-        result = await gitSetup(await write(), action);
-        break;
-      // Access token for the back-link comments (#184, lib/git-backlinks.ts).
-      case "git.token":
-        result = await gitAccessCommand(user, await write(), b);
-        break;
-      // GitHub/GitLab/Forgejo issue sync: connections and database mappings.
-      case "issueSync.connect":
-      case "issueSync.disconnect":
-      case "issueSync.map":
-      case "issueSync.unmap":
-        result = await issueSyncCommand(user, action, b);
-        break;
       case "time.start":
       case "time.stop":
       case "time.add":
       case "time.delete":
         result = await timeCommand(user, await requirePage(user, pid()), action, b);
-        break;
-      case "ticket.reply":
-        // A team answer to a customer request; e-mailed to the customer.
-        await write();
-        result = await teamReply(user, pid(), uuid.parse(b.rowId), b.body);
-        break;
-      case "form.submit":
-        await write();
-        await database(pid());
-        result = await saveFormSubmission(
-          pid(),
-          user,
-          z.record(z.string(), z.unknown()).parse(b.cells),
-          true,
-        );
         break;
       // Changes to who belongs to a workspace take turns per workspace
       // (lockMembership): first the lock, then every check – also of the
@@ -4279,50 +4149,11 @@ async function runCommand(
         result = { id: db, added: saved.added, skipped: saved.skipped };
         break;
       }
-      case "calendar.feed":
-        result = await createCalendarFeed(user, pid(), z.string().max(100).parse(b.viewId));
-        break;
-      case "calendar.feed.revoke":
-        await revokeCalendarFeed(user, pid(), z.string().max(100).parse(b.viewId));
-        break;
-      case "calendar.caldav":
-        result = await createCalDavAccess(user, pid(), z.string().max(100).parse(b.viewId));
-        break;
-      case "calendar.caldav.revoke":
-        await revokeCalDavAccess(user, pid(), z.string().max(100).parse(b.viewId));
-        break;
-      // Google / Microsoft 365 calendar sync, per person (lib/calendar-sync.ts).
-      case "calendarSync.map":
-        result = await saveCalendarMapping(user, b);
-        break;
-      case "calendarSync.unmap":
-        await deleteCalendarMapping(user, b);
-        break;
-      case "calendarSync.disconnect":
-        await disconnectCalendar(user, b);
-        break;
-      // A meeting note for an appointment of a journal day (lib/meeting-notes.ts).
-      case "meeting.note":
-        result = await createMeetingNote(user, b);
-        break;
       case "token.create":
         result = await createApiToken(user, b);
         break;
       case "token.revoke":
         await revokeApiToken(user, b.id);
-        break;
-      case "webhook.delete":
-        await deleteWebhook(user, b);
-        break;
-      // E-mail inbound capture, by workspace owners (lib/inbound-mail.ts).
-      case "inbound.save":
-        result = await saveInboundAddress(user, b);
-        break;
-      case "inbound.rotate":
-        result = await rotateInboundToken(user, b);
-        break;
-      case "inbound.delete":
-        result = await deleteInboundAddress(user, b);
         break;
       case "admin.user": {
         requireAdmin(user);
@@ -4485,9 +4316,6 @@ async function runCommand(
     await check();
     return value;
   };
-  // Commands that may end the Git export of a space: its working copy goes
-  // once the settings are gone.
-  if (GIT_EXPORT_ENDS.has(action)) afterCommit.push(sweepSpaceGitCopies);
   const applied = async () => {
     await keyed?.begin(action);
     const value = await checked();
@@ -4629,28 +4457,10 @@ async function commandWebhooks(action: string, b: Record<string, unknown>, resul
       "SELECT workspace_id,title,kind,parent_id FROM pages WHERE id=?",
       created,
     );
-    if (page)
-      await emitWebhook(page.workspace_id, "page.created", {
-        pageId: created,
-        title: page.title,
-        kind: page.kind,
-        parentId: page.parent_id,
-      }, actor);
+    void page;
     return;
   }
-  const rowId = action === "row.create" ? created : action === "row.update" ? b.rowId : null;
-  if (typeof rowId !== "string") return;
-  const row = await one<{ page_id: string; cells: string; workspace_id: string }>(
-    "SELECT r.page_id,r.cells,p.workspace_id FROM rows r JOIN pages p ON p.id=r.page_id WHERE r.id=?",
-    rowId,
-  );
-  if (!row) return;
-  await emitWebhook(row.workspace_id, action === "row.create" ? "row.created" : "row.updated", {
-    pageId: row.page_id,
-    rowId,
-    cells: JSON.parse(row.cells),
-    ...(action === "row.update" ? { changed: Object.keys((b.cells as object) || {}) } : {}),
-  }, actor);
+  return;
 }
 // Live editing: clients send their state vector, so the answer only holds
 // what they are missing instead of the whole document.
@@ -4705,9 +4515,7 @@ import {
   importInlineComments,
 } from "./inline-comment-archive";
 import { ensureRowDocument } from "./row-documents";
-import { createCalendarFeed, revokeCalendarFeed } from "./calendar-feed";
 import { createApiToken, revokeApiToken } from "./api-tokens";
-import { deleteWebhook, emitWebhook, mentionWebhook } from "./webhooks";
 import { addSsoMapping, deleteSsoMapping } from "./sso-mappings";
 import { dispatchMail, mailConfig, queueInviteMail } from "./mail";
 import { documentChanged, documentKey, publishDocumentUpdate, threadsChanged } from "./document-live";

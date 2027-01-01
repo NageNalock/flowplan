@@ -8,7 +8,6 @@ import { Select } from "./select";
 import { Modal, api } from "./ui";
 import { cellText } from "@/lib/cell-text";
 import { doneRule, isDone, type Sprint } from "@/lib/database-settings-schema";
-import { ticketId } from "@/lib/ticket-ids";
 import { usePointerDrag, type DragPoint } from "./pointer-drag";
 import { keyboardStep } from "@/lib/pointer-drag";
 import type { Database, Row, User } from "@/lib/types";
@@ -196,7 +195,7 @@ export function DatabaseSprints({
                 <DotsSixVertical size={16} aria-hidden="true" />
               </button>
             )}
-            {idField && <span className="sprint-row-id">{ticketId(idField, r.number)}</span>}
+            {idField && <span className="sprint-row-id">{r.number ? (idField.prefix ? `${idField.prefix}-${r.number}` : String(r.number)) : ""}</span>}
             <button type="button" className="sprint-row-title" onClick={() => onOpen(r.id)}>
               {cellText(r.cells[fields[0].id]) || t("Ohne Titel", "Untitled")}
             </button>

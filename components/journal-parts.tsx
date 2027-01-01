@@ -2,7 +2,6 @@
 // Journal building blocks: settings (template, trackers, calendar, PIN),
 // the review of a week or month, the bar above a day page (trackers, place,
 // appointments) and the lock screen.
-import { MeetingNoteButton } from "./meeting-note-button";
 import { JournalDaysPanel } from "./journal-days-settings";
 import { useAiAvailability, useAiBlockedHint } from "./ai-context";
 import { useT } from "./i18n";
@@ -1314,7 +1313,6 @@ export function JournalDayBar({
                   <span>{event.title}</span>
                 )}
                 <small>{event.source}</small>
-                {!ensure && <MeetingNoteButton dayId={pageId} event={event} editable={editable} onError={onError} />}
               </li>
             ))}
             {calendarError && <li className="muted">{calendarError}</li>}

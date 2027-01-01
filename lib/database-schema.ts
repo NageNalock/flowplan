@@ -3,7 +3,6 @@ import { calendarSchema } from "./database-calendar";
 import { gallerySchema } from "./database-gallery";
 import { feedSchema } from "./database-feed";
 import { chartSchema } from "./database-chart";
-import { studyViewSchema } from "./study-schema";
 import { filterSchema, filterGroupSchema } from "./database-filters";
 import { z } from "zod";
 import { OPTION_COLORS } from "./option-colors";
@@ -122,7 +121,7 @@ export const view = z
       "study",
     ]),
     chart: chartSchema.optional(),
-    study: studyViewSchema.optional(),
+    study: z.record(z.string(), z.unknown()).optional(),
     feed: feedSchema.optional(),
     gallery: gallerySchema.optional(),
     timeline: timelineSchema.optional(),

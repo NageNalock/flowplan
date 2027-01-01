@@ -24,7 +24,6 @@ import { rowRole } from "./row-access";
 import { cellText } from "./cell-text";
 import { trashPageTree } from "./page-trash";
 import { purgePages } from "./workspace-lifecycle";
-import { claimTicketPrefix } from "./ticket-refs";
 import { applyMovePlan, moveForeignMeta } from "./meta-scope-server";
 import { filterAsync } from "./each-async";
 import type { Field, Identity, Page } from "./types";
@@ -70,9 +69,7 @@ export async function trashRecordSubPages(user: Identity, database: Page, rowId:
 export async function restoreRecordSubPages(trashed: TrashedSubPages | undefined) {
   if (!trashed?.ids.length) return;
   for (const pid of trashed.ids) {
-    const restored = (await run("UPDATE pages SET deleted_at=NULL WHERE id=? AND deleted_at=?", pid, trashed.deletedAt)).changes;
-    // A prefix taken meanwhile by another database: a new one (as page.restore).
-    if (restored) await claimTicketPrefix(pid);
+    await run("UPDATE pages SET deleted_at=NULL WHERE id=? AND deleted_at=?", pid, trashed.deletedAt);
   }
 }
 // The record is deleted for good: its sub-pages still waiting with it go too.

@@ -14,7 +14,6 @@ import {
   type FormulaDiagnostic,
 } from "./formula";
 export { formula } from "./formula";
-import { ticketId } from "./ticket-ids";
 import { subtaskProgress } from "./subtasks";
 import { sqlTimestampToIso } from "./date-values";
 // Created and edited time as ISO instants for formulas and rollups (#129).
@@ -63,7 +62,7 @@ export function computedCellsDetailed(
       )
     )
       value = record[field.type as "created_at"];
-    if (field.type === "id") value = ticketId(field, record.number);
+    if (field.type === "id") value = record.number ? (field.prefix ? `${field.prefix}-${record.number}` : String(record.number)) : "";
     if (field.type === "progress")
       value = subtaskProgress(record, field, related[record.page_id] || []);
     if (field.type === "rollup") {

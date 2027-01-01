@@ -27,13 +27,9 @@ import {
   flushRelationChanges,
   validateRelationGraph,
 } from "./relation-sync";
-import { formConfigSchema } from "./form-settings";
 import { importNotebook, notebookArchiveSchema } from "./notebook";
 import type { Identity, Page, Field, Space } from "./types";
 import { filterAsync, flatMapAsync, mapAsync } from "./each-async";
-import { claimTicketPrefix } from "./ticket-refs";
-import { databaseSettings, storeSettings } from "./database-settings";
-import { fittingStudySettings } from "./study-schema";
 import { cleanRecordLayout, parseRecordLayout } from "./record-layout";
 
 export const savedRowTemplateSchema = z.object({
@@ -70,7 +66,7 @@ export const savedDatabaseTemplateSchema = z.object({
     .default([]),
   relationPairs: z.array(relationPairSchema).max(40).default([]),
   rowTemplates: z.array(savedRowTemplateSchema).max(500).optional(),
-  formConfig: formConfigSchema.optional(),
+  formConfig: z.unknown().optional(),
 });
 // The icon a template may bring (imported templates, #116): an emoji or a
 // symbol, never an image of another page.
@@ -359,12 +355,6 @@ export async function applyPageTemplate(
         JSON.stringify(cleanRecordLayout(parseRecordLayout(source.database.recordLayout), nextFields)),
         page.id,
       );
-    // The card mapping of a flashcard deck, before the records (their
-    // cards are indexed with it).
-    const study = fittingStudySettings(source.database.settings?.study, nextFields);
-    if (study) await storeSettings(page.id, { ...(await databaseSettings(page.id)), study });
-    // A prefix another database already uses: a free one (WEB2).
-    await claimTicketPrefix(page.id);
     for (const row of rows) {
       const rid = rowMap.get(row.id)!;
       await run(
@@ -412,7 +402,7 @@ export async function applyPageTemplate(
       "INSERT INTO forms(page_id,token,enabled,internal,anonymous,config) VALUES(?,?,0,1,0,?) ON CONFLICT(page_id) DO UPDATE SET token=excluded.token,enabled=0,internal=1,anonymous=0,config=excluded.config",
       page.id,
       id(),
-      JSON.stringify(source.formConfig || formConfigSchema.parse({})),
+      JSON.stringify(source.formConfig || {}),
     );
   }
   await run("UPDATE pages SET updated_at=? WHERE id=?", nowText(), page.id);
@@ -445,14 +435,7 @@ export async function databaseTemplateExtras(user: Identity, page: Page) {
       pageId,
       // Without the values of properties hidden from the person saving.
     ), async (t) => ({ ...t, cells: await readableTemplateCells(user, page, t.cells) })),
-    formConfig: formConfigSchema.parse(
-      JSON.parse(
-        String(
-          (await one("SELECT config FROM forms WHERE page_id=?", pageId))?.config ||
-            "{}",
-        ),
-      ),
-    ),
+    formConfig: {},
   };
 }
 

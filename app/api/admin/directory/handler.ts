@@ -6,8 +6,6 @@ import { checkOrigin, HttpError, requireUser } from "@/lib/auth";
 import { requireAdmin } from "@/lib/permissions";
 import { createScimToken, revokeScimToken, scimOverview, ScimError } from "@/lib/scim";
 import { ldapStatus, syncLdapAccounts, testLdapConnection } from "@/lib/ldap-auth";
-import { contactsLdapConfig, contactsLdapStatus, saveContactsLdapSettings } from "@/lib/contacts-ldap";
-import { ldapTest } from "@/lib/ldap";
 import { proxyAuthStatus } from "@/lib/proxy-auth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +21,7 @@ async function admin() {
   requireAdmin(user);
   return user;
 }
-const overview = async () => ({ scim: await scimOverview(), ldap: await ldapStatus(), contacts: await contactsLdapStatus(), proxy: await proxyAuthStatus() });
+const overview = async () => ({ scim: await scimOverview(), ldap: await ldapStatus(), proxy: await proxyAuthStatus() });
 
 export async function GET() {
   try {
@@ -49,15 +47,6 @@ export async function POST(req: Request) {
         return Response.json({ test: await testLdapConnection(), ...(await overview()) });
       case "ldap.sync":
         return Response.json({ sync: await syncLdapAccounts(), ...(await overview()) });
-      // Contacts from the directory (lib/contacts-ldap.ts): base DN, filter,
-      // interval and on/off; the connection test uses that base.
-      case "contacts.ldap.save":
-        await saveContactsLdapSettings(user, body.settings);
-        return Response.json(await overview());
-      case "contacts.ldap.test": {
-        const config = await contactsLdapConfig();
-        return Response.json({ test: config ? { ...(await ldapTest(config)), at: Date.now() } : { ok: false, ms: 0, error: "LDAP is not configured", at: Date.now() }, ...(await overview()) });
-      }
       default:
         throw new HttpError(400, "Unbekannte Aktion.");
     }

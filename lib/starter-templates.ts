@@ -6,7 +6,6 @@ import { htmlState } from "./document-server";
 import { resolveCatalogDates, templateCatalog, type TemplateKey } from "./template-catalog";
 import { catalogFor } from "./template-catalogs";
 import { contentLocale } from "./content-locale";
-import { starterSurvey } from "./survey-server";
 import { forEachAsync } from "./each-async";
 import { catalogRows } from "./template-rows";
 
@@ -31,7 +30,6 @@ export async function applyStarterTemplate(pageId: string, userId: string, key: 
     pageId,
   );
   if (template.settings) await run("UPDATE databases SET settings=? WHERE page_id=?", JSON.stringify(template.settings), pageId);
-  if (template.survey) await starterSurvey(pageId, contentLocale());
   await forEachAsync(catalogRows(key, template, contentLocale()), async (row, i) =>
     await run(
       "INSERT INTO rows(id,page_id,cells,position,created_by,updated_by,content) VALUES(?,?,?,?,?,?,?)",

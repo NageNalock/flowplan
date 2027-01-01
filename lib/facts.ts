@@ -5,7 +5,6 @@
 // (scripts/facts.mjs); the two sites read that file at build time and
 // tests/facts.test.ts fails when it is out of date.
 import { field, view } from "./database-schema";
-import { surveyTypes } from "./survey";
 import { LANGUAGES, textLocale } from "./i18n";
 import { CALLOUT_TYPES } from "./document-schema";
 import { templateKeys } from "./template-catalog";
@@ -42,7 +41,7 @@ export function facts() {
   return {
     views: viewTypes.length,
     fieldTypes: fieldTypes.length,
-    questionTypes: surveyTypes.length,
+    questionTypes: 0,
     // Text languages: English (US) shares the English texts (#151).
     languages: new Set(languages.map((code) => textLocale(code))).size,
     calloutTypes: CALLOUT_TYPES.length,
@@ -52,7 +51,7 @@ export function facts() {
     names: {
       views: [...viewTypes],
       fieldTypes: [...fieldTypes],
-      questionTypes: [...surveyTypes],
+      questionTypes: [] as string[],
       languages: Object.fromEntries(
         languages.map((code) => [code, LANGUAGES[code].name]),
       ) as Record<keyof typeof LANGUAGES, string>,

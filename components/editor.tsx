@@ -18,10 +18,8 @@ import dynamic from "next/dynamic";
 // The mask editor of flashcards (image occlusion) loads when it opens.
 // Only after "Annotate image": its own chunk, out of the document page's first load.
 const ImageAnnotator = dynamic(() => import("./image-annotator").then((m) => m.ImageAnnotator), { ssr: false });
-const OcclusionEditor = dynamic(() => import("./study/occlusion-editor").then((m) => m.OcclusionEditor), { ssr: false });
 import { FlowDiagramView, openNextFlowDiagram } from "./flow-diagram-view";
 import { MetricView } from "./metric-view";
-import { TicketRefs } from "@/lib/ticket-ref-plugin";
 import { AutoLinkRules } from "@/lib/auto-link-plugin";
 import { MathDollars, outsideDollarMath } from "@/lib/math-input";
 import {
@@ -31,8 +29,6 @@ import {
   SuggestChanges,
 } from "@/lib/suggestions";
 import { syncedBlockNode, type SyncedContext } from "./synced-block";
-import { meetingNode, MeetingCiteView, MeetingTranscriptView, type MeetingContext } from "./meeting-block";
-import { MeetingAgenda, MeetingSegmentNode, MeetingSummary } from "@/lib/meeting-schema";
 import { VoiceRecorder } from "./voice-recorder";
 import { TextMenu } from "./text-menu";
 import { TableControls } from "./table-controls";
@@ -226,7 +222,6 @@ import {
   Columns as ColumnsIcon,
   Kanban,
 } from "@phosphor-icons/react";
-import { Cloze } from "@/lib/cloze-mark";
 import { canShiftText, pressTab } from "@/lib/block-indent";
 import { useSoftKeyboard } from "./mobile-tab-bar";
 import { followKeyboard, keepCaretAboveKeyboard } from "./keep-caret";
@@ -278,7 +273,6 @@ import { DailyOutline, syncDailyOutline, type DailyOutlineConfig } from "@/lib/d
 import type { EditorView } from "@tiptap/pm/view";
 import { MarkdownSourceView } from "./markdown-source";
 import { PageLinkIcons } from "./page-link-icons";
-import { IssueLinkStates, issueStateLabel } from "./issue-links";
 import { chipTitle, pageChipContent } from "@/lib/page-chip";
 import { idempotencyHeaders } from "@/lib/idempotency-key";
 import { isCancelled, sendWithProgress } from "@/lib/upload-progress";
@@ -811,18 +805,6 @@ export default function DocumentEditor({
   captionsNumbered.current = numberCaptions;
   const syncedContext = useRef<SyncedContext>(null!);
   syncedContext.current = { userId, pages, members, editable, onError };
-  // The meeting block (#199, components/meeting-block.tsx).
-  const meetingContext = useRef<MeetingContext>(null!);
-  meetingContext.current = {
-    userId,
-    pageId,
-    rowId,
-    workspaceId: pages.find((p) => p.id === pageId)?.workspace_id || pages[0]?.workspace_id || "",
-    members,
-    editable,
-    onError,
-    copyLink: (pos) => void copyBlockLink.current(pos),
-  };
   function insertSynced(id: string) {
     editor
       ?.chain()
@@ -908,7 +890,6 @@ export default function DocumentEditor({
         // Last of the Tab handlers: Tab never leaves the text (#254).
         TabStaysInText,
         TaskDue,
-        TicketRefs.configure({ pageId }),
         // The workspace's automatic links (#202) while typing and pasting.
         AutoLinkRules,
         // $…$ and $$…$$ become formulas as they are typed; "$$" + space or
@@ -968,7 +949,6 @@ export default function DocumentEditor({
         Superscript,
         Subscript,
         Spoiler,
-        Cloze,
         Indent,
         // ⌘⇧L copies the block's link (#88), not "align left" (the
         // default alignment, also in the toolbar).
@@ -995,8 +975,6 @@ export default function DocumentEditor({
         PageLink,
         // The linked page's or record's own icon in front of the link (#96).
         PageLinkIcons,
-        // The status of linked issues and pull requests (#654).
-        IssueLinkStates.configure({ label: (state) => issueStateLabel(state, t) }),
         Columns,
         Column,
         // Backspace or Delete in an empty column removes it.
@@ -1012,12 +990,6 @@ export default function DocumentEditor({
         LinkCard,
         linkedDatabaseNode(() => linkedContext.current),
         syncedBlockNode(() => syncedContext.current),
-        meetingNode(() => meetingContext.current),
-        MeetingSummary,
-        MeetingAgenda,
-        MeetingTranscriptView,
-        MeetingSegmentNode,
-        MeetingCiteView,
         // Handwriting; the ink is stored per page (not in record documents).
         drawBlockNode({ pageId, enabled: !rowId }),
         Footnote.configure({ edit: (target) => openFootnote.current(target) }),
@@ -2510,15 +2482,6 @@ export default function DocumentEditor({
       run: () => setEmbed(true),
     },
     {
-      id: "cloze",
-      group: "text",
-      name: t("Lücke (Lernkarte)", "Cloze (flashcard)"),
-      keywords: ["lücke", "lückentext", "cloze", "lernkarte", "flashcard", "karteikarte"],
-      description: t("Markierten Text auf einer Lernkarte abfragen", "Ask for the selected text on a flashcard"),
-      icon: Cards,
-      run: () => editor?.chain().focus().setCloze().run(),
-    },
-    {
       id: "spoiler",
       group: "text",
       name: t("Spoiler", "Spoiler"),
@@ -3275,18 +3238,6 @@ export default function DocumentEditor({
                     <EyeSlash />
                   </button>
                 ),
-                // Flashcards (lib/cloze-mark.ts): the selection as a gap with
-                // a new number, or the gap at the cursor removed.
-                cloze: () => (
-                  <button
-                    title={t("Lücke (Lernkarte)", "Cloze (flashcard)") + (keyHints.keys("Mod+Alt+G") && ` · ${keyHints.keys("Mod+Alt+G")}`)}
-                    aria-pressed={!!editor?.isActive("cloze")}
-                    className={editor?.isActive("cloze") ? "active" : ""}
-                    onClick={() => (editor?.isActive("cloze") ? editor.chain().focus().unsetCloze().run() : editor?.chain().focus().setCloze().run())}
-                  >
-                    <Cards />
-                  </button>
-                ),
                 suggest: () => (
                   <button
                     title={suggesting ? t("Vorschlagen beenden – wieder direkt bearbeiten", "Stop suggesting – edit directly again") : t("Vorschlagen: Änderungen als Vorschläge markieren", "Suggest: mark changes as suggestions")}
@@ -3420,9 +3371,7 @@ export default function DocumentEditor({
                     ? !!editor && selectedMediaWidth !== null
                     : item === "taskDue"
                       ? !!editor?.isActive("taskItem")
-                      : item === "cloze"
-                        ? !hiddenModules.includes("flashcards")
-                        : true;
+                      : true;
               // A group: one button opening a menu of its buttons.
               const chain = () => editor?.chain().focus();
               const grouped: Record<GroupableButton, Omit<ToolbarGroupEntry, "key">> = {
@@ -3438,7 +3387,6 @@ export default function DocumentEditor({
                 superscript: { label: t("Hochgestellt", "Superscript"), icon: <TextSuperscript />, run: () => chain()?.toggleSuperscript().run(), active: !!editor?.isActive("superscript") },
                 subscript: { label: t("Tiefgestellt", "Subscript"), icon: <TextSubscript />, run: () => chain()?.toggleSubscript().run(), active: !!editor?.isActive("subscript") },
                 spoiler: { label: t("Verdecken (Spoiler)", "Hide (spoiler)"), icon: <EyeSlash />, run: () => chain()?.toggleMark("spoiler").run(), active: !!editor?.isActive("spoiler") },
-                cloze: { label: t("Lücke (Lernkarte)", "Cloze (flashcard)"), icon: <Cards />, run: () => (editor?.isActive("cloze") ? chain()?.unsetCloze().run() : chain()?.setCloze().run()), active: !!editor?.isActive("cloze") },
                 suggest: { label: t("Vorschlagen", "Suggest"), icon: <PencilLine />, run: () => setSuggesting(!suggesting), active: suggesting },
                 authors: { label: t("Autoren anzeigen", "Show authors"), icon: <UsersThree />, run: () => setAuthorsOn(!authorsOn), active: authorsOn },
                 link: {
@@ -4011,9 +3959,6 @@ export default function DocumentEditor({
           onSave={(result) => saveAnnotation(annotate, result)}
           onClose={() => setAnnotate(null)}
         />
-      )}
-      {occlusion && (
-        <OcclusionEditor src={occlusion.src} alt={occlusion.alt} value={occlusion.value} onSave={(result) => saveOcclusion(occlusion, result)} onClose={() => setOcclusion(null)} />
       )}
       {math && (
         <MathEditorDialog

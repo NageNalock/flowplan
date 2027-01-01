@@ -15,21 +15,17 @@ import { RecordPropertyValue } from "./record-property-value";
 import { LinkCellDisplay, LinkValue } from "./link-cell";
 import { type CsvContext, csvImporter, databaseCsv, parseCsvFile, viewCsvFields } from "@/lib/database-csv";
 import { recordsClipboard, type ClipboardContext } from "@/lib/database-clipboard";
-import { suggestedPrefix } from "@/lib/ticket-ids";
 import { parentField, treeOrder } from "@/lib/subtasks";
 import { LOCALE_TAG } from "@/lib/locale-tag";
 import { useT } from "./i18n";
 import { confirmDanger } from "./confirm-dialog";
 import { Select } from "./select";
 import { RowAccess, rowAccessSummary } from "./row-access";
-import TicketThread from "./ticket-thread";
 import { RecordRepeat } from "./record-repeat";
 import { DatabaseTools } from "./database-tools";
 import { RecordSubtasks } from "./record-subtasks";
 import { BoardWipSettings, WipCount } from "./board-wip";
 import { RecordTime } from "./record-time";
-import { RecordGit } from "./record-git";
-import { IssueSyncChip } from "./issue-sync-database";
 import { RecordMenu, TransferDialog } from "./record-transfer";
 import { ApplyTemplateDialog } from "./apply-template";
 import { flushOpenDocuments } from "@/lib/document-flush";
@@ -143,7 +139,6 @@ import { DuplicateHint, RelatedPages } from "./related-pages";
 import { useDiscoveryPanelsShown } from "@/lib/discovery-panels-prefs";
 import { MarkdownRecordsImport } from "./markdown-records-import";
 import { DatabaseExportMenu, RecordExportMenu } from "./record-export";
-import { ContactCard, ContactsMenu, LdapMarker, contactLocked, type ContactsData } from "./contacts";
 import { RecordToPage } from "./record-to-page";
 import { RollupValue } from "./rollup-value";
 import {
@@ -181,7 +176,6 @@ import { describeRule } from "@/lib/field-access-rules";
 export { CellInput } from "./cell-input";
 import { AI_OUTPUT_TYPES, AiCellControl, AiFieldEditor, AiFillAll, AiFillDialog, unknownReferences, useAiDatabaseStatus } from "./ai-database";
 import { aiPageReadable, aiUsable, type AiStatus } from "@/lib/ai/client";
-import type { FormConfig } from "@/lib/form-settings";
 import {
   Plus,
   Sparkle,
@@ -222,7 +216,6 @@ import {
 import { RecordShareDialog } from "./record-share-dialog";
 import { RecordSubPages } from "./record-sub-pages";
 import { isFormattedText } from "@/lib/inline-markdown";
-import { studyViewSchema } from "@/lib/study-schema";
 import { InlineText } from "./inline-text";
 import { Modal, viewIcons, download, Avatar, api, ApiError, PageIcon, reportError, requireConnection } from "./ui";
 import { CoverPicker } from "./cover-picker";
@@ -266,7 +259,6 @@ const DatabaseSprints = dynamic(() => loadView(() => import("./database-sprints"
   ssr: false,
   loading: () => <ViewSkeleton type="sprint" />,
 });
-const DatabaseStudy = dynamic(() => loadView(() => import("./database-study")), { ssr: false, loading: () => <ViewSkeleton type="study" /> });
 const DatabaseFeed = dynamic(() => loadView(() => import("./database-feed")), { ssr: false, loading: () => <ViewSkeleton type="feed" /> });
 const DatabaseCalendar = dynamic(() => loadView(() => import("./database-calendar")), { ssr: false, loading: () => <ViewSkeleton type="calendar" /> });
 const DatabaseTimeline = dynamic(() => loadView(() => import("./database-timeline")), { ssr: false, loading: () => <ViewSkeleton type="timeline" /> });
@@ -274,10 +266,6 @@ const DatabaseChart = dynamic(() => loadView(() => import("./database-chart")), 
 // The AI summary dialog (Markdown and code highlighting): loaded with its
 // first opening and kept mounted from then on.
 const AiSummaryDialog = dynamic(() => loadView(() => import("./ai-summary").then((m) => ({ default: m.AiSummaryDialog }))), { ssr: false });
-const DatabaseForm = dynamic(() => loadView(() => import("./database-form")), { ssr: false, loading: () => <ViewSkeleton type="form" /> });
-// A record's QR code and the QR label sheets (#448): loaded on first use.
-const ItemQrDialog = dynamic(() => loadView(() => import("./item-qr")), { ssr: false });
-const QrLabelsDialog = dynamic(() => loadView(() => import("./qr-labels")), { ssr: false });
 import { cellText, computedCells, queryRows } from "@/lib/database";
 import { parseTitleInput, titleDisplayText, titleEditText, titleMode, titlePlaceholder } from "@/lib/title-input";
 import type {
@@ -318,15 +306,14 @@ export type DatabaseData = {
     enabled: number;
     internal: number;
     anonymous: number;
-    config: FormConfig;
+    config: unknown;
   } | null;
   comments: Comment[];
   role?: string;
   groups?: { id: string; name: string }[];
   // Visible properties this person may not change (lib/field-access.ts).
   readOnlyFields?: string[];
-  // Contacts databases: records the LDAP directory keeps (lib/contacts.ts).
-  contacts?: ContactsData;
+  contacts?: unknown;
   // Whether this person folds the records' properties, on phones and on
   // larger screens (#186; null: the default applies).
   recordPropertiesCollapsed?: RecordPropertiesChoice;
@@ -1634,14 +1621,11 @@ function DatabaseViewBody({
   const rowEditable = (r: Row) => editable && r.role !== "viewer";
   // Properties only some people change (field-level permissions).
   const lockedFields = new Set(data.readOnlyFields || []);
-  const lockedTitle = (f: Field, r?: Row) =>
+  const lockedTitle = (f: Field, _r?: Row) =>
     lockedFields.has(f.id)
       ? describeRule(f.access?.write, "write", data.groups || [], t)
-      : r && contactLocked(data.contacts, r.id, f.id)
-        ? t("Kommt aus dem LDAP-Verzeichnis und wird dort gepflegt.", "Comes from the LDAP directory and is kept there.")
-        : undefined;
-  // Also properties of contacts the LDAP directory keeps (lib/contacts.ts).
-  const fieldLocked = (r: Row, f: Field) => lockedFields.has(f.id) || contactLocked(data.contacts, r.id, f.id);
+      : undefined;
+  const fieldLocked = (_r: Row, f: Field) => lockedFields.has(f.id);
   // Changes of one record go through one path (lib/row-queue.ts): one after
   // the other, each with the newest version known – the server's answer to
   // the previous change, not only the reloaded data, which may arrive later
@@ -4022,16 +4006,6 @@ function DatabaseViewBody({
               )
             }
           />
-          {recordLayout.card === "contact" && (
-            <ContactsMenu
-              pageId={page.id}
-              title={page.title}
-              editable={editable}
-              selected={[...selection.keys()]}
-              onChanged={onRefresh}
-              onError={onError}
-            />
-          )}
           {editable && (
             <>
               <button
@@ -4742,25 +4716,6 @@ function DatabaseViewBody({
       )}
       {/* Flashcards or forms switched off for the instance (#386): the view
           stays, without its content. */}
-      {(view.type === "study" || view.type === "form") && moduleOffHere(VIEW_MODULE[view.type]) && (
-        <p className="muted empty-state" role="note">
-          {view.type === "study" ? t("Lernkarten sind auf dieser Instanz ausgeschaltet. Die Karten und dein Lernstand bleiben erhalten.", "Flashcards are switched off on this instance. The cards and your progress are kept.") : t("Formulare sind auf dieser Instanz ausgeschaltet. Das Formular und seine Antworten bleiben erhalten.", "Forms are switched off on this instance. The form and its answers are kept.")}
-        </p>
-      )}
-      {view.type === "study" && !moduleOffHere("flashcards") && (
-        <DatabaseStudy
-          key={view.id}
-          page={page}
-          database={data.database}
-          view={view}
-          rows={data.rows}
-          editable={editable}
-          act={act}
-          onOpenRow={setRowId}
-          startSession={studyRequest === view.id}
-          onSessionStarted={() => setStudyRequest(null)}
-        />
-      )}
       {view.type === "sprint" && (
         <DatabaseSprints
           pageId={page.id}
@@ -4934,25 +4889,6 @@ function DatabaseViewBody({
               version,
             )
           }
-        />
-      )}
-      {view.type === "form" && !moduleOffHere("forms") && (
-        <DatabaseForm
-          page={page}
-          fields={fields}
-          form={data.form}
-          editable={editable}
-          act={act}
-          members={members}
-          related={
-            related as unknown as Record<
-              string,
-              { id: string; cells: { title: string } }[]
-            >
-          }
-          upload={editable ? uploadFile : undefined}
-          rows={data.rows}
-          version={data.database.version}
         />
       )}
       {shown.length === 0 && view.type !== "form" && view.type !== "chart" && view.type !== "study" && (
@@ -5143,39 +5079,6 @@ function DatabaseViewBody({
                 <option value="over">{t("Darüber – über der Ansicht", "Over – on top of the view")}</option>
               </Select>
             </label>
-          )}
-          {view.type === "study" && (
-            <div className="settings-section">
-              <h3>{t("Lernen", "Study")}</h3>
-              <label>
-                {t("Neue Karten", "New cards")}
-                <Select
-                  aria-label={t("Neue Karten", "New cards")}
-                  disabled={!viewEditable}
-                  value={view.study?.mixNew || "mixed"}
-                  onChange={(e) => updateView({ study: { ...studyViewSchema.parse(view.study || {}), mixNew: e.target.value as "mixed" | "after" | "before" } })}
-                >
-                  <option value="mixed">{t("Zwischen den Wiederholungen", "Between the reviews")}</option>
-                  <option value="before">{t("Vor den Wiederholungen", "Before the reviews")}</option>
-                  <option value="after">{t("Nach den Wiederholungen", "After the reviews")}</option>
-                </Select>
-              </label>
-              <label>
-                {t("Reihenfolge neuer Karten", "Order of new cards")}
-                <Select
-                  aria-label={t("Reihenfolge neuer Karten", "Order of new cards")}
-                  disabled={!viewEditable}
-                  value={view.study?.newOrder || "added"}
-                  onChange={(e) => updateView({ study: { ...studyViewSchema.parse(view.study || {}), newOrder: e.target.value as "added" | "random" } })}
-                >
-                  <option value="added">{t("Wie hinzugefügt", "As added")}</option>
-                  <option value="random">{t("Zufällig", "Random")}</option>
-                </Select>
-              </label>
-              <p className="muted">
-                {t("Die Filter dieser Ansicht wählen, welche Karten des Stapels sie lernt. Was auf die Karten kommt, gilt für die ganze Datenbank.", "The filters of this view choose which cards of the deck it studies. What goes on the cards applies to the whole database.")}
-              </p>
-            </div>
           )}
           {view.type === "feed" && (
             <div className="settings-section">
@@ -5918,7 +5821,6 @@ function DatabaseViewBody({
                         ai: undefined,
                         // Another type starts without a default (#411).
                         defaultValue: e.target.value === f.type ? f.defaultValue : undefined,
-                        ...(e.target.value === "id" && !f.prefix ? { prefix: suggestedPrefix(page.title) } : {}),
                       },
                 )
               }
@@ -7019,9 +6921,6 @@ function DatabaseViewBody({
               )}
             </h2>
             {freshRowId === selected.id && <DuplicateHint workspaceId={page.workspace_id} title={cellText(selected.cells[fields[0].id])} databaseId={page.id} excludeRowId={selected.id} />}
-            {recordLayout.card === "contact" && (
-              <ContactCard row={selected} fields={fields} pageId={page.id} contacts={data.contacts} onError={onError} />
-            )}
             <div
               className={`row-columns${recordLayout.properties === "side" ? " properties-side" : ""}`}
             >
@@ -7052,7 +6951,6 @@ function DatabaseViewBody({
                           <FieldTypeIcon field={f} />
                           <span className="row-property-label">{f.name}</span>
                           {isRequired(f) && <RequiredMark />}
-                          {contactLocked(data.contacts, selected.id, f.id) && <LdapMarker />}
                           {isMissing(f, selected.cells) && <RequiredMissing label />}
                         </span>
                         {computedTypes.includes(f.type) ? (
@@ -7204,15 +7102,6 @@ function DatabaseViewBody({
                         act={act}
                       />
                     )}
-                    <IssueSyncChip key={`issue-${selected.id}`} pageId={page.id} rowId={selected.id} />
-                    {data.database.settings?.git && <RecordGit key={`git-${selected.id}`} pageId={page.id} rowId={selected.id} />}
-                    <TicketThread
-                      key={`ticket-${selected.id}`}
-                      pageId={page.id}
-                      rowId={selected.id}
-                      editable={selectedEditable}
-                      onError={onError}
-                    />
                   </>
                 )}
                 <div className="settings-section">
@@ -7485,25 +7374,6 @@ function DatabaseViewBody({
           }}
           onQrLabels={() => setQrLabels({ rowIds: recordMenu.rowIds })}
           onClose={() => setRecordMenu(null)}
-        />
-      )}
-      {recordQr && (
-        <ItemQrDialog
-          pageId={page.id}
-          rowId={recordQr.id}
-          title={recordQr.title}
-          onClose={() => setRecordQr(null)}
-        />
-      )}
-      {qrLabels && (
-        <QrLabelsDialog
-          pageId={page.id}
-          rows={viewOrder(qrLabels.rowIds ? new Set(qrLabels.rowIds) : undefined)}
-          fields={fields}
-          context={clipboardContext()}
-          selection={!!qrLabels.rowIds}
-          viewName={view.name}
-          onClose={() => setQrLabels(null)}
         />
       )}
       {applyTo && data.rowTemplates?.length > 0 && (

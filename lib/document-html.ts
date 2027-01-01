@@ -3,7 +3,6 @@ import { renderFootnotes } from "./footnotes";
 import { applyTextDirections } from "./text-direction";
 import { captionLabel, type CaptionKind } from "./block-captions";
 import { tr } from "./locale-tag";
-import { labelMeetingCites } from "./meeting-core";
 
 type FinishOptions = { links?: boolean; captionNumbers?: boolean };
 // Stored document HTML as people read it outside the editor: the direction
@@ -13,7 +12,6 @@ type FinishOptions = { links?: boolean; captionNumbers?: boolean };
 export function finishDocumentHtml(root: HTMLElement, options: FinishOptions = {}) {
   applyTextDirections(root);
   renderFootnotes(root, options);
-  labelMeetingCites(root, tr("Quelle", "Source"));
   if (options.captionNumbers) numberCaptions(root);
 }
 // Wide tables scroll sideways in a box of their own, as in the editor

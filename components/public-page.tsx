@@ -64,8 +64,6 @@ import { recordCrumb, recordHref, viewHref, viewScrollKey, viewStateOf, type Vie
 import { PublicThemeToggle } from "./public-theme-toggle";
 import { PublicBackLink, PublicViewMemory } from "./public-view-memory";
 import { PublicRecordPeek } from "./public-record-peek";
-import { sharedStudyCards } from "@/lib/shared-study";
-import { PublicStudy } from "./public-study";
 import { activeUser } from "@/lib/auth";
 import { pageRole } from "@/lib/permissions";
 
@@ -403,15 +401,6 @@ async function renderPublishedPage({
       )}
       {page.kind === "notebook" ? (
         canvas(<PublicNotebook label={page.title} sheets={await publicNotebookSheets(page, token)} />)
-      ) : d && !record && activeView?.type === "study" ? (
-        await publicStudySection({
-          token,
-          page,
-          view: activeView,
-          part: cardsParam,
-          link: (part) => `${href(page.id)}?view=${encodeURIComponent(activeView.id)}${part > 1 ? `&cards=${part}` : ""}`,
-          member: !customHost,
-        })
       ) : d && !record && activeView?.type === "calendar" ? (
         <PublicCalendar
           records={records}
@@ -768,49 +757,5 @@ async function PublicFiles({
         ) : null;
       })}
     </span>
-  );
-}
-
-// The study view of a shared deck (lib/shared-study.ts): its cards in parts
-// of 100 to browse, practice in the browser, and for a signed-in member of
-// the workspace "In Flowplan lernen" (not on a custom domain, which has no
-// session of the app): the deck in the app on this view with the session
-// started, the person's own learning state (#340).
-const BROWSE_PART = 100;
-async function publicStudySection({
-  token,
-  page,
-  view,
-  part: partParam,
-  link,
-  member,
-}: {
-  token: string;
-  page: { id: string; title: string };
-  view: View;
-  part?: string;
-  link: (part: number) => string;
-  member: boolean;
-}) {
-  const part = Math.max(1, Math.min(10_000, Math.floor(Number(partParam) || 1)));
-  const answer = await sharedStudyCards(token, { pageId: page.id, viewId: view.id, offset: (part - 1) * BROWSE_PART, limit: BROWSE_PART });
-  let memberHref: string | undefined;
-  if (member) {
-    const user = await activeUser().catch(() => null);
-    const full = user ? await one<Page>("SELECT * FROM pages WHERE id=?", page.id) : null;
-    if (user && full && (await pageRole(user, full).catch(() => null))) memberHref = `/${pageLocationHash({ pageId: page.id, viewId: view.id, study: true })}`;
-  }
-  return (
-    <PublicStudy
-      token={token}
-      pageId={page.id}
-      viewId={view.id}
-      title={page.title}
-      cards={answer.cards}
-      total={answer.total}
-      first={answer.offset + 1}
-      pages={{ previous: part > 1 ? link(part - 1) : undefined, next: answer.offset + BROWSE_PART < answer.total ? link(part + 1) : undefined }}
-      memberHref={memberHref}
-    />
   );
 }

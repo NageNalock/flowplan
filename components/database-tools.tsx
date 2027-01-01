@@ -4,13 +4,11 @@ import { useState, type ReactNode } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { DotsThree, Lightning, FlowArrow, Copy, Timer, GitBranch } from "@phosphor-icons/react";
 import dynamic from "next/dynamic";
-import { CalendarSyncIcon, CalendarSyncModal, calendarSyncAvailable } from "./calendar-sync-dialog";
-import { IssueSyncDialog, IssueSyncMenuItem } from "./issue-sync-database";
 import { useT } from "./i18n";
 import { loadView } from "./view-fallback";
 import type { Database, Page, User } from "@/lib/types";
 
-export type ToolPanel = "automations" | "workflow" | "time" | "git";
+export type ToolPanel = "automations" | "workflow" | "time";
 
 // The dialogs load with the first one opened (components/database-tool-panels.tsx);
 // a dialog opens once its code is there, so its focus lands as before.
@@ -73,15 +71,9 @@ export function DatabaseTools({
             {item(<Lightning />, t("Automationen", "Automations"), () => setPanel("automations"), rules ? String(rules) : undefined)}
             {item(<FlowArrow />, t("Statusregeln und Erledigt", "Status rules and done"), () => setPanel("workflow"), settings.workflow ? "✓" : undefined)}
             {database.fields.some((f) => f.type === "time") && item(<Timer />, t("Zeiten auswerten", "Time report"), () => setPanel("time"))}
-            {editable && item(<GitBranch />, t("Git-Anbindung", "Git connection"), () => setPanel("git"), settings.git ? "✓" : undefined)}
-            <IssueSyncMenuItem pageId={page.id} />
-            {/* A setup step, rarely opened: here rather than as a button of its own (#605). */}
-            {calendarSyncAvailable(database.fields, editable) && item(<CalendarSyncIcon />, t("Kalender-Sync", "Calendar sync"), () => setCalendarSync(true))}
           </Dropdown.Content>
         </Dropdown.Portal>
       </Dropdown.Root>
-      <IssueSyncDialog page={page} database={database} editable={editable} />
-      <CalendarSyncModal pageId={page.id} fields={database.fields} views={database.views} open={calendarSync} onClose={() => setCalendarSync(false)} />
       {used && (
         <DatabaseToolPanels
           panel={panel}

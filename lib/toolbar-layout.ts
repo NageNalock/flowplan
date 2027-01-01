@@ -39,7 +39,6 @@ export const TOOLBAR_BUTTONS = [
   "superscript",
   "subscript",
   "spoiler",
-  "cloze",
   "suggest",
   "authors",
   "link",
@@ -133,7 +132,6 @@ export const GROUPABLE_BUTTONS = [
   "superscript",
   "subscript",
   "spoiler",
-  "cloze",
   "suggest",
   "authors",
   "link",
@@ -177,7 +175,6 @@ export const DEFAULT_TOOLBAR_ORDER: ToolbarEntry[] = [
   "superscript",
   "subscript",
   "spoiler",
-  "cloze",
   "suggest",
   "authors",
   "link",
@@ -213,7 +210,7 @@ export const DEFAULT_TOOLBAR_ORDER: ToolbarEntry[] = [
 // stored layout without it gets it right after strikethrough (or the group
 // holding it), shown – as spoiler and suggest did. Not to be confused with
 // "block:code", the code block of the "/" menu.
-export const DEFAULT_HIDDEN: ToolbarItem[] = ["bulletList", "orderedList", "indent", "outdent", "cloze"];
+export const DEFAULT_HIDDEN: ToolbarItem[] = ["bulletList", "orderedList", "indent", "outdent"];
 export function defaultToolbarLayout(): ToolbarLayout {
   return { order: [...DEFAULT_TOOLBAR_ORDER], hidden: [...DEFAULT_HIDDEN] };
 }
