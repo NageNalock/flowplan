@@ -47,8 +47,7 @@ jobs:
           mkdir -p "$bundle"
           cp -a .next/standalone/. "$bundle/"
           cp -a .next/static "$bundle/.next/"
-          cp -a public release-notes "$bundle/"
-          node scripts/drawio-fetch.mjs "$bundle/vendor/drawio"
+          cp -a public "$bundle/"
           install -D "$(command -v node)" "$bundle/bin/node"
           printf '%s\n' "$version" > "$bundle/VERSION"
           tar -czf "$RUNNER_TEMP/flowplan-linux-x64.tar.gz" -C "$bundle" .
