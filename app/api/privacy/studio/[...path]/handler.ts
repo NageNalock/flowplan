@@ -73,9 +73,13 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     if (path[0] === "bootstrap") {
       // Resume any pending queued jobs if server restarted
       kickStudioWorker();
-      const [collections, models, jobs, drafts, quota, config] = await Promise.all([
+      let models = await listStudioModels(user, workspaceId, token);
+      if (models.length === 0) {
+        const synced = await syncModelsFromGcs(user, workspaceId, token).catch(() => null);
+        if (synced?.models) models = synced.models;
+      }
+      const [collections, jobs, drafts, quota, config] = await Promise.all([
         listCollections(user, workspaceId, token),
-        listStudioModels(user, workspaceId, token),
         listStudioJobs(user, workspaceId, token, {
           collectionId: url.searchParams.get("collectionId") || undefined,
           limit: 120,

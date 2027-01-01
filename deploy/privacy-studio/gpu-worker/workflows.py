@@ -1,9 +1,60 @@
 from __future__ import annotations
 
+import os
 import random
+from pathlib import Path
 from typing import Any
 
+MODELS_ROOT = Path(os.environ.get("MODELS_ROOT", "/mnt/models"))
 QWEN21_TURBO_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0"
+
+
+def _resolve_default_qwen3vl() -> str:
+    te_dir = MODELS_ROOT / "text_encoders"
+    preferred = [
+        "qwen3vl_8b_w4a8.safetensors",
+        "qwen3vl_8b_int8_convrot.safetensors",
+        "qwen3vl_8b_bf16.safetensors",
+    ]
+    for name in preferred:
+        if (te_dir / name).is_file():
+            return name
+    if te_dir.is_dir():
+        for p in sorted(te_dir.glob("*qwen3*")):
+            if p.is_file() and p.suffix.lower() in (".safetensors", ".gguf"):
+                return p.name
+    return "qwen3vl_8b_w4a8.safetensors"
+
+
+def collect_workflow_files(wf: dict[str, Any]) -> list[tuple[str, str]]:
+    """Extract all (subdir, filename) model weights referenced by a ComfyUI workflow graph."""
+    key_to_subdir = {
+        "ckpt_name": "checkpoints",
+        "unet_name": "diffusion_models",
+        "clip_name": "text_encoders",
+        "clip_name1": "text_encoders",
+        "clip_name2": "text_encoders",
+        "vae_name": "vae",
+        "lora_name": "loras",
+        "control_net_name": "controlnet",
+        "model_name": "upscale_models",
+    }
+    seen: set[tuple[str, str]] = set()
+    files: list[tuple[str, str]] = []
+    for node in wf.values():
+        if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs")
+        if not isinstance(inputs, dict):
+            continue
+        for k, subdir in key_to_subdir.items():
+            val = inputs.get(k)
+            if isinstance(val, str) and val.strip():
+                pair = (subdir, val.strip())
+                if pair not in seen:
+                    seen.add(pair)
+                    files.append(pair)
+    return files
 
 
 def _round_dim(v: int, step: int = 32, lo: int = 256, hi: int = 2048) -> int:
@@ -83,7 +134,7 @@ def _build_qwen21(req: dict[str, Any], ref_filenames: list[str], prefix: str) ->
     seed = _resolve_seed(req.get("seed"))
     model_name = str(req["model"])
     comps = req.get("components") or {}
-    clip_name = str(comps.get("clip_name") or "Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf")
+    clip_name = str(comps.get("clip_name") or _resolve_default_qwen3vl())
     vae_name = str(comps.get("vae_name") or "qwen_image_2.1_vae_bf16.safetensors")
 
     if model_name.lower().endswith(".gguf"):
@@ -105,7 +156,7 @@ def _build_qwen21(req: dict[str, Any], ref_filenames: list[str], prefix: str) ->
     else:
         wf["2"] = {
             "class_type": "CLIPLoader",
-            "inputs": {"clip_name": clip_name, "type": "qwen_image"},
+            "inputs": {"clip_name": clip_name, "type": "qwen_image", "device": "default"},
         }
 
     wf["3"] = {

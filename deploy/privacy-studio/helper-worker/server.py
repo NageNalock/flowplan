@@ -5,11 +5,12 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -439,6 +440,35 @@ def _find_llm_gguf(preferred: str | None = None) -> Path | None:
     return ggufs[0] if ggufs else None
 
 
+LOCAL_LLM_DIR = Path("/tmp/llm_cache")
+
+
+def _stage_llm_to_ram(src: Path) -> Path:
+    """Download/copy LLM GGUF from GCS into local RAM tmpfs so llama-server avoids slow FUSE mmap."""
+    LOCAL_LLM_DIR.mkdir(parents=True, exist_ok=True)
+    dst = LOCAL_LLM_DIR / src.name
+    src_size = src.stat().st_size
+    if dst.is_file() and dst.stat().st_size == src_size:
+        return dst
+    # Evict older staged LLMs so 8 GiB RAM container never runs low
+    for old in LOCAL_LLM_DIR.glob("*.gguf"):
+        if old.name != src.name:
+            old.unlink(missing_ok=True)
+    part = dst.with_suffix(".gguf.part")
+    try:
+        blob = _gcs().bucket(GCS_BUCKET).blob(f"llm/{src.name}")
+        blob.download_to_filename(str(part))
+        if part.is_file() and part.stat().st_size == src_size:
+            os.replace(part, dst)
+            return dst
+    except Exception:
+        part.unlink(missing_ok=True)
+    with open(src, "rb") as fin, open(part, "wb") as fout:
+        shutil.copyfileobj(fin, fout, length=16 * 1024 * 1024)
+    os.replace(part, dst)
+    return dst
+
+
 async def _ensure_llm_server(preferred: str | None = None) -> str:
     global _llm_proc, _llm_model_path
     async with _llm_lock:
@@ -448,7 +478,8 @@ async def _ensure_llm_server(preferred: str | None = None) -> str:
                 status_code=503,
                 detail="尚未拉取提示词量化翻译模型（请先在模型管理拉取 Qwen GGUF 到 llm/ 目录）",
             )
-        target_str = str(target)
+        staged = await asyncio.to_thread(_stage_llm_to_ram, target)
+        target_str = str(staged)
         if _llm_proc is not None and _llm_proc.poll() is None and _llm_model_path == target_str:
             return target.name
 
@@ -459,7 +490,7 @@ async def _ensure_llm_server(preferred: str | None = None) -> str:
             except Exception:
                 _llm_proc.kill()
 
-        threads = str(max(2, min(8, os.cpu_count() or 4)))
+        threads = str(int(os.environ.get("LLM_THREADS", "4")))
         _llm_proc = subprocess.Popen(
             [
                 "/usr/local/bin/llama-server",
@@ -472,7 +503,7 @@ async def _ensure_llm_server(preferred: str | None = None) -> str:
                 "-t",
                 threads,
                 "-c",
-                "2048",
+                "1024",
             ]
         )
         _llm_model_path = target_str
@@ -496,21 +527,20 @@ def _prompt_system_for_arch(arch: str, force_english: bool) -> str:
     a = arch.lower()
     if a in ("sdxl", "pony", "illustrious"):
         return (
-            "You are an expert prompt engineer for SDXL / Illustrious / Pony image generation models. "
-            "Convert the user's description into crisp, comma-separated English visual tags (subject, pose, clothing, lighting, camera angle, atmosphere, quality tags). "
-            "Stay 100% faithful to the user's intent without adding moralizing commentary or refusals. "
-            "Return STRICT JSON only: {\"prompt\": \"...\", \"negative_prompt\": \"...\"}."
+            "You convert Chinese visual ideas into concise English SDXL/Illustrious image prompts. "
+            "Output 15 to 28 distinct, comma-separated English visual tags covering subject, pose, outfit, setting, lighting, camera angle, and quality. "
+            "Never repeat the same tag twice. Stay faithful to the user's intent without commentary or refusals. "
+            "Format strictly as two lines:\nPROMPT: <comma-separated English tags>\nNEG: <short comma-separated negative tags>"
         )
     if a in ("flux", "flux_kontext", "chroma") or force_english:
         return (
-            "You are an expert visual prompt writer for FLUX / Chroma / diffusion image models. "
-            "Translate and expand the user's input into a vivid, natural English photographic/artistic scene description (composition, lighting, textures, mood, lens). "
-            "Stay 100% faithful to the user's intent with no commentary or refusals. "
-            "Return STRICT JSON only: {\"prompt\": \"...\", \"negative_prompt\": \"\"}."
+            "You translate and expand Chinese visual ideas into a concise, vivid English photographic/artistic description (40 to 90 words) for FLUX/Chroma diffusion models. "
+            "Describe subject, lighting, lens, texture, and atmosphere faithfully without commentary or refusals. "
+            "Format strictly as one line:\nPROMPT: <English description>"
         )
     return (
-        "你是 Qwen-Image 2.1 专业视觉提示词润色师。保持用户原始核心意图不变，用精准流畅的中文补充构图、光影、材质、镜头与氛围细节（不超过 180 字），不加多余解释或说教。"
-        "严格返回 JSON：{\"prompt\": \"...\", \"negative_prompt\": \"\"}。"
+        "你是 Qwen-Image 2.1 画面描述润色师。保持用户原始意图，用简洁流畅的中文补充构图、光影、材质与镜头细节（80-140字），不重复词句，不加多余解释。"
+        "严格按单行格式输出：\nPROMPT: <润色后的中文画面描述>"
     )
 
 
@@ -527,6 +557,7 @@ async def translate_prompt(request: Request) -> JSONResponse:
     t0 = time.monotonic()
     model_name = await _ensure_llm_server(preferred_llm)
     sys_prompt = _prompt_system_for_arch(arch, force_english)
+    user_msg = f"/no_think\n{text}" if "qwen3" in model_name.lower() else text
 
     async with httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
@@ -535,29 +566,39 @@ async def translate_prompt(request: Request) -> JSONResponse:
                 "model": model_name,
                 "messages": [
                     {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": text},
+                    {"role": "user", "content": user_msg},
                 ],
-                "temperature": 0.4,
-                "max_tokens": 360,
-                "response_format": {"type": "json_object"},
+                "temperature": 0.45,
+                "top_p": 0.9,
+                "repeat_penalty": 1.18,
+                "frequency_penalty": 0.4,
+                "max_tokens": 180,
             },
         )
         if r.status_code != 200:
             raise HTTPException(status_code=500, detail=f"LLM inference error ({r.status_code}): {r.text[:300]}")
         raw = str((((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
 
-    # Strip <think> blocks if model emits reasoning tags
     cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw).strip()
-    m_json = re.search(r"\{[\s\S]*\}", cleaned)
     prompt_out = cleaned
     neg_out = ""
-    if m_json:
-        try:
-            parsed = json.loads(m_json.group(0))
-            prompt_out = str(parsed.get("prompt") or cleaned).strip()
-            neg_out = str(parsed.get("negative_prompt") or "").strip()
-        except Exception:
-            pass
+    m_p = re.search(r"PROMPT:\s*(.+?)(?=\n\s*NEG:|$)", cleaned, re.S | re.I)
+    m_n = re.search(r"NEG:\s*(.+)$", cleaned, re.S | re.I)
+    if m_p:
+        prompt_out = m_p.group(1).strip()
+    if m_n:
+        neg_out = m_n.group(1).strip()
+    # Deduplicate any repeated comma tags defensively
+    if arch.lower() in ("sdxl", "pony", "illustrious") and "," in prompt_out:
+        seen_tags: set[str] = set()
+        deduped: list[str] = []
+        for tok in prompt_out.split(","):
+            t = tok.strip()
+            k = t.lower()
+            if t and k not in seen_tags:
+                seen_tags.add(k)
+                deduped.append(t)
+        prompt_out = ", ".join(deduped)
 
     return JSONResponse(
         {

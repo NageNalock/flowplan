@@ -1,4 +1,17 @@
-comfyui:
+local_cache:
+  base_path: /tmp/local_models
+  is_default: true
+  checkpoints: checkpoints
+  diffusion_models: diffusion_models
+  unet: diffusion_models
+  text_encoders: text_encoders
+  clip: text_encoders
+  vae: vae
+  loras: loras
+  controlnet: controlnet
+  upscale_models: upscale_models
+
+gcs_models:
   base_path: /mnt/models
   checkpoints: checkpoints
   diffusion_models: diffusion_models

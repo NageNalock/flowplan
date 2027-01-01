@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import concurrent.futures
 import io
 import json
 import os
+import shutil
 import subprocess
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
+from urllib.parse import quote
 
 import httpx
 import websockets
@@ -17,24 +21,32 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from PIL import Image
 
-from workflows import build_workflow
+from workflows import build_workflow, collect_workflow_files
 
 COMFY_HOST = "127.0.0.1"
 COMFY_PORT = 8188
 COMFY_BASE = f"http://{COMFY_HOST}:{COMFY_PORT}"
 COMFY_WS = f"ws://{COMFY_HOST}:{COMFY_PORT}/ws"
 MODELS_ROOT = Path(os.environ.get("MODELS_ROOT", "/mnt/models"))
+LOCAL_MODELS_ROOT = Path(os.environ.get("LOCAL_MODELS_ROOT", "/tmp/local_models"))
+GCS_BUCKET = os.environ.get("GCS_BUCKET", "nekodeck-studio-models-683716661563")
+# 17 GiB tmpfs budget inside 32 GiB Cloud Run L4 RAM leaves 15 GiB for Python/ComfyUI/PyTorch
+LOCAL_CACHE_MAX_BYTES = int(os.environ.get("LOCAL_CACHE_MAX_BYTES", str(17 * 1024**3)))
+STAGE_CHUNK_BYTES = 32 * 1024 * 1024
+STAGE_CONCURRENCY = 16
+MODEL_SUBDIRS = ("checkpoints", "diffusion_models", "text_encoders", "loras", "vae", "controlnet", "upscale_models")
 IN_DIR = Path("/tmp/comfy_in")
 OUT_DIR = Path("/tmp/comfy_out")
 TMP_DIR = Path("/tmp/comfy_tmp")
 
-app = FastAPI(title="NekoDeck Studio GPU Worker", version="1.0.0")
+app = FastAPI(title="NekoDeck Studio GPU Worker", version="1.1.0")
 
 _started_at = time.monotonic()
 _comfy_proc: subprocess.Popen[bytes] | None = None
 _gen_lock = asyncio.Lock()
 _last_model: str | None = None
 _comfy_ready_event = asyncio.Event()
+_meta_token: tuple[str, float] | None = None
 
 
 def _gpu_info() -> dict[str, Any]:
@@ -61,6 +73,223 @@ def _gpu_info() -> dict[str, Any]:
     return {"gpuName": "unknown", "vramTotalMb": 0, "vramUsedMb": 0, "vramFreeMb": 0}
 
 
+def _staged_cache_bytes() -> int:
+    total = 0
+    if LOCAL_MODELS_ROOT.exists():
+        for p in LOCAL_MODELS_ROOT.rglob("*"):
+            if p.is_file():
+                try:
+                    total += p.stat().st_size
+                except OSError:
+                    pass
+    return total
+
+
+async def _get_gcp_access_token() -> str | None:
+    global _meta_token
+    now = time.monotonic()
+    if _meta_token and _meta_token[1] > now + 60:
+        return _meta_token[0]
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            r = await client.get(
+                "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+                headers={"Metadata-Flavor": "Google"},
+            )
+            if r.status_code == 200:
+                data = r.json()
+                tok = str(data.get("access_token") or "")
+                exp = float(data.get("expires_in") or 300)
+                if tok:
+                    _meta_token = (tok, now + exp)
+                    return tok
+    except Exception:
+        pass
+    return None
+
+
+async def _free_comfy_memory() -> None:
+    if not _comfy_ready_event.is_set():
+        return
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            await client.post(f"{COMFY_BASE}/api/free", json={"unload_models": True, "free_memory": True})
+    except Exception:
+        pass
+
+
+async def _evict_local_cache_if_needed(needed_bytes: int, keep_keys: set[tuple[str, str]]) -> None:
+    """Evict least-recently-used staged models from /tmp/local_models to stay within RAM budget."""
+    candidates: list[tuple[float, int, Path]] = []
+    cur_total = 0
+    if LOCAL_MODELS_ROOT.exists():
+        for sub in MODEL_SUBDIRS:
+            d = LOCAL_MODELS_ROOT / sub
+            if not d.exists():
+                continue
+            for p in d.rglob("*"):
+                if not p.is_file():
+                    continue
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                cur_total += st.st_size
+                rel = str(p.relative_to(d))
+                if (sub, rel) not in keep_keys:
+                    candidates.append((st.st_mtime, st.st_size, p))
+
+    if cur_total + needed_bytes <= LOCAL_CACHE_MAX_BYTES:
+        return
+
+    # Unload ComfyUI models FIRST so open mmaps on evicted files release tmpfs RAM pages immediately
+    await _free_comfy_memory()
+    candidates.sort(key=lambda x: x[0])
+    for _, sz, p in candidates:
+        if cur_total + needed_bytes <= LOCAL_CACHE_MAX_BYTES:
+            break
+        try:
+            p.unlink(missing_ok=True)
+            cur_total -= sz
+        except OSError:
+            pass
+
+
+def _download_gcs_parallel_sync(
+    gcs_object: str,
+    total_size: int,
+    part_path: Path,
+    token: str,
+) -> tuple[bool, str]:
+    """Download a GCS object into local RAM tmpfs via multi-threaded ranged HTTP GET across all 8 vCPUs."""
+    url = f"https://storage.googleapis.com/storage/v1/b/{GCS_BUCKET}/o/{quote(gcs_object, safe='')}?alt=media"
+    fd = os.open(str(part_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+    try:
+        os.ftruncate(fd, total_size)
+        ranges: list[tuple[int, int]] = []
+        offset = 0
+        while offset < total_size:
+            end = min(total_size - 1, offset + STAGE_CHUNK_BYTES - 1)
+            ranges.append((offset, end))
+            offset = end + 1
+
+        def fetch_range(rng: tuple[int, int]) -> None:
+            start, end = rng
+            for attempt in range(3):
+                try:
+                    req = urllib.request.Request(
+                        url,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Range": f"bytes={start}-{end}",
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=120) as resp:
+                        write_off = start
+                        while True:
+                            buf = resp.read(2 * 1024 * 1024)
+                            if not buf:
+                                break
+                            os.pwrite(fd, buf, write_off)
+                            write_off += len(buf)
+                    return
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.4 * (attempt + 1))
+
+        workers = min(STAGE_CONCURRENCY, max(1, len(ranges)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(fetch_range, rng) for rng in ranges]
+            for fut in concurrent.futures.as_completed(futs):
+                fut.result()
+        return True, "gcs-parallel"
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        os.close(fd)
+
+
+async def _download_gcs_parallel(
+    gcs_object: str,
+    total_size: int,
+    part_path: Path,
+) -> tuple[bool, str]:
+    tok = await _get_gcp_access_token()
+    if not tok or not GCS_BUCKET or total_size <= 0:
+        return False, "no-token"
+    return await asyncio.to_thread(_download_gcs_parallel_sync, gcs_object, total_size, part_path, tok)
+
+
+def _copy_sequential_fallback(src: Path, part_path: Path) -> None:
+    with open(src, "rb") as fin, open(part_path, "wb") as fout:
+        shutil.copyfileobj(fin, fout, length=16 * 1024 * 1024)
+
+
+async def _stage_workflow_files(
+    files: list[tuple[str, str]],
+) -> AsyncIterator[dict[str, Any]]:
+    """Stage all workflow weights into /tmp/local_models (RAM tmpfs) so ComfyUI loads at ~10 GB/s instead of slow GCS FUSE mmap."""
+    keep_keys = set(files)
+    to_stage: list[tuple[str, str, Path, Path, int]] = []
+
+    for subdir, rel_name in files:
+        if subdir not in MODEL_SUBDIRS:
+            continue
+        src = MODELS_ROOT / subdir / rel_name
+        dst = LOCAL_MODELS_ROOT / subdir / rel_name
+        if not src.is_file():
+            continue
+        src_size = src.stat().st_size
+        if dst.is_file() and dst.stat().st_size == src_size:
+            try:
+                os.utime(dst, None)
+            except OSError:
+                pass
+            continue
+        to_stage.append((subdir, rel_name, src, dst, src_size))
+
+    if not to_stage:
+        return
+
+    total_bytes = sum(item[4] for item in to_stage)
+    await _evict_local_cache_if_needed(total_bytes, keep_keys)
+
+    t0 = time.monotonic()
+    completed_before = 0
+    for idx, (subdir, rel_name, src, dst, src_size) in enumerate(to_stage, 1):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        part = dst.with_name(f".{dst.name}.{uuid.uuid4().hex[:6]}.part")
+        gb_total = total_bytes / (1024**3)
+        yield {
+            "event": "stage",
+            "stage": "staging_model",
+            "message": f"极速预热权重 ({idx}/{len(to_stage)}): {Path(rel_name).name} ({src_size / (1024**3):.2f} GB)...",
+        }
+        try:
+            f_t0 = time.monotonic()
+            ok, reason = await _download_gcs_parallel(f"{subdir}/{rel_name}", src_size, part)
+            if not ok or not part.is_file() or part.stat().st_size != src_size:
+                print(f"[staging] parallel GCS download fallback ({reason}) for {subdir}/{rel_name}", flush=True)
+                part.unlink(missing_ok=True)
+                await asyncio.to_thread(_copy_sequential_fallback, src, part)
+            else:
+                f_sec = max(0.05, time.monotonic() - f_t0)
+                print(f"[staging] parallel GCS OK {subdir}/{rel_name}: {src_size/(1024**2):.0f} MiB in {f_sec:.1f}s ({(src_size/(1024**2))/f_sec:.0f} MiB/s)", flush=True)
+            os.replace(part, dst)
+            completed_before += src_size
+            elapsed = max(0.05, time.monotonic() - t0)
+            mbps = (completed_before / (1024**2)) / elapsed
+            yield {
+                "event": "stage",
+                "stage": "staging_model",
+                "message": f"权重已就绪 {completed_before / (1024**3):.2f}/{gb_total:.2f} GB ({mbps:.0f} MB/s)",
+            }
+        finally:
+            if part.exists():
+                part.unlink(missing_ok=True)
+
+
 async def _wait_comfy_ready(timeout_sec: float = 180.0) -> None:
     if _comfy_ready_event.is_set():
         return
@@ -70,7 +299,7 @@ async def _wait_comfy_ready(timeout_sec: float = 180.0) -> None:
             if _comfy_proc is not None and _comfy_proc.poll() is not None:
                 raise RuntimeError(f"ComfyUI exited unexpectedly with code {_comfy_proc.returncode}")
             try:
-                r = await client.get(f"{COMFY_BASE}/system_stats")
+                r = await client.get(f"{COMFY_BASE}/api/system_stats")
                 if r.status_code == 200:
                     _comfy_ready_event.set()
                     return
@@ -85,6 +314,8 @@ def _start_comfy() -> None:
     IN_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
+    for sub in MODEL_SUBDIRS:
+        (LOCAL_MODELS_ROOT / sub).mkdir(parents=True, exist_ok=True)
     cmd = [
         "python3",
         "/app/ComfyUI/main.py",
@@ -138,8 +369,10 @@ async def health() -> JSONResponse:
         {
             "ok": True,
             "comfyReady": _comfy_ready_event.is_set(),
+            "busy": _gen_lock.locked(),
             "uptimeSec": round(time.monotonic() - _started_at, 1),
             "lastModel": _last_model,
+            "stagedCacheGb": round(_staged_cache_bytes() / (1024**3), 2),
             **gpu,
         },
         headers={"Cache-Control": "no-store"},
@@ -178,9 +411,7 @@ async def list_models() -> JSONResponse:
 
 @app.post("/v1/free")
 async def free_vram() -> JSONResponse:
-    if _comfy_ready_event.is_set():
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            await client.post(f"{COMFY_BASE}/free", json={"unload_models": True, "free_memory": True})
+    await _free_comfy_memory()
     return JSONResponse({"ok": True, **_gpu_info()}, headers={"Cache-Control": "no-store"})
 
 
@@ -211,13 +442,6 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
                 yield _ndjson({"event": "stage", "stage": "waking_comfy", "message": "唤醒 ComfyUI 渲染引擎..."})
                 await _wait_comfy_ready(180.0)
 
-            # Refresh model list in case new weights were pulled to GCS while container stayed warm
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                try:
-                    await client.post(f"{COMFY_BASE}/nekodeck/refresh_models")
-                except Exception:
-                    pass
-
             # Save any reference images to /tmp/comfy_in
             ref_filenames: list[str] = []
             for idx, ref in enumerate((payload.get("ref_images") or [])[:3], 1):
@@ -240,11 +464,19 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
             # Free old VRAM if switching to a different model family/file to prevent OOM on 24GB L4
             if _last_model and target_model and _last_model != target_model:
                 yield _ndjson({"event": "stage", "stage": "switching_model", "message": f"切换底模 {target_model}..."})
-                async with httpx.AsyncClient(timeout=20.0) as client:
-                    try:
-                        await client.post(f"{COMFY_BASE}/free", json={"unload_models": True, "free_memory": True})
-                    except Exception:
-                        pass
+                await _free_comfy_memory()
+
+            # Stage all referenced weights from GCS into /tmp/local_models RAM cache (600+ MB/s parallel GCS read)
+            wf_files = collect_workflow_files(wf)
+            async for ev in _stage_workflow_files(wf_files):
+                yield _ndjson(ev)
+
+            # Refresh model list so ComfyUI resolves the newly staged /tmp/local_models paths first
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                try:
+                    await client.post(f"{COMFY_BASE}/nekodeck/refresh_models")
+                except Exception:
+                    pass
 
             yield _ndjson({"event": "stage", "stage": "loading_model", "message": "加载模型权重与编码提示词..."})
 
@@ -254,7 +486,7 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
             async with websockets.connect(ws_url, max_size=8 * 1024 * 1024, ping_interval=20, ping_timeout=60) as ws:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     q_resp = await client.post(
-                        f"{COMFY_BASE}/prompt",
+                        f"{COMFY_BASE}/api/prompt",
                         json={"prompt": wf, "client_id": client_id},
                     )
                     if q_resp.status_code != 200:
@@ -304,7 +536,7 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
 
             # Fetch output info from history
             async with httpx.AsyncClient(timeout=20.0) as client:
-                h_resp = await client.get(f"{COMFY_BASE}/history/{prompt_id}")
+                h_resp = await client.get(f"{COMFY_BASE}/api/history/{prompt_id}")
                 h_data = h_resp.json().get(prompt_id) or {}
                 outputs = h_data.get("outputs") or {}
 
@@ -321,7 +553,6 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
                                 image_file = cand
 
             if image_file is None:
-                # Fallback scan
                 for cand in sorted(OUT_DIR.glob(f"{prefix}*")):
                     out_paths.append(cand)
                     if image_file is None:
@@ -355,6 +586,7 @@ async def _run_generation_stream(payload: dict[str, Any]) -> AsyncIterator[bytes
                     "height": height,
                     "seed": seed,
                     "elapsed_ms": elapsed_ms,
+                    "stagedCacheGb": round(_staged_cache_bytes() / (1024**3), 2),
                     **gpu,
                 }
             )

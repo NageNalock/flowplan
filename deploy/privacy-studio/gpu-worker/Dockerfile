@@ -9,6 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     curl \
     ca-certificates \
+    gcc \
+    libc6-dev \
     libgl1 \
     libglib2.0-0 \
     libgomp1 \

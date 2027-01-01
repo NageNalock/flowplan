@@ -492,7 +492,21 @@ export async function syncModelsFromGcs(user: Identity, workspaceId: string, tok
     }
   }
 
-  // Ensure at least one checkpoint is marked default
+  // Reconcile stale ready rows removed externally from GCS
+  if (seen.size > 0) {
+    const existingRows = await all<{ id: string; subdir: string; filename: string; status: string }>(
+      "SELECT id, subdir, filename, status FROM privacy_studio_models WHERE workspace_id = ? AND user_id = ? AND status = 'ready'",
+      workspaceId,
+      user.id,
+    );
+    for (const row of existingRows) {
+      if (!seen.has(`${row.subdir}/${row.filename}`)) {
+        await run("DELETE FROM privacy_studio_models WHERE id = ?", row.id);
+      }
+    }
+  }
+
+  // Ensure at least one checkpoint is marked default (prefer Qwen 2.1 Turbo if available)
   const hasDef = await one<{ id: string }>(
     "SELECT id FROM privacy_studio_models WHERE workspace_id = ? AND user_id = ? AND kind = 'checkpoint' AND is_default = 1 LIMIT 1",
     workspaceId,
@@ -500,7 +514,10 @@ export async function syncModelsFromGcs(user: Identity, workspaceId: string, tok
   );
   if (!hasDef) {
     const firstCkpt = await one<{ id: string }>(
-      "SELECT id FROM privacy_studio_models WHERE workspace_id = ? AND user_id = ? AND kind = 'checkpoint' AND status = 'ready' ORDER BY created_at ASC LIMIT 1",
+      `SELECT id FROM privacy_studio_models
+        WHERE workspace_id = ? AND user_id = ? AND kind = 'checkpoint' AND status = 'ready'
+        ORDER BY CASE WHEN architecture = 'qwen21' THEN 0 ELSE 1 END, created_at ASC
+        LIMIT 1`,
       workspaceId,
       user.id,
     );
@@ -1289,7 +1306,14 @@ async function executeOneJob(job: JobRow): Promise<void> {
           if (ev.event === "stage") {
             const stage = String(ev.stage || "running");
             const msg = String(ev.message || "处理中...");
-            const pct = stage === "decoding" ? 95 : stage === "loading_model" ? 12 : 6;
+            const pct =
+              stage === "decoding"
+                ? 95
+                : stage === "loading_model"
+                  ? 14
+                  : stage === "staging_model"
+                    ? 9
+                    : 6;
             await run(
               "UPDATE privacy_studio_jobs SET stage = ?, progress_pct = MAX(progress_pct, ?), progress_msg = ? WHERE id = ?",
               stage,
