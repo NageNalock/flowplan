@@ -70,7 +70,6 @@ const MembersSection = dynamic(() => loadView(() => import("./user/members")), {
 const GroupsSection = dynamic(() => loadView(() => import("./user/groups")), { ssr: false, loading: Loading });
 const SpacesSection = dynamic(() => loadView(() => import("./user/spaces")), { ssr: false, loading: Loading });
 const TagsSection = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
-const ExtensionsSection = dynamic(() => loadView(() => import("./user/extensions")), { ssr: false, loading: Loading });
 const DataSection = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
 const TimeSection = dynamic(() => loadView(() => import("./user/time")), { ssr: false, loading: Loading });
 const MeetingsSection = dynamic(() => loadView(() => import("./user/meetings")), { ssr: false, loading: Loading });
@@ -90,7 +89,6 @@ const AuditSection = dynamic(() => loadView(() => import("./admin/audit")), { ss
 const MonitoringSection = dynamic(() => loadView(() => import("./admin/monitoring")), { ssr: false, loading: Loading });
 const GeneralSection = dynamic(() => loadView(() => import("./admin/general")), { ssr: false, loading: Loading });
 const LimitsSection = dynamic(() => loadView(() => import("./admin/limits")), { ssr: false, loading: Loading });
-const AdminExtensionsSection = dynamic(() => loadView(() => import("./admin/extensions")), { ssr: false, loading: Loading });
 const MaintenanceSection = dynamic(() => loadView(() => import("./admin/maintenance")), { ssr: false, loading: Loading });
 
 export const ICONS: Record<string, Icon> = {
@@ -152,7 +150,6 @@ const USER_COMPONENTS: Record<string, ComponentType> = {
   groups: GroupsSection,
   spaces: SpacesSection,
   tags: TagsSection,
-  extensions: ExtensionsSection,
   data: DataSection,
   time: TimeSection,
   meetings: MeetingsSection,
@@ -175,7 +172,6 @@ const ADMIN_COMPONENTS: Record<string, ComponentType> = {
   monitoring: MonitoringSection,
   general: GeneralSection,
   limits: LimitsSection,
-  extensions: AdminExtensionsSection,
   maintenance: MaintenanceSection,
 };
 

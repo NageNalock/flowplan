@@ -1,4 +1,3 @@
-import { journalDayEvent } from "./workflows/hooks";
 import { dayTitle as localDayTitle, type DayTitleFormat } from "./journal-title";
 import { contentLocale } from "./content-locale";
 // Journals: a page that keeps one sub page per day. When a new day starts,
@@ -435,8 +434,6 @@ async function storeNewDay(user: Identity, journal: Page, today: string, doc: PM
   documentChanged(dayId);
   seeded.ydoc.destroy();
   await indexPageTasks(dayId, false);
-  // Workflows with a journal-day trigger (lib/workflows/hooks.ts).
-  await journalDayEvent(dayId, journal, today, user.id);
   return { dayId, generation: seeded.generation };
 }
 // The day of a journal for a date, made when it is missing (#250, the

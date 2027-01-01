@@ -1,4 +1,3 @@
-import { commentEvent } from "./workflows/hooks";
 import { hiddenRowIds } from "./row-access";
 import { commentRecipients, mayHear } from "./comment-recipients";
 import { mentionWebhook } from "./webhooks";
@@ -407,7 +406,6 @@ export async function inlineCommentCommand(
       attachmentNote(messageInputValue.content),
       body,
     );
-    await commentEvent(page.id, rowId || null, user.id, { id: messageId, text: body, inline: true, attachments: commentAttachments(messageInputValue.content).length });
     return { id: threadId };
   }
   const threadId = z.uuid().parse(input.threadId),
@@ -528,7 +526,6 @@ export async function inlineCommentCommand(
       attachmentNote(messageInputValue.content),
       body,
     );
-    await commentEvent(page.id, thread.row_id || null, user.id, { id: messageId, text: body, inline: true, attachments: commentAttachments(messageInputValue.content).length });
   } else {
     const messageId = z.uuid().parse(input.messageId),
       message = await one<StoredMessage>(

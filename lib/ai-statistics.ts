@@ -8,7 +8,6 @@
 import { all, one } from "./db";
 import { decodeHist, flushAi, localDay, percentile } from "./metrics";
 import { instanceAiSettings, type AiPrice } from "./ai/settings";
-import { workflowLimits } from "./workflows/limits";
 
 const DAY = 86_400_000;
 
@@ -102,7 +101,6 @@ export async function aiStatistics(now = Date.now(), days = 30, people = true) {
   const byTokens = <T extends { tokensIn: number; tokensOut: number }>(a: T, b: T) => b.tokensIn + b.tokensOut - (a.tokensIn + a.tokensOut);
   const workspaceNames = await names("workspaces", [...workspaces.keys()]);
   const personNames = people ? await names("users", [...persons.keys()]) : new Map<string, string>();
-  const limits = await workflowLimits().catch(() => null);
   // The AI quotas (#382, lib/ai/quota.ts) as lines next to the numbers.
   const { quotaRules, quotaSettings, instanceLimits } = await import("./ai/quota");
   const quotaUnit = (await quotaSettings()).unit;
@@ -123,7 +121,7 @@ export async function aiStatistics(now = Date.now(), days = 30, people = true) {
     // limit per workspace.
     limits: {
       requestsPerPersonHour: Math.max(1, Number(process.env.FLOWPLAN_AI_REQUESTS_PER_HOUR) || 300),
-      workflowTokensPerDay: limits?.aiTokensPerDay ?? null,
+      workflowTokensPerDay: null,
       quota: { unit: quotaUnit, instance: instanceLimits(rules), person: rules.find((r) => r.scope === "default")?.limits ?? null, rules: rules.length },
     },
   };

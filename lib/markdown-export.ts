@@ -1,6 +1,5 @@
 import { pageFileIds, serverImageLoader } from "./notebook-library";
 import { withLookups, type Awaitable } from "./resolve-ahead";
-import { workflowExportGraph } from "./workflows/archive";
 import { isFormattedText, toPlain } from "./inline-markdown";
 import { readableDatabase } from "./field-access";
 import { visibleRows } from "./row-access";
@@ -47,9 +46,6 @@ import { commentText } from "./comment-content";
 import { toFrontmatter, type Frontmatter, type FrontmatterValue } from "./frontmatter";
 import { aliasList, pageAliases } from "./aliases";
 import { metaFrontmatter } from "./page-properties-server";
-import { whiteboardSnapshotItems } from "./whiteboard";
-import { whiteboardSvg, type WhiteboardSvgContext } from "./whiteboard-svg";
-import { racksMarkdown } from "./whiteboard-rack";
 import type { Identity, Page, Row, Field, Space } from "./types";
 import { linkedBlockIds } from "./block-links";
 import { MAX_ARCHIVE_ROWS } from "./archive-limits";
@@ -393,48 +389,10 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
           return null;
         }
       },
-      async whiteboard(pageId) {
-        const page = await readable(pageId);
-        if (!page || page.kind !== "whiteboard" || locked.has(page.id)) return null;
-        const image = zip ? (await boardImage(page, prefixOfPath(from))) : null;
-        return {
-          title: page.title,
-          image: image ? relative(from, image) : null,
-          url: `${appUrl().replace(/\/$/, "")}/#page=${page.id}`,
-        };
+      async whiteboard(_pageId) {
+        return null;
       },
     };
-  }
-  // Whiteboards as SVG next to the attachments (#34), once per folder; null
-  // for an empty board.
-  const boards = new Map<string, string | null>();
-  async function boardImage(page: Page, folder: string) {
-    const path = `${folder}assets/${exportName(page.title)}-${page.id}.svg`;
-    if (boards.has(path)) return boards.get(path)!;
-    const images = context(path);
-    const items = await whiteboardSnapshotItems(page);
-    const svg = await withLookups<WhiteboardSvgContext, ReturnType<typeof whiteboardSvg>>(
-      {
-        image: (src) => images.url(src),
-        page: async (id) => {
-          const target = await readable(id);
-          return target && !locked.has(target.id) ? { title: target.title, kind: target.kind } : null;
-        },
-        record: async (databaseId, rowId) => {
-          const db = await readable(databaseId);
-          if (!db || db.kind !== "database" || locked.has(db.id)) return null;
-          const row = (await visibleRows(user, db, await rows(db.id))).find((r) => r.id === rowId);
-          if (!row) return null;
-          const fields = (await database(db.id)).fields;
-          return { title: cellText(row.cells[fields[0]?.id || "title"]) || recordWord(), database: db.title };
-        },
-        label: ct,
-      },
-      (lookups) => whiteboardSvg(items, lookups, page.title),
-    );
-    boards.set(path, svg ? path : null);
-    if (svg) add(path, Buffer.from(svg), true);
-    return svg ? path : null;
   }
   // The context's lookups await the database; the conversion is synchronous.
   async function render(html: string, ctx: AsyncMarkdownContext) {
@@ -693,19 +651,7 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
       if (cover) markdown += `![Cover](<${markdownUrl(cover)}>)\n\n`;
     }
     if (page.kind === "document") await history(path, page.id, null, page.title);
-    if (page.kind === "whiteboard") {
-      const image = zip ? (await boardImage(page, prefix(page.id))) : null;
-      markdown += image
-        ? `![${markdownText(page.title || "Whiteboard")}](<${markdownUrl(relative(path, image))}>)\n`
-        : zip
-          ? ct("*Dieses Whiteboard ist leer.*", "*This whiteboard is empty.*") + "\n"
-          : markdownLink(ct("Whiteboard in Flowplan öffnen", "Open the whiteboard in Flowplan"), `${appUrl().replace(/\/$/, "")}/#page=${page.id}`) + "\n";
-      // Racks on the board (#90): devices, port assignments and the cable list.
-      if (!locked.has(page.id)) {
-        const racks = racksMarkdown((await whiteboardSnapshotItems(page)).filter((i) => !i.covered), ct, markdownText);
-        if (racks) markdown += `\n## ${markdownText(ct("Racks und Verkabelung", "Racks and cabling"))}\n\n${racks}`;
-      }
-    } else if (page.kind === "notebook") {
+    if (page.kind === "notebook") {
       // A short stub: the notebook itself as a PDF next to it (ZIP), and the
       // text typed or recognised on its sheets.
       const sheets = await notebookSheets(page.id);
@@ -755,17 +701,7 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
         markdown += "\n";
       }
     } else if (page.kind === "workflow") {
-      // Workflows (#168): the nodes as a list; in a ZIP the draft as
-      // .flowplan-workflow.json next to it (no runs, no secrets).
-      const graph = await workflowExportGraph(page);
-      markdown += `*${markdownText(ct("Workflow", "Workflow"))}*\n\n`;
-      for (const n of graph.nodes) markdown += `- ${markdownText(n.label)}${n.note ? ` – ${markdownText(n.note)}` : ""}\n`;
-      if (graph.nodes.length) markdown += "\n";
-      if (zip) {
-        const jsonPath = `${prefix(page.id)}assets/${exportName(page.title)}-${page.id}.flowplan-workflow.json`;
-        pending.push({ path: jsonPath, build: async () => new TextEncoder().encode(JSON.stringify(graph, null, 2)) });
-        markdown += markdownLink(ct("Workflow als JSON", "Workflow as JSON"), relative(path, jsonPath)) + "\n\n";
-      }
+      // Workflows removed.
     } else if (page.kind === "dashboard") {
       // A text summary: the data of the tiles depends on who looks.
       for (const tile of await dashboardSummary(user, page)) {

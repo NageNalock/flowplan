@@ -20,9 +20,6 @@ import { numberedInFrontmatter } from "./block-captions";
 import { applyPortableMeta, canManageScope, frontmatterMeta, memberByName } from "./page-properties-server";
 import { enforceQuota } from "./instance-ops";
 import { enforceUserStorage } from "./user-limits";
-import { boardState, storeBoardImages } from "./whiteboard-import-server";
-import { writeWhiteboard } from "./whiteboard";
-import { BoardImportError, parseBoardFile, type ImportedBoard } from "./whiteboard-import";
 import type { Field, Identity, Space } from "./types";
 import { maxImportEntries, maxImportPages, tooManyPages } from "./importers/types";
 import { documentAnchors, findAnchor, pendingAnchor, resolvePendingAnchors } from "./import-anchors";
@@ -383,22 +380,6 @@ async function importEntries(user: Identity, workspaceId: string, spaceId: strin
       for (let at = parentKey(node.key); nodes.has(at) && node.depth <= nodes.size; at = parentKey(at)) node.depth++;
     }
   const withSubpages = new Set(layout ? [...nodes.keys()].map(parentKey) : []);
-  // Drawings are read before anything is written; one that cannot be read
-  // becomes a board with a note saying why.
-  const boards = new Map<string, ImportedBoard>();
-  for (const node of nodes.values())
-    if (node.kind === "whiteboard")
-      try {
-        boards.set(node.key, await parseBoardFile(node.path, text(node.path)));
-      } catch (error) {
-        if (!(error instanceof BoardImportError)) throw error;
-        boards.set(node.key, {
-          format: /\.drawio$/i.test(node.path) ? "drawio" : "excalidraw",
-          images: [],
-          replaced: 1,
-          items: [{ id: "n", type: "sticky", x: 0, y: 0, w: 320, h: 160, text: `${posix.basename(node.path)}: ${error.message}`, fill: "#ffc9c9", fontSize: 14 }],
-        });
-      }
   const journals = new Set([...days.values()].filter((d) => !d.skip).map((d) => d.journal));
   // Written in short transactions (lib/importers/batches.ts): other
   // requests write in between; a failure deletes what was made so far.
@@ -535,13 +516,6 @@ async function importEntries(user: Identity, workspaceId: string, spaceId: strin
       await jobProgress(0.3 + (0.5 * converted) / ordered.length, { phase: "write", done: converted++, total: ordered.length });
       const pid = pageIds.get(node.key)!;
       if (node.kind === "whiteboard") {
-        await batches.step(async () => {
-          imageBytes.bytes = bytesAdded;
-          const urls = await storeBoardImages(user, pid, workspaceId, boards.get(node.key)!, imageBytes);
-          bytesAdded = imageBytes.bytes;
-          boardImages += urls.size;
-          await writeWhiteboard(pid, boardState(boards.get(node.key)!, urls));
-        });
         continue;
       }
       if (node.kind === "document" && isHtml(node.path)) {

@@ -45,8 +45,6 @@ import { FlowCode, Subscript, Superscript, TextColor } from "./text-marks";
 import { MermaidBlock } from "./mermaid-node";
 import { FlowDiagram } from "./flow-diagram-node";
 import { MetricBlock } from "./metric-node";
-import { PluginBlock } from "./plugin-node";
-import { WorkflowButton } from "./workflow-button-node";
 import { PageBreak } from "./page-break-node";
 import { FlowCodeBlock } from "./code-block";
 import { meetingExtensions } from "./meeting-schema";
@@ -967,8 +965,6 @@ export const documentExtensions = [
   MermaidBlock,
   FlowDiagram,
   MetricBlock,
-  PluginBlock,
-  WorkflowButton,
   PageBreak,
   TaskList,
   FlowTaskItem.configure({ nested: true }),

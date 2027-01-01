@@ -7,7 +7,6 @@ import { GitSettings } from "./git-settings";
 import { useT } from "./i18n";
 import { Modal } from "./ui";
 import { DatabaseAutomations } from "./database-automations";
-import { DatabaseWorkflow } from "./database-workflow";
 import type { Database, Page, User } from "@/lib/types";
 import type { ToolPanel } from "./database-tools";
 
@@ -45,19 +44,6 @@ export default function DatabaseToolPanels({
       </Modal>
       <Modal open={panel === "time"} onClose={() => setPanel(null)} title={t(`Zeiten · ${page.title}`, `Time · ${page.title}`)} wide>
         {panel === "time" && <TimeReport pageId={page.id} workspaceId={page.workspace_id} title={page.title} />}
-      </Modal>
-      <Modal open={panel === "workflow"} onClose={() => setPanel(null)} title={t("Statusregeln und Erledigt", "Status rules and done")} wide>
-        <DatabaseWorkflow
-          key={String(database.version)}
-          fields={database.fields}
-          settings={settings}
-          editable={editable}
-          save={async (patch) => {
-            const ok = await save(patch);
-            if (ok) setPanel(null);
-            return ok;
-          }}
-        />
       </Modal>
     </>
   );

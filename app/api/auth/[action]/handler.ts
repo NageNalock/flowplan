@@ -1,7 +1,6 @@
 import { serverError } from "@/lib/request-context";
 import { z } from "zod";
 import { withRequestLocale } from "@/lib/content-locale";
-import { DEMO_MAX_MS, demoSessionExpiry, endDemo, startDemo } from "@/lib/demo";
 import { syncAvatar } from "@/lib/avatars";
 import { loginReturnPath } from "@/lib/page-location";
 import { after, NextResponse } from "next/server";
@@ -442,33 +441,6 @@ async function handlePOST(
       await issueSession(user.id, [adminGroup()]);
       return NextResponse.json({ ok: true });
     }
-    // "Demo ausprobieren" on the start page.
-    if (action === "trial") {
-      const address = clientAddress(req.headers);
-      const uid = await startDemo(address);
-      // Signed in already: that session ends rather than lingering behind
-      // the demo's cookie (a previous demo ends with its data, as at sign-out).
-      const jar = await cookies(),
-        previous = jar.get(cookieName)?.value;
-      if (previous) {
-        const before = await currentUser();
-        if (before?.demo) await endDemo(before.id);
-        await run("DELETE FROM sessions WHERE token=?", hash(previous));
-      }
-      const until = Date.now() + DEMO_MAX_MS;
-      await issueSession(uid, [], {
-        expires: demoSessionExpiry(until),
-        until,
-      });
-      return NextResponse.json({ ok: true });
-    }
-    // Ends a demo right away: account, workspace and files are deleted.
-    if (action === "trial-end") {
-      const user = await currentUser();
-      if (user?.demo) await endDemo(user.id);
-      (await cookies()).delete(cookieName);
-      return NextResponse.json({ ok: true }, { headers: SIGNED_OUT_HEADERS });
-    }
     const locale = await requestLocale();
     if (action === "desktop-token") {
       const t = translate(locale);
@@ -859,8 +831,6 @@ async function handlePOST(
       return NextResponse.json(result, { headers: SIGNED_OUT_HEADERS });
     }
     if (action === "logout") {
-      const demoUser = await currentUser();
-      if (demoUser?.demo) await endDemo(demoUser.id);
       const jar = await cookies(),
         token = jar.get(cookieName)?.value;
       // A session from the reverse proxy (lib/proxy-auth.ts): the portal

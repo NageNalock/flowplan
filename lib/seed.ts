@@ -1,4 +1,3 @@
-import { createWorkflowRecord } from "./workflows/store";
 import { createNotebook } from "./notebook";
 import { id, run, all, one, transaction } from "./db";
 import { ct } from "./content-locale";
@@ -75,8 +74,6 @@ export async function createPage(
   if (kind === "dashboard") await run("INSERT INTO dashboards(page_id) VALUES(?)", pid);
   // Notebooks start with one sheet of the default paper (lib/notebook.ts).
   if (kind === "notebook") await createNotebook(pid);
-  // Workflows (#168): the workflow row and an empty draft (lib/workflows/store.ts).
-  if (kind === "workflow") await createWorkflowRecord(pid, workspace, user);
   return pid;
 }
 // The built-in first page of a personal workspace ("Willkommen bei Flowplan").

@@ -77,11 +77,9 @@ import * as pagesIdInk from "../pages/[id]/ink/handler";
 import * as pagesIdRecordings from "../pages/[id]/recordings/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
-import * as publicTemplatesIdFilesFileId from "../public-templates/[id]/files/[fileId]/handler";
 import * as related from "../related/handler";
 import * as scimV2Path from "../scim/v2/[...path]/handler";
 import * as setupRestore from "../setup/restore/handler";
-import * as shareTokenBoard from "../share/[token]/board/handler";
 import * as shareTokenFilesFileIdHtml from "../share/[token]/files/[fileId]/html/handler";
 import * as shareTokenFilesFileIdInk from "../share/[token]/files/[fileId]/ink/handler";
 import * as shareTokenFilesFileIdOffice from "../share/[token]/files/[fileId]/office/handler";
@@ -100,10 +98,6 @@ import * as ticketsToken from "../tickets/[token]/handler";
 import * as timeReports from "../time-reports/handler";
 import * as transcribePath from "../transcribe/[...path]/handler";
 import * as webhooksSlackId from "../webhooks/slack/[id]/handler";
-import * as whiteboardsIdComments from "../whiteboards/[id]/comments/handler";
-import * as whiteboardsIdFacilitation from "../whiteboards/[id]/facilitation/handler";
-import * as whiteboardsIdLinks from "../whiteboards/[id]/links/handler";
-import * as workflowHooksToken from "../workflow-hooks/[token]/handler";
 
 // Every handler ran as nodejs and dynamic (most said so, the others are
 // dynamic by their [params] and use the request); none sets more route
@@ -165,11 +159,9 @@ const routes = apiRoutes([
   ["pages/[id]/recordings", pagesIdRecordings],
   ["print/[token]", printToken],
   ["print", print],
-  ["public-templates/[id]/files/[fileId]", publicTemplatesIdFilesFileId],
   ["related", related],
   ["scim/v2/[...path]", scimV2Path],
   ["setup/restore", setupRestore],
-  ["share/[token]/board", shareTokenBoard],
   ["share/[token]/files/[fileId]/html", shareTokenFilesFileIdHtml],
   ["share/[token]/files/[fileId]/ink", shareTokenFilesFileIdInk],
   ["share/[token]/files/[fileId]/office", shareTokenFilesFileIdOffice],
@@ -188,10 +180,6 @@ const routes = apiRoutes([
   ["time-reports", timeReports],
   ["transcribe/[...path]", transcribePath],
   ["webhooks/slack/[id]", webhooksSlackId],
-  ["whiteboards/[id]/comments", whiteboardsIdComments],
-  ["whiteboards/[id]/facilitation", whiteboardsIdFacilitation],
-  ["whiteboards/[id]/links", whiteboardsIdLinks],
-  ["workflow-hooks/[token]", workflowHooksToken],
 ] as [string, RouteModule][]);
 
 type Context = { params: Promise<{ path: string[] }> };

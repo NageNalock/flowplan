@@ -1,4 +1,3 @@
-import { pageTaggedEvent } from "./workflows/hooks";
 // Tags and custom properties of pages (issue #70), server side: storage,
 // permissions, the commands, the search filter and the portable form that
 // templates, copies, archives and Markdown carry (lib/page-properties.ts has
@@ -409,10 +408,6 @@ async function setPageTags(user: Identity | null, page: Pick<Page, "id" | "works
   await forEachAsync(ids, async (tagId, i) =>
     await run("INSERT INTO page_tag_links(page_id,tag_id,position) VALUES(?,?,?) ON CONFLICT(page_id,tag_id) DO UPDATE SET position=excluded.position", page.id, tagId, i),
   );
-  // Workflows with a "tag added" trigger (lib/workflows/hooks.ts).
-  const added = ids.filter((tagId) => !had.has(tagId));
-  if (added.length)
-    await pageTaggedEvent(page.id, user?.id ?? null, await all<{ id: string; name: string }>(`SELECT id,name FROM page_tags WHERE id IN ${d().jsonValues()}`, JSON.stringify(added)));
   return ids;
 }
 export async function setPageValue(pageId: string, propertyId: string, value: unknown) {

@@ -45,7 +45,6 @@ import { ct } from "../content-locale";
 import { calloutIcon } from "../callout-types";
 import { codeBlockHtml, esc, fileRef, mimeOf, pageRef, withBlockId } from "./html";
 import { AText, propertyValue, type ABlock, type ADoc, type AFilter, type AWorkspace, type DeltaOp } from "./affine-read";
-import { affineBoard, edgelessExtras, noteDisplay } from "./affine-board";
 import { importReport, warningList, MAX_IMPORT_DEPTH, MAX_IMPORT_ROWS, maxImportPages, type ImportDatabase, type ImportFile, type ImportPage, type ImportTemplate, type ImportTree, type ReportKind } from "./types";
 import type { FrontmatterValue } from "../frontmatter";
 import type { Field, View } from "../types";
@@ -693,7 +692,7 @@ function databasesIn(blocks: ABlock[], depth = 0): ABlock[] {
 // nothing else but empty paragraphs.
 function onlyDatabase(root: ABlock): ABlock | null {
   const content = root.children
-    .filter((b) => b.flavour === "affine:note" && noteDisplay(b) !== "edgeless")
+    .filter((b) => b.flavour === "affine:note")
     .flatMap((n) => n.children)
     .filter((b) => !isEmpty(b));
   return content.length === 1 && content[0].flavour === "affine:database" ? content[0] : null;
@@ -871,8 +870,6 @@ export function parseAffine(ws: AWorkspace, fallbackTitle: string, options: Affi
     // Read now, let go after the document is converted.
     const docRoot = doc.load();
     const template = templateIds.has(doc.id);
-    if (docRoot && (edgelessExtras(docRoot) > 0 || ws.docProps.get(doc.id)?.primaryMode === "edgeless")) boardFor.add(doc.id);
-    if (template && boardFor.delete(doc.id)) warnings.add("Whiteboards von Vorlagen werden nicht übernommen.");
     const key = docKey(doc.id);
     current = template ? null : key;
     const title = titleOf(doc.id);
@@ -939,18 +936,8 @@ export function parseAffine(ws: AWorkspace, fallbackTitle: string, options: Affi
     };
     let html = "";
     if (docRoot) {
-      const notes = docRoot.children.filter((b) => b.flavour === "affine:note" && noteDisplay(b) !== "edgeless");
+      const notes = docRoot.children.filter((b) => b.flavour === "affine:note");
       html = notes.map((note) => renderBlocks(note.children, ctx)).join("");
-      // Databases in notes only on the canvas (#117): the whiteboard shows
-      // their text; the database (and its rows' documents) becomes a page
-      // below the document as any other.
-      if (!template)
-        for (const note of docRoot.children)
-          if (note.flavour === "affine:note" && noteDisplay(note) === "edgeless")
-            for (const block of databasesIn(note.children)) {
-              ctx.database(block);
-              canvasDatabases++;
-            }
     } else warnings.add("Ein Dokument ohne Inhalt wurde nur mit seinem Titel übernommen.");
     if (template) {
       const db = templateDb as Awaited<ReturnType<typeof convertDatabase>> | null;
@@ -964,22 +951,6 @@ export function parseAffine(ws: AWorkspace, fallbackTitle: string, options: Affi
         ...iconOf(`doc:${doc.id}`),
       });
       continue;
-    }
-    if (boardFor.has(doc.id) && docRoot) {
-      inText = false;
-      const board = affineBoard(doc.id, docRoot, {
-        blobs: ws.blobs,
-        pageRef: ownLink,
-        docTitle: titleOf,
-        plainText: (blocks) => blocksPlain(blocks, { title: titleOf }),
-      });
-      inText = true;
-      dropped += board.replaced;
-      if (board.replaced)
-        report.add("block", ct(`${board.replaced} Elemente auf dem Whiteboard nicht übernommen`, `${board.replaced} elements on the whiteboard not carried over`), boardKey(doc.id));
-      const name = `${title} – Whiteboard`.slice(0, 200);
-      html = `<p>${esc(ct("Whiteboard", "Whiteboard"))}: <a href="${esc(pageRef(boardKey(doc.id)))}">${esc(name)}</a></p>${html}`;
-      subpages.unshift({ key: boardKey(doc.id), parent: parent ?? ROOT, title: name, html: "", kind: "whiteboard", board });
     }
     pages.push({
       key,

@@ -13,8 +13,6 @@
 // attachments count against the workspace quota and a daily budget per
 // address, and a Message-ID is stored once.
 import { serverError } from "./request-context";
-import { pageCreatedEvent } from "./workflows/hooks";
-import { emitWorkflowEvent } from "./workflows/events";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -573,11 +571,6 @@ export async function receiveInboundMail(token: string, mail: InboundMail, now =
   const messageId = (mail.messageId || "").trim().slice(0, 500) || `sha256:${hash([from, mail.subject, mail.date?.toISOString() || "", mail.text, mail.html].join("\n"))}`;
   if (await one("SELECT 1 FROM inbound_messages WHERE address_id=? AND message_id=?", address.id, messageId)) return { status: "duplicate" };
   try {
-    const target = await one<{ kind: string }>("SELECT kind FROM pages WHERE id=?", address.page_id);
-    if (target?.kind === "workflow") {
-      const verdict: MailVerdict = via === "imap" || address.secret ? (mail.auth ?? "unknown") : "unknown";
-      return await transaction(async () => await workflowMail(address, mail, from, messageId, verdict, now));
-    }
     return await transaction(async () => await storeMail(address, mail, from, messageId, now));
   } catch (error) {
     if (error instanceof HttpError) await noteError(address.id, error.message);
@@ -679,7 +672,6 @@ async function storeMail(address: AddressRow, mail: InboundMail, from: string, m
     const safe = cleanHtml(html);
     await run("UPDATE documents SET html=?,state=?,updated_at=? WHERE page_id=?", safe, htmlState(safe), nowText(), owner);
     await emitWebhook(target.workspace_id, "page.created", { pageId: owner, title, parentId: target.id, source: "email" });
-    await pageCreatedEvent(owner, user.id);
   }
   await run(
     "INSERT INTO inbound_messages(address_id,message_id,page_id,row_id,received_at) VALUES(?,?,?,?,?)",
@@ -732,30 +724,8 @@ async function workflowMail(address: AddressRow, mail: InboundMail, from: string
     return { name: a.filename, size: a.data.length, mime: a.mime, file: fid, url: `/api/files/${fid}` };
   });
   const date = mail.date && mail.date.getTime() <= now ? mail.date : new Date(now);
-  await emitWorkflowEvent("mail.received", {
-    workspaceId: address.workspace_id,
-    scopeId: address.id,
-    payload: {
-      workflow: target.id,
-      mail: {
-        from,
-        to: mail.to.slice(0, 50),
-        subject: mail.subject.replace(/\s+/g, " ").trim().slice(0, 500),
-        text: (mail.text || "").slice(0, 50_000),
-        html: mail.html ? mailBodyHtml(mail.html, new Map()).slice(0, 100_000) : "",
-        date: date.toISOString(),
-        messageId,
-        attachments: files,
-        skipped,
-      },
-      authenticated: verdict,
-    },
-    dedupeKey: `mail:${address.id}:${messageId}`.slice(0, 600),
-  });
-  await run("INSERT INTO inbound_messages(address_id,message_id,page_id,row_id,received_at) VALUES(?,?,?,?,?)", address.id, messageId, target.id, null, now);
-  await run("UPDATE inbound_addresses SET last_received_at=?,last_error=NULL,received=received+1 WHERE id=?", now, address.id);
-  await audit(address.created_by, "inbound.received", address.id, `${from} → workflow ${target.id} (${verdict})`);
-  return { status: "stored", pageId: target.id, files: files.length, skipped };
+  void date;
+  throw new HttpError(404, "Workflows sind deaktiviert.");
 }
 
 /* ---------- IMAP ---------- */

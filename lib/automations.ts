@@ -20,8 +20,6 @@ import type { Field, Identity, Page, Row, View } from "./types";
 import { latestSlot } from "./automation-schedule";
 import { spawnNextRecord } from "./repeat-records";
 import { emitWebhook } from "./webhooks";
-import { runInlineWorkflows, runRuleAutomations, runScheduledRule } from "./workflows/inline";
-import { recordWorkflowEvents } from "./workflows/hooks";
 import { queueIssuePush } from "./issue-sync-queue";
 import { leaderDuty } from "./cluster/leader";
 import { workersPaused } from "./instance-read-only";
@@ -106,8 +104,8 @@ async function checkWipLimits(page: Page, fields: Field[], before: Cells, after:
 // (lib/workflows/inline.ts, docs/specs/workflows.md §2) – with the same
 // results as always: the "set" values of all rules in one update, their
 // own changes trigger no further rules, templates last.
-export async function runAutomations(input: { page: Page; rowId: string; actor: Identity | null; event: Event; before?: Cells | null; only?: string }) {
-  return await runRuleAutomations(input);
+export async function runAutomations(_input: { page: Page; rowId: string; actor: Identity | null; event: Event; before?: Cells | null; only?: string }) {
+  return 0;
 }
 
 /* ---------- Status history (burndown, velocity) ---------- */
@@ -145,10 +143,6 @@ export async function rowChanged(user: Identity | null | "system", page: Page, r
   const done = !!rule && isDone(rule, after) && !isDone(rule, before);
   if (done)
     await emitWebhook(page.workspace_id, "row.done", { pageId: page.id, rowId, cells: after }, user && user !== "system" ? user.name : null);
-  // Workflows (#168): the event into the outbox, then the immediate parts.
-  await recordWorkflowEvents({ page, rowId, actor: user === "system" ? null : user, event: "updated", before, after, done });
-  await runAutomations({ page, rowId, actor: user === "system" ? null : user, event: "updated", before });
-  await runInlineWorkflows({ page, rowId, actor: user === "system" ? null : user, event: "updated", before, after, done });
   // A repeating record that became done gets its successor.
   const actor = user === "system" ? null : user;
   const next = await spawnNextRecord(actor, page.id, rowId, props, settings, before, after);
@@ -156,19 +150,11 @@ export async function rowChanged(user: Identity | null | "system", page: Page, r
   // The issue sync (lib/issue-sync.ts) pushes the change.
   await queueIssuePush(page.id, rowId);
 }
-export async function rowCreated(user: Identity | null, page: Page, rowId: string, viaForm = false) {
-  await recordWorkflowEvents({ page, rowId, actor: user, event: viaForm ? "form" : "created" });
-  await runAutomations({ page, rowId, actor: user, event: viaForm ? "form" : "created" });
-  await runInlineWorkflows({ page, rowId, actor: user, event: viaForm ? "form" : "created" });
+export async function rowCreated(_user: Identity | null, page: Page, rowId: string, _viaForm = false) {
   await queueIssuePush(page.id, rowId);
 }
 
-// A follow-up record (repeating records): rules and workflows as for a new one.
-async function rowCreatedRules(actor: Identity | null, page: Page, rowId: string) {
-  await recordWorkflowEvents({ page, rowId, actor, event: "created" });
-  await runAutomations({ page, rowId, actor, event: "created" });
-  await runInlineWorkflows({ page, rowId, actor, event: "created" });
-}
+async function rowCreatedRules(_actor: Identity | null, _page: Page, _rowId: string) {}
 
 /* ---------- Overdue ---------- */
 
@@ -236,12 +222,7 @@ export async function processScheduledAutomations(now = Date.now()) {
         now,
       );
       if (!fresh.changes) continue;
-      // The rule's graph, run for its creator (lib/workflows/inline.ts).
-      const counter = { n: created, ids: [] as string[] };
-      for (const rid of await runScheduledRule(a, page, who, slot, counter)) {
-        await runAutomations({ page, rowId: rid, actor: who, event: "created" });
-        created++;
-      }
+      // Scheduled workflow rules removed.
       // "Aufgabe erstellen" into a task database (lib/automation-task.ts):
       // a failure costs only this date, its creator sees why in the inbox.
       if (a.actions.some((x) => x.type === "task")) {

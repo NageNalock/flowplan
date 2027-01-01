@@ -7,7 +7,6 @@ import { all, databaseBytes, lockFor, one, run } from "./db";
 import { HttpError } from "./auth";
 import { retentionDays } from "./version-history";
 import { instanceSettings } from "./instance-settings";
-import { demoCounts } from "./demo";
 import { securityCounters } from "./security-events";
 import { runtimeMetricLines, runtimeMetricsOn } from "./runtime-metrics";
 import { clusterMode, instanceId } from "./cluster/config";
@@ -105,7 +104,6 @@ export async function instanceMetrics(options: { shared?: boolean } = {}) {
   const shared = options.shared ?? true;
   const count = async (sql: string, ...args: (string | number)[]) =>
     shared ? Number((await one<{ n: number }>(sql, ...args))?.n || 0) : 0;
-  const demos = await demoCounts();
   return {
     databaseBytes: shared ? await databaseBytes() : 0,
     uploadBytes:
@@ -130,8 +128,8 @@ export async function instanceMetrics(options: { shared?: boolean } = {}) {
     ),
     searchBacklog: await count("SELECT COUNT(*) n FROM search_dirty"),
     reminders: await count("SELECT COUNT(*) n FROM date_reminders"),
-    demosActive: demos.active,
-    demosStarted: demos.started,
+    demosActive: 0,
+    demosStarted: 0,
     retentionDays: await retentionDays(),
     defaultQuotaMb: await defaultQuotaMb(),
     uptimeSeconds: Math.round(process.uptime()),

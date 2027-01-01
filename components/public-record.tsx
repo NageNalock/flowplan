@@ -19,7 +19,6 @@ import { computedCells } from "@/lib/database";
 import { displayText } from "@/lib/field-format";
 import { isFormattedText } from "@/lib/inline-markdown";
 import { fileIdOf, fileUrls } from "@/lib/file-cells";
-import { publicPluginIds } from "@/lib/plugins";
 import { cleanHtml } from "@/lib/document-server";
 import { workspaceLook } from "@/lib/workspace-fonts";
 import { one } from "@/lib/db";
@@ -82,7 +81,7 @@ export async function renderPublicRecord(scope: RecordScope) {
       ))}
     </nav>
   );
-  const shownPlugins = await publicPluginIds(page.workspace_id);
+  const shownPlugins = new Set<string>();
   const withPlugins = (value: string) =>
     value.includes("data-plugin")
       ? cleanHtml(value, (tagName, attribs) => {

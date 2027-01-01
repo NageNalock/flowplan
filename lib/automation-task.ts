@@ -34,7 +34,6 @@ import { mapPlaceholders } from "./record-placeholders";
 import { appendTask, taskItemJson } from "./task-append";
 import { rewriteSchema } from "./document-rewrite";
 import { flushRelationChanges } from "./relation-sync";
-import { runnerIdentity } from "./workflows/runner";
 import type { Field, Identity, Page, Row } from "./types";
 
 // lib/api.ts lazily (it imports nearly everything; see lib/workflows/nodes/records.ts).
@@ -71,7 +70,8 @@ export async function runTaskActions(input: TaskRun): Promise<number> {
   if (!actions.length) return 0;
   // A record made by a rule's task: no further tasks from its rules.
   if ((taskDepth.getStore() ?? 0) > 0) return 0;
-  const owner = await runnerIdentity(rule.createdBy);
+  const row = rule.createdBy ? await one<{ id: string; name: string; email: string | null }>("SELECT id,name,email FROM users WHERE id=?", rule.createdBy) : null;
+  const owner: Identity | null = row ? ({ id: row.id, name: row.name, email: row.email || "", groups: [], isAdmin: false, disabled: 0, created_at: "" } as unknown as Identity) : null;
   if (!owner) throw fail(rule, "die Person, die die Regel eingerichtet hat, gibt es nicht mehr.", 409);
   const raw = input.rowId ? await one<Row & { cells: string }>("SELECT * FROM rows WHERE id=? AND page_id=?", input.rowId, input.page.id) : undefined;
   if (input.rowId && !raw) return 0;

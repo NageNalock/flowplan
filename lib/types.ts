@@ -391,8 +391,6 @@ export type Bootstrap = {
   commentMargin?: boolean;
   // "Erledigte Aufgaben durchstreichen" (#458, lib/done-strike-pref.ts).
   strikeDoneTasks?: boolean;
-  // "Whiteboard-Fläche" (#399, lib/whiteboard-canvas-pref.ts).
-  whiteboardCanvas?: import("./whiteboard-canvas-pref").WhiteboardCanvasPref;
   // "Ton bei neuen Benachrichtigungen" (#401, lib/notification-sound.ts).
   notificationSound?: import("./notification-sound").NotificationSound;
   // "Beim Öffnen auf dem Handy" (lib/start-screen.ts).
@@ -484,8 +482,6 @@ export type Bootstrap = {
     mail?: boolean;
     // Legal notice and privacy policy of the operator (IMPRINT_URL, PRIVACY_URL).
     legal?: { imprint?: string; privacy?: string };
-    // The Flowplan Marketplace (lib/marketplace-config.ts); null: switched off.
-    marketplace?: import("./marketplace-config").MarketplaceClientConfig | null;
     // Settings → Über Flowplan (lib/about.ts); `update` only for administrators.
     about?: import("./about").AboutInfo & { diagnostics?: import("./diagnostics-text").BackendDiagnostics; update?: import("./update-check").UpdateStatus | null };
   };

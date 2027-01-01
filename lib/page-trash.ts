@@ -30,8 +30,5 @@ export async function trashPageTree(user: Identity, pageId: string, deletedAt = 
     await revokeRecordSharesOfPage(child);
     await run("UPDATE pages SET deleted_at=?,public_token=NULL WHERE id=?", deletedAt, child);
   }
-  // Workflow pages in the trash behave as paused (#168).
-  const { trashWorkflows } = await import("./workflows/store");
-  await trashWorkflows(subtree, user.id);
   return subtree;
 }

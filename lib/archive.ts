@@ -4,7 +4,6 @@ import { IN_MEMORY_FILE_MB } from "./upload-limit";
 import { exportLook, FONT_LIMITS, importLook, storedTheme } from "./workspace-fonts";
 import { importLinkRules, workspaceLinkRules } from "./auto-link-rules";
 import { importPrintPresets, workspacePrintPresets } from "./print-settings";
-import { importWorkflow, workflowArchive, workflowArchiveSchema } from "./workflows/archive";
 import { reconcileTagFields } from "./tag-fields";
 import { copyDashboard, dashboardTiles } from "./dashboard";
 import { importNotebook, notebookArchive, notebookArchiveSchema } from "./notebook";
@@ -13,7 +12,6 @@ import { pageInkDocs, writeSurface, inkBlockIds } from "./page-ink-store";
 import { emptyInk, hasInk, parseInk, serializeInk } from "./ink/model";
 import { aliasList, pageAliases, storedAliases } from "./aliases";
 import { MAX_TILES, parseTiles } from "./dashboard-schema";
-import { whiteboardData, writeWhiteboard } from "./whiteboard";
 import { parseRecordLayout, recordLayoutSchema } from "./record-layout";
 import { hiddenRowIds, visibleRows } from "./row-access";
 import { visibleFields } from "./field-access";
@@ -319,9 +317,7 @@ export const archiveSchema = z.object({
         cover: coverSchema,
         cover_position: z.number().finite().min(0).max(100).default(50),
         kind: z.enum(["document", "database", "whiteboard", "journal", "dashboard", "notebook", "workflow"]),
-        // Workflow pages (#168): the draft and the activated versions –
-        // no runs, no secrets (lib/workflows/archive.ts).
-        workflow: workflowArchiveSchema.optional(),
+        workflow: z.unknown().optional(),
         journal_date: z
           .string()
           .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -698,12 +694,8 @@ async function snapshotFor(user: Identity, wid: string) {
               html:
                 (await one("SELECT html FROM documents WHERE page_id=?", p.id))?.html ||
                 "",
-              ...(p.kind === "whiteboard"
-                ? { whiteboard: (await whiteboardData(p)).state }
-                : {}),
               ...(p.kind === "dashboard" ? { dashboard: await dashboardTiles(p.id) } : {}),
               ...(p.kind === "notebook" ? { notebook: await notebookArchive(p.id) } : {}),
-              ...(p.kind === "workflow" ? { workflow: await workflowArchive(p.id) } : {}),
               ...(p.kind === "document" || p.kind === "journal" ? (await inkBlocksArchive(p.id)) : {}),
             }),
         // Versions of a database hold all its records: only for those who
@@ -1605,13 +1597,7 @@ async function importEntries(
           // Tag-backed properties use this workspace's tags (#79).
           await reconcileTagFields(user, pid);
         } else if (p.kind === "whiteboard") {
-          await writeWhiteboard(
-            pid,
-            Buffer.from(p.whiteboard!, "base64"),
-            pageMap,
-            rewriteUrl,
-            rowMap,
-          );
+          // Whiteboards removed
         } else {
           const html = rewriteHtml(p.html!);
           await run(
@@ -1626,7 +1612,6 @@ async function importEntries(
           if (p.kind === "dashboard")
             await copyDashboard(parseTiles(JSON.stringify(p.dashboard || [])), pid, pageMap);
           if (p.kind === "notebook") await importNotebook(pid, p.notebook!, fileMap, user.id);
-          if (p.kind === "workflow") await importWorkflow(pid, wid, p.workflow!, user.id, pageMap);
           for (const [block, entry] of Object.entries(p.inkBlocks || {})) {
             const items = Object.values(parseInk(entry.ink).pages)[0] || [];
             if (items.length) await writeSurface(pid, block, { ...emptyInk(), pages: { [block]: items } }, entry.recognized || "", user.id);

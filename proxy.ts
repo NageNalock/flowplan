@@ -65,16 +65,8 @@ export function editorFrameOrigins(_path: string): string[] {
 // host → custom domain state, and the origins of block extensions.
 const CACHE_MS = 10_000;
 const hostCache = new Map<string, { at: number; state: HostState }>();
-let pluginOriginCache: { at: number; origins: string[] } | null = null;
-async function pluginOrigins() {
-  if (pluginOriginCache && Date.now() - pluginOriginCache.at < CACHE_MS) return pluginOriginCache.origins;
-  let origins: string[] = [];
-  try {
-    const { pluginFrameOrigins } = await import("./lib/plugin-origins");
-    origins = await pluginFrameOrigins();
-  } catch {}
-  pluginOriginCache = { at: Date.now(), origins };
-  return origins;
+async function pluginOrigins(): Promise<string[]> {
+  return [];
 }
 // Host names that may be custom domains: not the instance's own, not an IP
 // address or a name without a dot.

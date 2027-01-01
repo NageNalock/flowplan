@@ -135,15 +135,7 @@ export async function notificationAction(user: Identity, input: unknown, device?
     else result = { due: await postpone(user, target, body.today) };
   } else if (body.action === "reply") await reply(user, notification, body.text);
   else if (body.action === "approve" || body.action === "reject") {
-    if (!device) throw new HttpError(403, ct("Freigaben aus der App nur mit dem Gerät.", "Approvals from the app only with the device."));
-    const approvalId = await approvalOf(notification, body.approvalId);
-    const { decideApprovalOnDevice } = await import("./workflows/actions");
-    const decided = await decideApprovalOnDevice(user, device, {
-      approvalId,
-      decision: body.action === "approve" ? "approved" : "rejected",
-      confirmation: body.action === "approve" ? body.confirmation : undefined,
-    });
-    result = { decision: decided.decision, ...("already" in decided ? { already: true } : {}) };
+    throw new HttpError(404, ct("Nicht verfügbar.", "Not available."));
   }
   // Whatever the button did, the notification has been dealt with.
   await run("UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=?", nowText(), notification.id, user.id);

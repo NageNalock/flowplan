@@ -1,16 +1,12 @@
 "use client";
 import { useT } from "./i18n";
 import { useEffect, useRef } from "react";
-import { createRoot } from "react-dom/client";
-import { WhiteboardEmbedView } from "./whiteboard/embed";
 import { revealSpoiler } from "./link-preview";
 import { mountDiagram } from "@/lib/mermaid-render";
 import { renderMathInto } from "@/lib/math-render-lazy";
 import { enhanceCodeBlock } from "./code-block-static";
 import { tr } from "@/lib/locale-tag";
 import { finishDocumentHtml, wrapTables } from "@/lib/document-html";
-import { mountPluginBlock } from "./plugin-block";
-import { mountWorkflowButton } from "./workflow-button";
 import { decorateLinkIcons, setLinkTargetPages } from "./page-link-icons-store";
 import { decorateIssueStates, issueStateLabel } from "./issue-links-store";
 // Callers provide server-sanitized HTML. Generated math is never stored as document content.
@@ -123,21 +119,6 @@ export function ReadOnlyDocument({
         });
       });
     }
-    // Embedded whiteboards show their live preview.
-    const boards = Array.from(
-      root.querySelectorAll<HTMLElement>("[data-whiteboard]"),
-    ).flatMap((el) => {
-      const id = el.getAttribute("data-whiteboard") || "";
-      if (!/^[0-9a-f-]{36}$/i.test(id)) return [];
-      const board = createRoot(el);
-      board.render(
-        <WhiteboardEmbedView
-          pageId={id}
-          height={Number(el.getAttribute("data-whiteboard-height")) || 360}
-        />,
-      );
-      return [board];
-    });
     // Drawing blocks not drawn on the server yet (the app's read-only
     // views): their picture, from the page's ink or through the link.
     const drawings = Array.from(root.querySelectorAll<HTMLElement>("div[data-ink-block]:not(.ink-block-static)"));
@@ -178,34 +159,13 @@ export function ReadOnlyDocument({
           } catch {}
         }
       })();
-    // Blocks of block extensions, read-only (components/plugin-block.ts).
-    const pluginHandles = Array.from(root.querySelectorAll<HTMLElement>("[data-plugin]")).map((element) =>
-      mountPluginBlock(element, {
-        pluginId: element.dataset.plugin || "",
-        blockType: element.dataset.pluginType || "",
-        label: element.dataset.pluginLabel || "",
-        data: element.dataset.pluginData || "null",
-        editable: false,
-        shareToken,
-        pageId,
-        title: () => title,
-      }),
-    );
-    // Workflow buttons (#168): pressable in reading mode too, never on share links.
-    const workflowHandles = Array.from(root.querySelectorAll<HTMLElement>("[data-workflow-button]")).map((element) =>
-      mountWorkflowButton(element, { workflow: element.dataset.workflowButton || "", label: element.dataset.label || "", hostPageId: pageId, editable: false, shareToken }),
-    );
     return () => {
       undecorate();
       undecorateIssues();
-      pluginHandles.forEach((handle) => handle.destroy());
-      workflowHandles.forEach((handle) => handle.destroy());
       codeHandles.forEach((stop) => stop());
       diagrams.forEach((cancel) => cancel());
       unmounted = true;
       metricHandles.forEach((handle) => handle.destroy());
-      // Unmount after React finishes this commit.
-      setTimeout(() => boards.forEach((board) => board.unmount()));
     };
   }, [html, shareToken, pageId, title, captionNumbers, linkPages]);
   return (

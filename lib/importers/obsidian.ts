@@ -27,7 +27,6 @@ import { nameKey } from "../zip-names";
 import { importIcon } from "./write";
 import { zipText, type ZipData } from "../zip-file";
 import { importReport, isoDate, warningList, zipImportFile, type ImportFile, type ImportPage, type ImportTemplate, type ImportTree } from "./types";
-import { CANVAS, canvasBoard, readCanvas, type CanvasJson } from "./obsidian-canvas";
 import { specialNotes, templateVariables, vaultConfig } from "./obsidian-daily";
 import { countNoteEmbeds, embedTranscluder } from "./obsidian-embeds";
 
@@ -279,15 +278,8 @@ export function parseObsidian(entries: Map<string, ZipData>, name = "Obsidian", 
   const notesByName = byName(notes, (p) => posix.basename(p).replace(NOTE, ""));
   const filesByPath = new Map(attachments.map((p) => [lower(p), p]));
   const filesByName = byName(attachments, (p) => posix.basename(p));
-  // Canvases (#667) become whiteboards, found by path or name like notes;
-  // one that is no JSON Canvas is left out and reported.
-  const canvases = new Map<string, CanvasJson>();
-  for (const p of paths.filter((p) => CANVAS.test(p))) {
-    const canvas = readCanvas(zipBytes(entries.get(p)!));
-    if ("error" in canvas) report.add("other", `${canvas.error}: ${p.slice(0, 200)}`);
-    else canvases.set(p, canvas);
-  }
-  const canvasesByPath = new Map([...canvases.keys()].map((p) => [lower(p), p]));
+  const canvases = new Map<string, never>();
+  const canvasesByPath = new Map<string, string>();
   const canvasesByName = byName([...canvases.keys()], (p) => posix.basename(p));
   const files = new Map<string, ImportFile>();
   const useFile = (path: string) => {
@@ -450,24 +442,7 @@ export function parseObsidian(entries: Map<string, ZipData>, name = "Obsidian", 
     }
     pages.push({ key: path, parent, title, html, ...meta, tags: noteTags(data, body), aliases: frontmatterAliases(data), properties: data, ...(journalDate ? { journalDate } : {}) });
   }
-  for (const [path, canvas] of canvases) {
-    const { board, problems } = canvasBoard(canvas, {
-      // Notes and canvases only: lookup() takes other files along.
-      page: (target) => ((NOTE.test(target) || CANVAS.test(target)) && lookup(path)(target)?.href) || null,
-      file: (target) => {
-        const clean = lower(target.replace(/\\/g, "/").replace(/^\.?\//, ""));
-        const file = filesByPath.get(clean) || closestPath(path, filesByName.get(posix.basename(clean)));
-        const data = file ? entries.get(file) : undefined;
-        // Images on a board are read whole; a lazy entry larger than any
-        // board image could be is not read at all.
-        if (!file || !data || (!Buffer.isBuffer(data) && data.size > CANVAS_IMAGE_READ_MAX)) return null;
-        return { name: file, data: zipBytes(data) };
-      },
-    });
-    for (const problem of problems) report.add(problem.kind, problem.detail, path);
-    pages.push({ key: path, parent: folderKey(posix.dirname(path)), title: posix.basename(path).replace(CANVAS, "").normalize("NFC"), html: "", kind: "whiteboard", board });
-  }
-  if (!notes.length && !canvases.size) warnings.add("Keine Notizen (.md) gefunden.");
+  if (!notes.length) warnings.add("Keine Notizen (.md) gefunden.");
   if (embeds?.fallbacks) warnings.add("Einige eingebettete Notizen bleiben Links (Schleife, mehr als drei Ebenen oder zu viel Inhalt).");
   // Obsidian Bases have no counterpart (#671).
   for (const path of paths.filter((p) => /\.base$/i.test(p))) {

@@ -430,32 +430,5 @@ async function modulesForExistingAccounts() {
 // environment or an administrator decided already; new instances have no
 // workflows and keep the default.
 async function keepDynamicMailForExistingWorkflows() {
-  if ((process.env.FLOWPLAN_WORKFLOW_EXTERNAL_MAIL_DYNAMIC || "").trim()) return;
-  if (!(await tableColumns("workflow_versions")).length) return;
-  const { storedWorkflowLimits } = await import("./workflows/limits");
-  const { mailsDynamically } = await import("./workflows/provenance");
-  const stored = await storedWorkflowLimits();
-  const decided = (stored as Record<string, unknown>).externalMailDynamic;
-  if (decided !== undefined && decided !== null) return;
-  const versions = await all<{ page_id: string; graph: string }>(
-    "SELECT w.page_id,v.graph FROM workflows w JOIN workflow_versions v ON v.id=w.active_version_id JOIN pages p ON p.id=w.page_id WHERE w.status<>'draft' AND p.deleted_at IS NULL ORDER BY w.page_id",
-  );
-  const workflows = versions
-    .filter((v) => {
-      try {
-        return mailsDynamically(JSON.parse(v.graph));
-      } catch {
-        return false;
-      }
-    })
-    .map((v) => v.page_id);
-  if (!workflows.length) return;
-  await run(
-    "INSERT INTO instance_settings(key,value) VALUES('workflowLimits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    JSON.stringify({ ...stored, externalMailDynamic: true }),
-  );
-  await run(
-    "INSERT INTO instance_settings(key,value) VALUES('workflowMailMigration',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    JSON.stringify({ at: Date.now(), workflows: workflows.slice(0, 200) }),
-  );
+  // Workflows removed in slim build.
 }

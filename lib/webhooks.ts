@@ -51,7 +51,6 @@ import {
 import { buildNotice, dueItems, localClock, recordUrl } from "./notification-events";
 import type { Identity, Page, User } from "./types";
 import { mapAsync } from "./each-async";
-import { mentionEvent } from "./workflows/hooks";
 import { workersPaused } from "./instance-read-only";
 import { ensureCatalog } from "./i18n-catalogs-server";
 
@@ -424,8 +423,6 @@ export async function emitWebhook(
 export async function mentionWebhook(workspaceId: string, pageId: string, rowId: string | null, userId: string, actor: string, actorId?: string) {
   const name = (await one<{ name: string }>("SELECT name FROM users WHERE id=?", userId))?.name || "";
   await emitWebhook(workspaceId, "mention", { pageId, rowId, userId, text: name }, actor);
-  // Workflows with a mention trigger (lib/workflows/hooks.ts).
-  await mentionEvent(pageId, rowId, userId, actorId);
 }
 
 type Delivery = HookRow & { delivery_id: string; body: string; attempts: number };

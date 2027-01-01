@@ -1,7 +1,5 @@
-import { copyWorkflow } from "./workflows/store";
 import { reconcileTagFields } from "./tag-fields";
 import { ct } from "./content-locale";
-import { copyWhiteboard } from "./whiteboard";
 import { visibleRows } from "./row-access";
 import { mapFileCell } from "./file-cells";
 import { quotaCheckpoint } from "./instance-ops";
@@ -253,12 +251,7 @@ export async function duplicatePages(
           owner.id,
         );
       }
-      if (p.kind === "workflow") {
-        // The draft as a draft, never active (lib/workflows/store.ts).
-        await copyWorkflow(p.id, target, workspaceId, owner.id);
-      } else if (p.kind === "whiteboard") {
-        await copyWhiteboard(p.id, target, pageIds, rewrite);
-      } else if (p.kind === "dashboard") {
+      if (p.kind === "dashboard") {
         await copyDashboard(await dashboardTiles(p.id), target, pageIds);
         // Tile titles and texts for search, as saved with the tiles.
         await run("UPDATE documents SET html=(SELECT html FROM documents WHERE page_id=?) WHERE page_id=?", p.id, target);

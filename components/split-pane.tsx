@@ -39,7 +39,6 @@ const DatabaseView = dynamic(() => loadView(() => import("./database-view")), { 
 const DashboardView = dynamic(() => loadView(() => import("./dashboard-view")), { ssr: false });
 const NotebookView = dynamic(() => loadView(() => import("./notebook/notebook-view")), { ssr: false, loading: () => <PageSkeleton compact /> });
 const CoverPicker = dynamic(() => loadView(() => import("./cover-picker").then((m) => ({ default: m.CoverPicker }))), { ssr: false });
-const Whiteboard = dynamic(() => loadView(() => import("./whiteboard/whiteboard")), { ssr: false, loading: () => <PageSkeleton compact /> });
 
 type PaneData = DatabaseData & {
   page: Page;
@@ -308,26 +307,7 @@ export function SplitPane({
         />
       </>
     );
-  } else if (data.page.kind === "whiteboard" && data.whiteboard)
-    body = (
-      <Whiteboard
-        key={`${data.page.id}-${data.whiteboard.generation}`}
-        pageId={data.page.id}
-        state={data.whiteboard.state}
-        generation={data.whiteboard.generation}
-        editable={editable}
-        pages={pages.map((p) => ({ id: p.id, title: p.title, icon: p.icon, kind: p.kind, journal_date: p.journal_date, aliases: p.aliases }))}
-        members={members}
-        workspaceId={data.page.workspace_id}
-        onReload={reload}
-        onError={onError}
-        onOpenPage={onOpenPage}
-        userId={userId}
-        userName={userName}
-        demo={demo}
-      />
-    );
-  else if (data.page.kind === "dashboard" && data.dashboard)
+  } else if (data.page.kind === "dashboard" && data.dashboard)
     body = (
       <DashboardView
         key={data.page.id}

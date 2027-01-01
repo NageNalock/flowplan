@@ -15,7 +15,6 @@ import { setUserMotion, userMotion } from "./user-motion";
 import { setUserFullWidthPages, userFullWidthPages } from "./user-page-width";
 import { setUserCommentMargin, userCommentMargin } from "./user-comment-margin";
 import { setUserStrikeDoneTasks, userStrikeDoneTasks } from "./user-done-strike";
-import { setUserWhiteboardCanvas, userWhiteboardCanvas } from "./user-whiteboard-canvas";
 import { setUserFont, userFont } from "./user-font";
 import { setUserHiddenSidebarTools, userHiddenSidebarTools } from "./user-sidebar-tools";
 import { setUserNotificationSound, userNotificationSound } from "./user-notification-sound";
@@ -34,7 +33,6 @@ import { patchStillApplies } from "./row-patch";
 import { bannersFor } from "./instance-banners";
 import type { TransactionHook } from "./idempotency";
 import { teamReply } from "./service-desk";
-import { deletePlugin, updatePlugin } from "./plugins";
 import { addDomain, removeDomain, savePublicationTheme } from "./custom-domains";
 import { afterEncryptedPageCreate, e2eeCommand, encryptedPageData, guardEncryptedCommand, isEncryptedPage, makeSpaceEncrypted, requirePlaintext } from "./e2ee-server";
 import { emergencyCommand } from "./emergency-access";
@@ -79,11 +77,6 @@ import { restoreBlock } from "./restore-block";
 import { saveSurvey } from "./survey-server";
 import { transferRows } from "./row-transfer";
 import { clientSettings, databaseSettings, updateDatabaseSettings } from "./database-settings";
-import {
-  restoreWhiteboardSnapshot,
-  syncWhiteboard,
-  whiteboardData,
-} from "./whiteboard";
 import { journalDate, openJournalDay, rollJournal, rollJournals } from "./journal";
 import { journalDayLink, journalZone, pageCounts, removeEmptyJournalDays } from "./journal-days";
 import { OFFLINE_JOURNAL_MAX, offlineEntryHasText } from "./journal-offline";
@@ -137,7 +130,6 @@ import {
 import { setCompletedMine } from "./journal-completed";
 import { templateFromSaved } from "./journal-saved-template";
 import { transferPages } from "./page-transfer";
-import { demoAllows } from "./demo";
 import { adminResetLink, isLocalAccount, setLocalAdmin } from "./local-auth";
 import { adminCreateAccount, adminResendWelcome } from "./account-create";
 import { adminChangeEmail } from "./email-change";
@@ -173,7 +165,6 @@ import { rewriteFormulaReferences } from "./formula";
 import { validateCalculations } from "./database-summary";
 import { spaceColorSchema, spaceIconSchema } from "./space-appearance";
 import { mutateLinkedDatabase } from "./linked-databases";
-import { notesToRecords } from "./whiteboard-to-records";
 import { tasksToDatabase, undoTasksToDatabase } from "./tasks-to-database";
 import {
   manageSpace,
@@ -217,7 +208,6 @@ import { captureTemplateFiles } from "./template-files";
 import { detachOccurrence } from "./recurrence-detach";
 import { instanceSettings, saveInstanceSettings } from "./instance-settings";
 import { starterSettingsInput } from "./starter-content";
-import { marketplaceConfig } from "./marketplace-config";
 import { incidentThreshold, notificationPrefs, resetNotificationPrefs, setEmailForAll, setNotificationPref } from "./notification-prefs";
 import { setWeeklyDigest, weeklyDigestPrefs } from "./weekly-digest";
 import { saveShortcuts, userShortcuts } from "./user-shortcuts";
@@ -481,8 +471,6 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     commentMargin: await userCommentMargin(user.id),
     // "Erledigte Aufgaben durchstreichen" (#458, lib/done-strike-pref.ts).
     strikeDoneTasks: await userStrikeDoneTasks(user.id),
-    // "Whiteboard-Fläche: folgt dem Farbschema / immer hell" (#399, lib/whiteboard-canvas-pref.ts).
-    whiteboardCanvas: await userWhiteboardCanvas(user.id),
     // "Ton bei neuen Benachrichtigungen" (#401, lib/notification-sound.ts).
     notificationSound: await userNotificationSound(user.id),
     // "Beim Öffnen auf dem Handy" (lib/start-screen.ts).
@@ -555,8 +543,6 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
       transcription: transcriptionEnabled() && !user.demo,
       mail: !!mailConfig(),
       legal: legalLinks(),
-      // The marketplace's origin and this version (lib/marketplace-config.ts); null: off.
-      marketplace: await marketplaceConfig(),
       // Settings → Über Flowplan; a newer release for administrators.
       // `diagnostics`: the backend part of "Für Bug-Report kopieren" (#630,
       // lib/diagnostics.ts), with the instance details for administrators.
@@ -777,22 +763,6 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
       dashboard: await dashboardData(user, p, role),
       html: "",
     };
-  // Workflow pages (#168): their state, draft and check (lib/workflows/store.ts);
-  // never for guests, never shared or published.
-  if (p.kind === "workflow")
-    return {
-      page: p,
-      images: [],
-      publication: null,
-      shareLinks: [],
-      role,
-      comments,
-      snapshots,
-      present,
-      backlinks,
-      workflow: await workflowState(user, pid),
-      html: "",
-    };
   if (p.kind === "notebook")
     return {
       page: p,
@@ -806,23 +776,6 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
       backlinks,
       notebook: await notebookData(user, p),
       html: "",
-    };
-  if (p.kind === "whiteboard")
-    return {
-      page: p,
-      images: await pageImages(pid),
-      publication: await publicationSettings(pid),
-      shareLinks: role === "viewer" ? [] : (await listShareLinks(user, pid)),
-      role,
-      comments,
-      snapshots,
-      present,
-      backlinks,
-      whiteboard: await whiteboardData(p),
-      // Texts on the board, for search and previews.
-      html: String(
-        (await one("SELECT html FROM documents WHERE page_id=?", pid))?.html || "",
-      ),
     };
   let doc = await one<{ state: Uint8Array | null; html: string; generation: string }>(
     "SELECT * FROM documents WHERE page_id=?",
@@ -1022,11 +975,8 @@ async function runCommand(
     (action.startsWith("admin.") || action.startsWith("token.") || action.startsWith("ai.") || action.startsWith("emergency.") || action.startsWith("deadman."))
   )
     throw new HttpError(403, "Mit einem API-Token nicht erlaubt.");
-  if (user.demo && !demoAllows(action, b))
-    throw new HttpError(
-      403,
-      "In der Demo nicht verfügbar. Registriere dich, um das zu nutzen.",
-    );
+  if (user.demo)
+    throw new HttpError(403, "In der Demo nicht verfügbar.");
   // Features switched off for the instance (#386, lib/instance-modules.ts):
   // their commands are refused, whoever sends them.
   await refuseOffCommand(action);
@@ -1233,10 +1183,6 @@ async function runCommand(
       // Done tasks struck through or only ticked (#458, lib/done-strike-pref.ts).
       case "profile.strikeDoneTasks":
         result = await setUserStrikeDoneTasks(user, b.strikeDoneTasks);
-        break;
-      // The whiteboard canvas dark in dark mode or always light (#399, lib/whiteboard-canvas-pref.ts).
-      case "profile.whiteboardCanvas":
-        result = await setUserWhiteboardCanvas(user, b.whiteboardCanvas);
         break;
       // The sound for new notifications in the open app, or none (#401, lib/notification-sound.ts).
       case "profile.notificationSound":
@@ -1791,9 +1737,6 @@ async function runCommand(
           z
             .enum(["document", "database", "whiteboard", "journal", "dashboard", "notebook", "workflow"])
             .parse(b.kind || "document");
-        // Workflows (#168): not when switched off on the instance; no kind
-        // switched off for the instance (#386).
-        if (kind === "workflow") await assertWorkflowsEnabled();
         await requireModule(kindModule(kind));
         // From a template (#213): the given title wins; without one the
         // template's name.
@@ -1827,10 +1770,6 @@ async function runCommand(
         );
         if (firstSheet) await run("UPDATE notebook_sheets SET id=? WHERE page_id=?", firstSheet, created);
         if (parentRow) await run("UPDATE pages SET parent_row_id=? WHERE id=?", parentRow, created);
-        // A new workflow runs in the creator's time zone (their browser's):
-        // "täglich · 23:55" and "today" mean their 23:55 and their day, not UTC's.
-        if (kind === "workflow" && !savedTemplate && typeof b.timeZone === "string" && b.timeZone.length <= 100 && validZone(b.timeZone))
-          await createWorkflowRecord(created, wid(), user.id, emptyGraph(b.timeZone));
         if (savedTemplate)
           await applyPageTemplate(
             user,
@@ -1860,7 +1799,6 @@ async function runCommand(
           await applyStarterTemplate(created, user.id, key, exampleRows);
         }
         await afterEncryptedPageCreate(created, b);
-        await pageCreatedEvent(created, user.id);
         result = { id: created };
         break;
       }
@@ -2042,7 +1980,6 @@ async function runCommand(
       case "page.move": {
         const p = await write(),
           subtree = await descendants(p.id);
-        afterMove.push(async () => await pageMovedEvent(p.id, user.id, p.parent_id, (await one<Page>("SELECT parent_id FROM pages WHERE id=?", p.id))?.parent_id ?? null));
         const { placement, target, parent, parentRow, destinationParent, sid, destination } = await moveDestination(user, p, b);
         if (
           !destination ||
@@ -2633,14 +2570,7 @@ async function runCommand(
         if (!s) throw new HttpError(404, "Version nicht gefunden.");
         const appearance = await snapshotAppearance(p.id, s.appearance);
         if (appearance) await applyAppearance(p.id, appearance);
-        if (p.kind === "workflow") {
-          // Back into the draft, never the active version (#168).
-          if (!s.state) throw new HttpError(400, "Version ohne Inhalt.");
-          result = await restoreVersion(user, { pageId: p.id, versionId: uuid.parse(b.snapshotId) });
-        } else if (p.kind === "whiteboard") {
-          if (!s.state) throw new HttpError(400, "Version ohne Inhalt.");
-          await restoreWhiteboardSnapshot(p, s.state);
-        } else if (p.kind === "dashboard" || p.kind === "notebook") {
+        if (p.kind === "dashboard" || p.kind === "notebook") {
           // Versions of a dashboard or notebook only hold its appearance
           // (restored above); notebook sheets keep their own ink versions.
         } else if (p.kind === "document") {
@@ -3334,33 +3264,6 @@ async function runCommand(
         result = layout;
         break;
       }
-      case "whiteboard.sync":
-        result = await syncWhiteboard(user, b);
-        break;
-      // Workflows (#168, lib/workflows/commands.ts).
-      case "workflow.sync":
-      case "workflow.draft":
-      case "workflow.validate":
-      case "workflow.activate":
-      case "workflow.pause":
-      case "workflow.test":
-      case "workflow.run":
-      case "workflow.run.cancel":
-      case "workflow.restore":
-      case "workflow.fromRule":
-      case "workflow.run.retry":
-      case "workflow.approve":
-      case "workflow.hook":
-      case "workflow.credential.set":
-      case "workflow.credential.remove":
-      case "workflow.import":
-      case "admin.workflowLimits":
-        result = await workflowCommand(user, action, b);
-        break;
-      // Sticky notes → database records (lib/whiteboard-to-records.ts).
-      case "whiteboard.toRecords":
-        result = await notesToRecords(user, b);
-        break;
       case "dashboard.save":
         result = await saveDashboard(await write(), b.tiles);
         break;
@@ -3538,7 +3441,6 @@ async function runCommand(
         result = { id: commentId };
         const attachments = commentAttachments(formatted?.content).length;
         await emitWebhook(p.workspace_id, "comment.created", { pageId: p.id, rowId: b.rowId ? uuid.parse(b.rowId) : null, text: body, ...(attachments ? { attachments } : {}) }, user.name);
-        await commentEvent(p.id, b.rowId ? uuid.parse(b.rowId) : null, user.id, { id: null, text: body, attachments });
         if (b.rowId) await queueIssuePush(p.id, uuid.parse(b.rowId));
         // Followers, the owner, the record's people, earlier commenters and
         // whoever "@Name" names – not the whole workspace, and only who may
@@ -3782,13 +3684,6 @@ async function runCommand(
         break;
       case "domain.remove":
         result = await removeDomain(user, b);
-        break;
-      // Block extensions (lib/plugins.ts); registering is POST /api/plugins.
-      case "plugin.update":
-        result = await updatePlugin(user, b);
-        break;
-      case "plugin.delete":
-        result = await deletePlugin(user, b);
         break;
       case "form.update": {
         await write();
@@ -4530,11 +4425,6 @@ async function runCommand(
     // the start page and the page lists sort by the database's time (#369).
     if (recordEditActions.has(action) && typeof b.pageId === "string")
       await run("UPDATE pages SET updated_at=? WHERE id=? AND kind='database'", nowText(), b.pageId);
-    // Workflows: a page's content or title changed (debounced, lib/workflows/hooks.ts).
-    if ((action === "document.sync" || action === "whiteboard.sync") && typeof b.pageId === "string" && b.update)
-      await pageChangedEvent(b.pageId, user.id, ["content"]);
-    if (action === "page.update" && typeof b.pageId === "string" && (b.patch as { title?: unknown } | undefined)?.title !== undefined)
-      await pageChangedEvent(b.pageId, user.id, ["title"]);
     // Whoever creates a page follows it.
     const createdId = (result as { id?: unknown } | null)?.id;
     if (action === "page.create" && typeof createdId === "string" && !user.apiScope)
@@ -4855,10 +4745,6 @@ import { deleteSticker, deleteTemplate, insertSticker, listStickers, listTemplat
 import { transferSheets } from "./notebook-organize";
 import { quotaCheckpoint, setWorkspaceQuota } from "./instance-ops";
 import { rowChanged, rowCreated } from "./automations";
-import { workflowCommand } from "./workflows/commands";
-import { commentEvent, pageChangedEvent, pageCreatedEvent, pageMovedEvent } from "./workflows/hooks";
-import { assertWorkflowsEnabled, createWorkflowRecord, restoreVersion, workflowState } from "./workflows/store";
-import { emptyGraph } from "./workflows/graph";
 import { applyDatabaseProposal, forgetAiFields, prepareAiFields } from "./ai/database-fields";
 import { ct, contentLocale } from "./content-locale";
 import { TABLE_DATABASE_LIMITS, tableToDatabase } from "./table-database";

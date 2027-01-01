@@ -61,7 +61,6 @@ import { instanceSettings, instanceSettingsSchema, saveInstanceSettings, type In
 import { instanceSettingsChanged } from "./instance-settings-events";
 import { toolbarLayoutSchema } from "./toolbar-layout";
 import { hiddenModulesSchema } from "./feature-modules-schema";
-import { saveWorkflowLimits, storedWorkflowLimits, workflowLimitsSchema } from "./workflows/limits";
 import { maintenanceNotice, maintenanceSchema, saveMaintenance } from "./admin-ops";
 import { removeSftpBackup, saveSftpBackup, sftpBackupSettings, sftpOptionsSchema } from "./sftp-backup";
 import { aiFeatureFlags, aiInstanceSchema, aiPriceSchema, aiProviderSchema, instanceAiSettings, instanceKey, saveInstanceAi } from "./ai/settings";
@@ -111,7 +110,6 @@ function buildSchemas() {
       toolbarLayoutDefault: toolbarLayoutSchema,
       modulesDefault: hiddenModulesSchema,
       modulesOff: hiddenModulesSchema,
-      workflowLimits: workflowLimitsSchema,
       maintenance: z.object(maintenanceSchema.unwrap().shape).strict().nullable(),
       sftpBackup: sftp.nullable(),
     })
@@ -199,7 +197,6 @@ async function currentSections() {
   const s = await instanceSettings();
   const instance: Obj = {};
   for (const k of instanceKeys()) instance[k] = s[k];
-  instance.workflowLimits = await storedWorkflowLimits();
   instance.maintenance = await maintenanceNotice();
   const sftp = await sftpBackupSettings();
   instance.sftpBackup = sftp.host
@@ -408,8 +405,6 @@ async function applyInstance(user: Identity, file: Obj, now: Obj, errors: Settin
       if (real) await instanceSettingsChanged(user, previous, saved);
     }, "instance", errors);
   }
-  if (has(file, "workflowLimits") && !same({ ...(now.workflowLimits as Obj), ...(file.workflowLimits as Obj) }, now.workflowLimits))
-    await step(() => saveWorkflowLimits(user.id, file.workflowLimits), "instance.workflowLimits", errors);
   if (has(file, "maintenance") && !same(file.maintenance, now.maintenance)) await step(() => saveMaintenance(user.id, file.maintenance), "instance.maintenance", errors);
   if (has(file, "sftpBackup")) {
     const want = file.sftpBackup as (Obj & Partial<Record<"password" | "privateKey" | "passphrase", SecretMarker>>) | null;

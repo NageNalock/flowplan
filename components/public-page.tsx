@@ -8,10 +8,8 @@ import { imageFileId } from "@/lib/page-appearance";
 import { shownPageIcon } from "@/lib/page-link-icons";
 import { pageLocationHash } from "@/lib/page-location";
 import { ReadOnlyDocument } from "./read-only-document";
-import { WhiteboardStatic } from "./whiteboard/render";
 import { PublicNotebook } from "./notebook/public-notebook";
 import { publicNotebookSheets, withInkPictures } from "@/lib/ink-export";
-import { whiteboardSnapshotItems } from "@/lib/whiteboard";
 import { rowOrderRanks } from "@/lib/row-order";
 import { PageIcon } from "./ui";
 import { notFound } from "next/navigation";
@@ -26,7 +24,6 @@ import { renderedTheme } from "@/lib/custom-domains";
 import { workspaceLook } from "@/lib/workspace-fonts";
 import { WorkspaceThemeStyle } from "./workspace-theme-style";
 import { withPublicationAccent } from "@/lib/workspace-theme";
-import { publicPluginIds } from "@/lib/plugins";
 import { cleanHtml } from "@/lib/document-server";
 import { withPublicEmbeds } from "@/lib/public-embeds";
 import { cellText, computedCells, queryRows } from "@/lib/database";
@@ -51,7 +48,6 @@ import {
 import { fileIdOf, fileUrls } from "@/lib/file-cells";
 import { cardFields } from "@/lib/card-fields";
 import { SharedInteractions } from "./shared-interactions";
-import { SharedCanvas } from "./shared-canvas";
 import { isEncryptedPage } from "@/lib/e2ee-server";
 import {
   PublicCalendar,
@@ -288,7 +284,7 @@ async function renderPublishedPage({
   const look = await shareAppearance(token);
   // Blocks of block extensions their owners did not allow on published
   // pages keep only their text.
-  const shownPlugins = await publicPluginIds(root.workspace_id);
+  const shownPlugins = new Set<string>();
   const withPlugins = (value: string) =>
     value.includes("data-plugin")
       ? cleanHtml(value, (tagName, attribs) => {
@@ -302,24 +298,7 @@ async function renderPublishedPage({
   const shortLinks = (value: string) =>
     customHost ? value.replaceAll(`"/share/${token}/`, '"/').replaceAll(`"/share/${token}"`, '"/"') : value;
   const children = pages.filter((p) => p.parent_id === page.id);
-  // Edit links of whiteboards and notebooks: the app's editor through the
-  // link (#280, components/shared-canvas.tsx), the picture until it starts.
-  const liveCanvas =
-    (page.kind === "notebook" || page.kind === "whiteboard") && context.role === "editor" && !page.locked && !(await isEncryptedPage(page));
-  const canvas = (picture: React.ReactNode) =>
-    liveCanvas ? (
-      <SharedCanvas
-        token={token}
-        pageId={page.id}
-        kind={page.kind as "whiteboard" | "notebook"}
-        title={page.title}
-        pages={pages.map((p) => ({ id: p.id, title: p.title, kind: p.kind }))}
-      >
-        {picture}
-      </SharedCanvas>
-    ) : (
-      picture
-    );
+  const canvas = (picture: React.ReactNode) => picture;
   return (
     <main
       className={publicPageClass({ wide: !!page.full_width, database: page.kind === "database", externalLinkIcon: !publication || !!publication.external_link_icon, appearance: look })}
@@ -424,22 +403,6 @@ async function renderPublishedPage({
       )}
       {page.kind === "notebook" ? (
         canvas(<PublicNotebook label={page.title} sheets={await publicNotebookSheets(page, token)} />)
-      ) : page.kind === "whiteboard" ? (
-        canvas(<WhiteboardStatic
-          height={640}
-          pages={pages.map((p) => ({ id: p.id, title: p.title, kind: p.kind }))}
-          items={await mapAsync(await whiteboardSnapshotItems(page), async (item) => {
-            // Images only through the share, and only if they are published.
-            const file = /^\/api\/files\/([\w-]+)$/.exec(item.src || "");
-            if (!file) return item;
-            try {
-              await publicFile(token, file[1]);
-              return { ...item, src: `/api/share/${token}/files/${file[1]}` };
-            } catch {
-              return { ...item, src: undefined };
-            }
-          })}
-        />)
       ) : d && !record && activeView?.type === "study" ? (
         await publicStudySection({
           token,

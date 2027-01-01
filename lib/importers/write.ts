@@ -17,8 +17,6 @@ import { journalDayTitle } from "../journal";
 import { journalLocked } from "../journal-extras";
 import { isEncryptedPage } from "../e2ee-server";
 import { appendHtmlToPage } from "../mcp";
-import { boardState, storeBoardImages } from "../whiteboard-import-server";
-import { writeWhiteboard } from "../whiteboard";
 import { importNotebook } from "../notebook";
 import { cleanHtml, cleanHtmlState, htmlState } from "../document-server";
 import { withToggleIds } from "../block-ids";
@@ -623,13 +621,6 @@ export async function writeImport(
       await batches.each(ordered, async ({ page }) => {
         const pid = pageIds.get(page.key)!;
         if (page.kind === "whiteboard" && page.board) {
-          const urls = await storeBoardImages(user, pid, workspaceId, page.board, boardBytes);
-          // Cards of documents that are records' content show the record.
-          const recordOf = new Map([...records].map(([key, record]) => [pageRef(key), record]));
-          const board = recordOf.size
-            ? { ...page.board, items: page.board.items.map((item) => (item.type === "card" && item.pageId && recordOf.has(item.pageId) ? { ...item, ...recordOf.get(item.pageId)! } : item)) }
-            : page.board;
-          await writeWhiteboard(pid, boardState(board, urls), placeholders);
           return;
         }
         if (page.kind === "notebook") {

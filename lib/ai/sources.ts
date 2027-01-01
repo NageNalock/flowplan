@@ -11,8 +11,6 @@ import { publicHiddenFieldIds } from "../field-access";
 import { ct } from "../content-locale";
 import { ticketId } from "../ticket-ids";
 import type { Field, Page } from "../types";
-import { whiteboardSnapshotItems } from "../whiteboard";
-import { racksText } from "../whiteboard-rack";
 import { chunkHtml, chunkPlain, chunkParagraphs } from "./chunks";
 import { htmlText } from "./content";
 
@@ -148,11 +146,6 @@ export async function sourceText(pageId: string, rowId?: string | null, names = 
         kind: "database",
         chunks: [`Datenbank „${page.title}“ mit ${count} Einträgen und den Eigenschaften: ${fields.map((f) => f.name).join(", ")}`],
       };
-    }
-    // Whiteboards: their racks, devices, ports and cables (#90) as text.
-    if (page.kind === "whiteboard") {
-      const racks = racksText((await whiteboardSnapshotItems({ id: page.id } as Page)).filter((i) => !i.covered), ct);
-      return { pageId, rowId: null, title: page.title, kind: "whiteboard", chunks: racks ? chunkPlain(racks) : [] };
     }
     // Notebooks: the text typed or recognised on their sheets.
     // The text of a PDF imported as sheets comes with its file.

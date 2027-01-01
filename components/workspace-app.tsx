@@ -123,9 +123,7 @@ import {
   type OfflineJournalEntry,
 } from "@/lib/journal-offline";
 import { dayTitle as journalDayTitle } from "@/lib/journal-title";
-import SavedTemplates from "./saved-templates";
 import { TemplateDraftBar, type TemplateDraftInfo } from "./template-draft-bar";
-import { MarketplaceLink, MarketplaceReceiver } from "./marketplace";
 import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Toaster, showToast, showUndo, toastSerial, undoShownSince } from "./toast";
 import { commandOverlay } from "@/lib/optimistic-commands";
@@ -364,7 +362,6 @@ import { setFullWidthPagesLocal, useFullWidthPages } from "@/lib/page-width-pref
 import { setCommentMarginLocal } from "@/lib/comment-margin-pref-client";
 import { setStrikeDoneTasksLocal, useStrikeDoneTasks } from "@/lib/done-strike-pref-client";
 import { DONE_TASKS_PLAIN_CLASS } from "@/lib/done-strike-pref";
-import { setWhiteboardCanvasLocal } from "@/lib/whiteboard-canvas-pref-client";
 import { setNotificationSoundLocal } from "@/lib/notification-sound-client";
 import { setStartScreenLocal } from "@/lib/start-screen-client";
 import { fullWidthPagesOf, showsFullWidth } from "@/lib/page-width-pref";
@@ -390,7 +387,6 @@ function Loading({ what }: { what: "document" | "whiteboard" }) {
 // (preloadOfflineViews) would not be the code the view then asks for.
 const loadEditor = () => import("./editor");
 const loadDatabaseView = () => import("./database-view");
-const loadWhiteboard = () => import("./whiteboard/whiteboard");
 const loadNotebookView = () => import("./notebook/notebook-view");
 const DocumentEditor = dynamic(() => loadView(loadEditor), {
   ssr: false,
@@ -416,18 +412,12 @@ const StudyAiCards = dynamic(() => import("./study/ai-cards"), { ssr: false });
 const StudyFocus = dynamic(() => import("./study/focus").then((m) => m.StudyFocus), { ssr: false });
 // Notebooks bring the ink engine: loaded with the first notebook.
 const NotebookView = dynamic(() => loadView(loadNotebookView), { ssr: false, loading: () => <PageSkeleton compact /> });
-// Workflows bring the canvas (xyflow): loaded with the first workflow page.
-const WorkflowView = dynamic(() => loadView(() => import("./workflow/workflow-view")), { ssr: false, loading: () => <PageSkeleton compact /> });
 // The introduction (with its import and admin steps) and the checklist
 // "Erste Schritte": loaded only for the people who see them.
 const Onboarding = dynamic(() => import("./onboarding").then((m) => m.Onboarding), { ssr: false });
 const GettingStarted = dynamic(() => import("./getting-started"), { ssr: false });
 // Offline use offered once on a further device (#295, lib/offline-offer.ts).
 const OfflineOfferPrompt = dynamic(() => import("./offline-offer"), { ssr: false });
-const Whiteboard = dynamic(() => loadView(loadWhiteboard), {
-  ssr: false,
-  loading: () => <Loading what="whiteboard" />,
-});
 // The settings with the instance's sections (#532; each section loads with
 // its page, components/settings/registry.tsx): loaded when opened.
 const SettingsLoading = () => (
@@ -438,9 +428,6 @@ const SettingsLoading = () => (
 const Settings = dynamic(() => loadView(() => import("./settings")), { ssr: false, loading: SettingsLoading });
 // "Aufgaben in Datenbank verschieben …" (#420), loaded when it opens.
 const TasksToDatabase = dynamic(() => import("./tasks-to-database"), { ssr: false });
-// Opened by an action: the presentation (KaTeX and the read-only document
-// renderer), the Ask panel, the AI summary, the space manager.
-const Presentation = dynamic(() => loadView(() => import("./presentation").then((m) => ({ default: m.Presentation }))), { ssr: false });
 const AskPanel = dynamic(() => loadView(() => import("./ai-ask").then((m) => ({ default: m.AskPanel }))), { ssr: false });
 // The cover dialog with its existing images (#396): loaded when opened.
 const CoverPicker = dynamic(() => loadView(() => import("./cover-picker").then((m) => ({ default: m.CoverPicker }))), { ssr: false });
@@ -456,8 +443,6 @@ const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").the
 const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
 type PageData = DatabaseData & {
-  whiteboard?: { state: string; generation: string };
-  workflow?: import("./workflow/model").WorkflowState;
   dashboard?: import("./dashboard-view").DashboardPayload;
   notebook?: import("@/lib/notebook").NotebookPayload;
   journal?: { days: JournalDay[]; settings?: JournalSettings };
@@ -812,8 +797,6 @@ export default function WorkspaceApp({
   // "Textkommentare: am Rand / unter dem Dokument" (#387, lib/comment-margin-pref.ts).
   useEffect(() => setCommentMarginLocal(boot.commentMargin), [boot.commentMargin]);
   useEffect(() => setStrikeDoneTasksLocal(boot.strikeDoneTasks), [boot.strikeDoneTasks]);
-  // "Whiteboard-Fläche: folgt dem Farbschema / immer hell" (#399, lib/whiteboard-canvas-pref.ts).
-  useEffect(() => setWhiteboardCanvasLocal(boot.whiteboardCanvas), [boot.whiteboardCanvas]);
   // "Ton bei neuen Benachrichtigungen" (#401, lib/notification-sound.ts).
   useEffect(() => setNotificationSoundLocal(boot.notificationSound), [boot.notificationSound]);
   // Inside the iPhone, iPad and Android app: the app's profiles from the
@@ -945,8 +928,6 @@ export default function WorkspaceApp({
     writeOverlayWidth(localStorage, overlayWidth);
   }, [overlayWidth]);
   const askNarrowWindow = useMedia(ASK_OVERLAY_MEDIA);
-  // Presentation mode of the open document (components/presentation.tsx).
-  const [presenting, setPresenting] = useState<{ html: string; title: string } | null>(null);
   // Split view (components/split-pane.tsx): the right frame of the tabs
   // (components/frame-tabs.tsx, #279) – its active page is kept in the
   // address as ?split=<id>. The share of the width the left frame takes,
@@ -1026,12 +1007,10 @@ export default function WorkspaceApp({
     // The split frame's reload while it shows a page (components/split-pane.tsx).
     splitReload = useRef<(() => Promise<void>) | null>(null),
     wideRef = useRef(false),
-    presentingRef = useRef(false),
     privacyOverlayRef = useRef(false);
   const canAccessPrivacy = boot.workspace.role === "owner" && !boot.workspace.guest && !boot.user.demo;
   const privacyUnlocked = Boolean(privacyToken);
   wideRef.current = wide;
-  presentingRef.current = !!presenting;
   privacyOverlayRef.current = privacyModalOpen || activeCapability !== null;
   useEffect(() => {
     setPrivacyToken(null);
@@ -1361,17 +1340,13 @@ export default function WorkspaceApp({
       // The code of the view loads ahead too (the chunks next/dynamic loads).
       preload: (kind) => {
         const load =
-          kind === "whiteboard"
-            ? loadWhiteboard
-            : kind === "dashboard"
-              ? () => import("./dashboard-view")
-              : kind === "workflow"
-                ? () => import("./workflow/workflow-view")
-                : kind === "document"
-                  ? loadEditor
-                  : kind === "database"
-                    ? loadDatabaseView
-                    : null;
+          kind === "dashboard"
+            ? () => import("./dashboard-view")
+            : kind === "document"
+              ? loadEditor
+              : kind === "database"
+                ? loadDatabaseView
+                : null;
         void load?.().catch(() => {});
       },
     });
@@ -2314,7 +2289,7 @@ export default function WorkspaceApp({
       // the Escape closed a dialog or menu above it ("Mehr", #185), which
       // Radix marks handled.
       if (e.key === "Escape" && !e.defaultPrevented) setMobile(false);
-      if (e.isComposing || presentingRef.current) return;
+      if (e.isComposing) return;
       // Ctrl/⌘+P on an open page: the print options first (#215), Enter
       // prints. Elsewhere (and with Shift or Alt) the browser's own.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutLetter(e) === "p" && screenRef.current === "page" && dataRef.current && !dataRef.current.encrypted && document.querySelector(".page-content")) {
@@ -2416,7 +2391,7 @@ export default function WorkspaceApp({
       void offlineMarker().then((marker) => {
         const build = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_META}"]`)?.content;
         if (stopped || !marker || deviceOffline() || appCopyHolds(marker.app, build)) return;
-        for (const load of [loadEditor, loadDatabaseView, loadWhiteboard, loadNotebookView]) void load().catch(() => {});
+        for (const load of [loadEditor, loadDatabaseView, loadNotebookView]) void load().catch(() => {});
       }).catch(() => {});
     }, 4000);
     return () => {
@@ -2482,17 +2457,6 @@ export default function WorkspaceApp({
   // Open page comments (not those of database rows), counted on the comments
   // button that phones show only then.
   const openComments = data ? data.comments.filter((c) => !c.row_id && !c.resolved).length : 0;
-  // The open document as slides (components/presentation.tsx).
-  const startPresentation = () => {
-    const d = dataRef.current;
-    if (!d || screenRef.current !== "page" || d.page.kind !== "document" || d.locked) {
-      notify(t("Präsentieren geht mit einem geöffneten Dokument.", "Presenting works with an open document."));
-      return;
-    }
-    palette.current?.hide();
-    setShortcuts(false);
-    setPresenting({ html: readHtml(), title: d.page.title || t("Ohne Titel", "Untitled") });
-  };
   const splitShown = !!tabs.side;
   // The tab bars: from two tabs on, or with two frames (#279). Only the
   // frames on screen count: a narrow window hides the right one, and its
@@ -2610,7 +2574,6 @@ export default function WorkspaceApp({
         else openSplitSearch();
         break;
       case "present":
-        startPresentation();
         break;
       case "journalToday":
         if (featureShown("journal") && placeShown("journal")) openLastJournalToday();
@@ -2872,9 +2835,7 @@ export default function WorkspaceApp({
         data.page.kind === "database" ||
         (data.page.kind === "journal" && !!data.journal) ||
         (data.page.kind === "notebook" && !!data.notebook) ||
-        (data.page.kind === "dashboard" && !!data.dashboard) ||
-        (data.page.kind === "workflow" && !!data.workflow) ||
-        (data.page.kind === "whiteboard" && !!data.whiteboard)
+        (data.page.kind === "dashboard" && !!data.dashboard)
       ),
     canCreate = boot.workspace.role !== "viewer" && !boot.workspace.guest,
     favorites = activePages.filter((p) => boot.favorites.includes(p.id)),
@@ -4418,7 +4379,6 @@ export default function WorkspaceApp({
       { label: t("Neue Seite", "New page"), keywords: t("dokument anlegen erstellen notiz", "dokument anlegen erstellen notiz document new create note page"), icon: FileText, run: () => addPage() },
       { label: t("Erfassen", "Capture"), keywords: t("eingang inbox notiz schnell erfassen", "eingang inbox notiz schnell erfassen inbox note quick capture"), icon: Tray, run: () => setCapture(true) },
       { label: t("Neue Datenbank", "New database"), keywords: t("tabelle projekt anlegen", "tabelle projekt anlegen table project create database"), icon: Table, run: () => addPage("database") },
-      { label: t("Neues Whiteboard", "New whiteboard"), keywords: "board canvas zeichnen", icon: PresentationChart, run: () => addPage("whiteboard"), module: PAGE_KIND_MODULE.whiteboard },
       { label: t("Neues Journal", "New journal"), keywords: t("tagebuch tag", "tagebuch tag diary day journal"), icon: Notebook, run: () => addPage("journal"), module: PAGE_KIND_MODULE.journal },
       // "Journal: Heute" – with several journals one per journal, the last used first.
       ...journalsByUse().map((journal, _, list) => ({
@@ -4430,7 +4390,6 @@ export default function WorkspaceApp({
         place: "journal" as const,
       })),
       { label: t("Neues Notizbuch", "New notebook"), keywords: t("handschrift stift zeichnen heft goodnotes pdf", "handschrift stift zeichnen heft goodnotes pdf handwriting pencil notebook sketch"), icon: NotePencil, run: () => addPage("notebook"), module: PAGE_KIND_MODULE.notebook },
-      ...(boot.workspace.guest ? [] : [{ label: t("Neuer Workflow", "New workflow"), keywords: t("automation ablauf regel auslöser", "automation ablauf regel auslöser automation flow rule trigger workflow"), icon: FlowArrow, run: () => addPage("workflow"), module: PAGE_KIND_MODULE.workflow }]),
       { label: t("Neues Dashboard", "New dashboard"), keywords: t("übersicht kennzahlen kacheln", "übersicht kennzahlen kacheln overview metrics tiles dashboard"), icon: Gauge, run: () => addPage("dashboard"), module: PAGE_KIND_MODULE.dashboard },
       { label: t("Auf der Seite suchen", "Find on page"), keywords: t("finden text treffer strg f", "finden text treffer strg f find text match ctrl f"), icon: MagnifyingGlass, run: () => setFind((f) => ({ open: true, key: f.key + 1 })) },
       { label: t("Einführung ansehen", "Show introduction"), keywords: t("onboarding tour hilfe willkommen", "onboarding tour hilfe willkommen help welcome"), icon: Compass, run: () => { setOnboardingStep(undefined); setOnboarding(true); } },
@@ -4540,9 +4499,6 @@ export default function WorkspaceApp({
             { label: t("Seite exportieren", "Export page"), keywords: "markdown html zip download export", icon: DownloadSimple, run: () => setPageExport(true) },
             { label: t("Drucken oder als PDF sichern", "Print or save as PDF"), keywords: "pdf print drucken", icon: Printer, run: () => printOpenPage() },
             { label: t("QR-Code der Seite", "Page QR code"), keywords: "qr code etikett label scan", icon: QrCode, run: () => setPageQr(true) },
-            ...(openPageData.page.kind === "document" && !openPageData.locked
-              ? [{ label: t("Präsentieren", "Present"), keywords: t("präsentation folien vortrag beamer", "präsentation folien vortrag beamer presentation slides talk slideshow"), icon: PresentIcon, run: startPresentation }]
-              : []),
             // Folding headings (lib/heading-folds.ts): the page's text, or an open record's.
             ...(["document", "journal", "database"].includes(openPageData.page.kind)
               ? [
@@ -4756,7 +4712,7 @@ export default function WorkspaceApp({
             } as React.CSSProperties)
           : undefined
       }
-      inert={switching || !!presenting}
+      inert={switching}
       aria-busy={switching}
     >
       {!signedOut && <ActivityPing userId={boot.user.id} workspaceId={boot.workspace.id} />}
@@ -6055,12 +6011,6 @@ export default function WorkspaceApp({
                         <QrCode />
                         {t("QR-Code", "QR code")}
                       </PageMenu.Item>
-                      {data.page.kind === "document" && !data.locked && !data.encrypted && (
-                        <PageMenu.Item className="dropdown-item" onSelect={startPresentation}>
-                          <PresentIcon />
-                          {t("Präsentieren", "Present")}
-                        </PageMenu.Item>
-                      )}
                       {/* The desktop app: from a browser on a computer, the page
                           opens there (flowplan://open); inside the app, in a
                           window of its own. */}
@@ -6449,44 +6399,6 @@ export default function WorkspaceApp({
                     <NotebookView key={data.page.id} pageId={data.page.id} userId={boot.user.id} title={data.page.title} notebook={data.notebook} editable={editable && !data.page.locked} onError={(message) => notifyError(message)} />
                   ) : data.page.kind === "dashboard" && data.dashboard ? (
                     <DashboardView key={data.page.id} pageId={data.page.id} dashboard={data.dashboard} editable={editable} userId={boot.user.id} members={boot.members} pages={activePages} onRefresh={refresh} onError={notifyError} />
-                  ) : data.page.kind === "workflow" && data.workflow ? (
-                    <WorkflowView
-                      key={`${data.page.id}-${data.workflow.draft?.generation || ""}`}
-                      pageId={data.page.id}
-                      workspaceId={data.page.workspace_id}
-                      workflow={data.workflow}
-                      editable={editable && !data.page.locked}
-                      pages={activePages.map((p) => ({ id: p.id, title: p.title, kind: p.kind, icon: p.icon, space_id: p.space_id, parent_id: p.parent_id }))}
-                      spaces={boot.spaces.map((s) => ({ id: s.id, name: s.name }))}
-                      members={[boot.user, ...boot.members.filter((m) => m.id !== boot.user.id)].map((m) => ({ id: m.id, name: m.name }))}
-                      me={{ id: boot.user.id, name: boot.user.name }}
-                      onReload={refresh}
-                      onError={notifyError}
-                    />
-                  ) : data.page.kind === "whiteboard" && data.whiteboard ? (
-                    <Whiteboard
-                      key={`${data.page.id}-${data.whiteboard.generation}`}
-                      pageId={data.page.id}
-                      state={data.whiteboard.state}
-                      generation={data.whiteboard.generation}
-                      editable={editable}
-                      pages={activePages.map((p) => ({
-                        id: p.id,
-                        title: p.title,
-                        icon: p.icon,
-                        kind: p.kind,
-                        journal_date: p.journal_date,
-                        aliases: p.aliases,
-                      }))}
-                      members={boot.members}
-                      workspaceId={data.page.workspace_id}
-                      onReload={refresh}
-                      onError={notifyError}
-                      onOpenPage={(id) => void openPage(id)}
-                      userId={boot.user.id}
-                      userName={boot.user.name}
-                      demo={!!boot.user.demo}
-                    />
                   ) : (
                     <>
                     {data.journalDay && (
@@ -6946,16 +6858,6 @@ export default function WorkspaceApp({
       {!onboarding && boot.gettingStarted && (
         <OfflineOfferPrompt userId={boot.user.id} workspaceId={boot.workspace.id} guest={!!boot.workspace.guest} demo={!!boot.user.demo} />
       )}
-      {/* #marketplace-import and "Vorlage aus Datei importieren" (components/marketplace.tsx). */}
-      <MarketplaceReceiver
-        config={boot.instance?.marketplace}
-        boot={boot}
-        onSwitchWorkspace={(id) => switchWorkspace(id)}
-        onImported={async (result) => {
-          await refresh().catch(() => {});
-          if (result.pageId) void openPage(result.pageId);
-        }}
-      />
       {onboarding && (
         <Onboarding
           boot={boot}
@@ -7740,48 +7642,6 @@ export default function WorkspaceApp({
               ))}
           </div>
         )}
-        {/* The Flowplan Marketplace for more (components/marketplace.tsx); nothing when it is off. */}
-        <MarketplaceLink config={boot.workspace.guest ? null : boot.instance?.marketplace} className="template-more">
-          <Storefront aria-hidden /> {t("Mehr Vorlagen im Marketplace", "More templates in the marketplace")}
-          <ArrowSquareOut aria-hidden />
-        </MarketplaceLink>
-        {!online ? (
-          <p className="muted" role="note">
-            {t("Gespeicherte Vorlagen und der Marketplace gehen nur mit Verbindung – du bist gerade offline.", "Saved templates and the marketplace need a connection – you're offline right now.")}
-          </p>
-        ) : (
-        <SavedTemplates
-          workspaceId={boot.workspace.id}
-          canCreate={canCreate}
-          isAdmin={!!boot.user.isAdmin}
-          trashDays={boot.trashDays}
-          onError={notifyError}
-          onCount={setSavedTemplateCount}
-          // The space a new page goes to – the "New page" dialog's, else the
-          // current one (#317): its templates and the workspace's first;
-          // others bring their space's tags along (#136).
-          spaceId={templatesFor?.spaceId ?? (currentSpaceId || undefined)}
-          spaces={liveSpaces}
-          manageWorkspace={!!boot.taxonomy?.manage}
-          marketplace={boot.workspace.guest ? null : boot.instance?.marketplace}
-          // The "New page" dialog with the template chosen: the name first
-          // (#213), then the page.
-          onUse={async (t, meta) => {
-            setTemplates(false);
-            newPageFromTemplate({ saved: t.id, name: t.name, kind: t.kind, meta }, templatesFor?.spaceId ?? currentSpaceId, templatesFor?.parent ?? null, !!templatesFor);
-            setTemplatesFor(null);
-          }}
-          // "Inhalt bearbeiten" (#461): the template's draft opens as a page.
-          onOpenDraft={(id) => {
-            setTemplates(false);
-            setTemplatesFor(null);
-            appCache().delete(pageKey(id));
-            void openPage(id);
-          }}
-          // "Aus Seite ersetzen …" (#461): the pages to choose from.
-          pages={activePages}
-        />
-        )}
       </Modal>
       <Modal
         open={templateName}
@@ -8221,17 +8081,6 @@ export default function WorkspaceApp({
         }}
       />
     </div>
-    {presenting && (
-      <Presentation
-        html={presenting.html}
-        title={presenting.title}
-        onClose={() => {
-          setPresenting(null);
-          // Back to the document the presentation came from.
-          setTimeout(() => mainRef.current?.focus({ preventScroll: true }));
-        }}
-      />
-    )}
     {canAccessPrivacy && (
       <PrivacyUnlockDialog
         open={privacyModalOpen}

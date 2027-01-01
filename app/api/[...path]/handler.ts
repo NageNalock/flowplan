@@ -10,7 +10,6 @@ import { keepAnswer, keptNotModified, trackedAnswer } from "@/lib/kept-answers";
 import { linkTargets } from "@/lib/link-targets";
 import { contentLocale, withRequestLocale } from "@/lib/content-locale";
 import { notePresence } from "@/lib/page-presence";
-import { listPlugins, pluginsForPage, publicPlugin, queryPluginDatabase, registerPlugin } from "@/lib/plugins";
 import { domainAllowed, domainRobots, domainSettings, domainSitemap, verifyDomain } from "@/lib/custom-domains";
 import { aiAllowedUsers, instanceAiSettings } from "@/lib/ai/settings";
 import { teamThread } from "@/lib/service-desk";
@@ -30,7 +29,6 @@ import { officeImageResponse, officePreviewResponse } from "@/lib/office-preview
 import { sheetPreviewResponse } from "@/lib/sheet-preview";
 import { uploadPath, uploadsDir } from "@/lib/storage";
 import { readMultipartStream, sweepIncoming } from "@/lib/multipart-stream";
-import { boardCursors, moveCursor, watchBoard } from "@/lib/whiteboard-presence";
 import { notebookPeers, sheetTrash } from "@/lib/notebook-organize";
 import { storageOverview } from "@/lib/storage-overview";
 import { backendDiagnostics } from "@/lib/diagnostics";
@@ -45,9 +43,6 @@ import { instanceSettings } from "@/lib/instance-settings";
 import { pendingRestore } from "@/lib/instance-backup";
 import { linkedDatabaseData } from "@/lib/linked-databases";
 import { editorLeft, editorPresence } from "@/lib/editor-presence";
-import { marketplaceOrigin, requireMarketplace } from "@/lib/marketplace-config";
-import { buildPackage, importPackage, packageDraft, packagePreview, readPackage, MARKETPLACE_KINDS } from "@/lib/marketplace-package";
-import { checkPackage, requireMarketplaceCheck } from "@/lib/marketplace-check";
 import { inlineThreads, inlineMentionCandidates } from "@/lib/inline-comments";
 import { imageMimes } from "@/lib/page-appearance";
 import { after } from "next/server";
@@ -117,10 +112,8 @@ import { tagListing } from "@/lib/page-properties-server";
 import { rowSnapshotChanges, snapshotChanges } from "@/lib/version-history";
 import { importZip } from "@/lib/zip-import";
 import { noteGettingStarted } from "@/lib/getting-started";
-import { importWhiteboardFile } from "@/lib/whiteboard-import-server";
 import { documentAuthors } from "@/lib/document-authors";
 import { transaction } from "@/lib/db";
-import { BOARD_IMPORT_LIMITS } from "@/lib/whiteboard-import";
 import { importMarkdownRecords, markdownEntries } from "@/lib/markdown-records";
 import { captureTargets } from "@/lib/capture";
 import { captureUndo, capturePreview, desktopCaptureSave, desktopCaptureTargets } from "@/lib/desktop-capture";
@@ -269,9 +262,6 @@ import { pageGraph, unlinkedMentions } from "@/lib/page-graph";
 import { clipArticle } from "@/lib/web-clip";
 import { downloadImage, searchImages } from "@/lib/image-search";
 import { GIF_MAX_BYTES, gifProvider, searchGifs } from "@/lib/gif-search";
-import { deleteBoardTemplate, listBoardTemplates, saveBoardTemplate } from "@/lib/whiteboard-user-templates";
-import { deleteRackTemplate, listRackTemplates, netboxImport, saveRackTemplate } from "@/lib/whiteboard-rack-server";
-import { whiteboardRowCards } from "@/lib/whiteboard-cards";
 import { transcribe } from "@/lib/transcribe";
 import { requireTokenAi } from "@/lib/ai/token-access";
 import { journalDate } from "@/lib/journal";
@@ -304,8 +294,6 @@ import {
 } from "@/lib/instance-ops";
 import { filterAsync, mapAsync } from "../../../lib/each-async";
 import { onShutdown } from "@/lib/cluster/runtime";
-import { workflowGet } from "@/lib/workflows/commands";
-import { workflowPost } from "@/lib/workflows/rest";
 import { withReadMemo } from "@/lib/read-memo";
 import { inviteLinksEnabled, inviteLinksForcedOff, listInviteLinks } from "@/lib/invite-links";
 import { starterSpaceChoices, starterSpaceStatus } from "@/lib/starter-content";
@@ -362,12 +350,6 @@ async function handleGET(
   try {
     const { path } = await params;
     const url = new URL(req.url);
-    // Block extensions on published pages (lib/plugins.ts): only those the
-    // owners allowed there.
-    if (path.length === 4 && path[0] === "share" && path[2] === "plugins")
-      return NextResponse.json(await withShareRequest(req, async () => await publicPlugin(path[1], z.uuid().parse(path[3]))), {
-        headers: { "Cache-Control": "no-store" },
-      });
     // Custom domains (lib/custom-domains.ts): Caddy's on-demand TLS asks
     // whether a certificate may be requested – 200 only for verified domains.
     if (path.length === 2 && path[0] === "domains" && path[1] === "allowed") {
@@ -543,11 +525,6 @@ async function handleGET(
     // backend part, the instance details only for administrators.
     if (path.length === 1 && path[0] === "diagnostics")
       return NextResponse.json(await backendDiagnostics(user), { headers: { "Cache-Control": "no-store" } });
-    // Workflows (#168, lib/workflows/commands.ts): list, state, runs, versions, catalogue, administration.
-    if (path[0] === "workflows" || path[0] === "workflow-runs" || path[0] === "workflow-approvals" || (path[0] === "admin" && path[1] === "workflows")) {
-      const answer = await withReadMemo(async () => await workflowGet(user, path, url));
-      if (answer !== undefined) return NextResponse.json(answer, { headers: { "Cache-Control": "no-store" } });
-    }
     // An import started with background=1 (#163): running with its
     // progress, done with the preview or result, failed with the error as the
     // import would have answered it.
@@ -742,25 +719,6 @@ async function handleGET(
         );
       }
     }
-    // Block extensions of a workspace (settings) or of a page's workspace (editor).
-    if (path.length === 1 && path[0] === "plugins")
-      return NextResponse.json(
-        url.searchParams.get("page")
-          ? (await pluginsForPage(user, z.uuid().parse(url.searchParams.get("page"))))
-          : (await listPlugins(user, z.uuid().parse(url.searchParams.get("workspace")))),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    // A frame's database query: the reader's own rights, granted databases only.
-    if (path.length === 3 && path[0] === "plugins" && path[2] === "query")
-      return NextResponse.json(
-        await queryPluginDatabase(user, {
-          pluginId: path[1],
-          pageId: url.searchParams.get("page"),
-          databaseId: url.searchParams.get("database"),
-          limit: url.searchParams.get("limit") || undefined,
-        }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
     // The custom domain and look of a publication.
     if (path.length === 1 && path[0] === "domains")
       return NextResponse.json(await domainSettings(user, z.uuid().parse(url.searchParams.get("page"))), {
@@ -948,25 +906,6 @@ async function handleGET(
       if (q === null) return NextResponse.json({ enabled: !user.demo && !!gifProvider() }, { headers: { "Cache-Control": "no-store" } });
       if (user.demo) throw new HttpError(403, "In der Demo nicht verfügbar. Registriere dich, um das zu nutzen.");
       return NextResponse.json({ results: await searchGifs(q) }, { headers: { "Cache-Control": "no-store" } });
-    }
-    // Own whiteboard templates of the board's workspace.
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "templates")
-      return NextResponse.json({ templates: await listBoardTemplates(user, path[1]) }, { headers: { "Cache-Control": "no-store" } });
-    // Own devices of the workspace for racks on boards (#90).
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "rack-templates")
-      return NextResponse.json({ templates: await listRackTemplates(user, path[1]) }, { headers: { "Cache-Control": "no-store" } });
-    // Live data of database records shown as cards on a whiteboard.
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "cards") {
-      await requirePage(user, z.uuid().parse(path[1]));
-      const refs = (url.searchParams.get("rows") || "")
-        .split(",")
-        .filter(Boolean)
-        .slice(0, 200)
-        .map((ref) => {
-          const [pageId, rowId] = ref.split(":");
-          return { pageId: z.uuid().parse(pageId), rowId: z.uuid().parse(rowId) };
-        });
-      return NextResponse.json({ cards: await whiteboardRowCards(user, refs) }, { headers: { "Cache-Control": "no-store" } });
     }
     // Links between pages as a graph; texts naming a page without a link.
     if (path.length === 1 && path[0] === "graph") {
@@ -1587,20 +1526,6 @@ async function handleGET(
         )),
       });
     }
-    // The marketplace (lib/marketplace-package.ts): what a package of this
-    // template, workflow, whiteboard template, look or link rules would
-    // carry – for the publish dialog; permission-checked like building it.
-    if (path.length === 2 && path[0] === "marketplace" && path[1] === "draft") {
-      await requireMarketplace();
-      return NextResponse.json(
-        await packageDraft(user, {
-          kind: z.enum(MARKETPLACE_KINDS).parse(url.searchParams.get("kind")),
-          workspaceId: z.uuid().parse(url.searchParams.get("workspace")),
-          id: url.searchParams.get("id") || null,
-        }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     if (path[0] === "templates" && path[1] && path[2] === "export") {
       const exported = await exportTemplate(
         user,
@@ -1751,56 +1676,7 @@ async function handleGET(
       });
     }
     if (path.length === 3 && path[0] === "whiteboards" && path[2] === "cursors") {
-      const page = await requirePage(user, z.uuid().parse(path[1]));
-      // Notebooks share the channel: presenting and following (components/notebook).
-      if (page.kind !== "whiteboard" && page.kind !== "notebook") throw new HttpError(400, "Kein Whiteboard.");
-      await requireUnlocked(user, page);
-      const boardAllowed = streamGuard(
-        hash((await cookies()).get(cookieName)?.value || ""),
-        async () => await requireUnlocked(user, await requirePage(user, page.id)),
-      );
-      if (!(req.headers.get("accept") || "").includes("text/event-stream"))
-        return NextResponse.json(boardCursors(page.id, user.id), {
-          headers: { "Cache-Control": "no-store" },
-        });
-      // Live stream of the other cursors on this board.
-      const encoder = new TextEncoder();
-      let stop = () => {};
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          const send = (chunk: string) => controller.enqueue(encoder.encode(chunk));
-          const unwatch = watchBoard(page.id, user.id, send);
-          // The instance stops: the browser reconnects to another one.
-          const forget = onShutdown(() => stop());
-          const ping = setInterval(async () => {
-            try {
-              if (!(await boardAllowed())) return stop();
-              send(": ping\n\n");
-            } catch {
-              stop();
-            }
-          }, 15_000);
-          stop = () => {
-            clearInterval(ping);
-            unwatch();
-            forget();
-            try {
-              controller.close();
-            } catch {}
-          };
-          req.signal.addEventListener("abort", () => stop());
-        },
-        cancel() {
-          stop();
-        },
-      });
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          "X-Accel-Buffering": "no",
-        },
-      });
+      return NextResponse.json([], { headers: { "Cache-Control": "no-store" } });
     }
     // Who is here right now (Administration → Users, refreshed while open).
     if (path.length === 2 && path[0] === "admin" && path[1] === "activity")
@@ -1857,8 +1733,7 @@ async function handleGET(
         // administrator may choose, and how the chosen one stands.
         starterSpaces: await starterSpaceChoices(user),
         starter: await starterSpaceStatus(),
-        // FLOWPLAN_MARKETPLACE_URL's origin; null: "off" or unusable.
-        marketplaceOrigin: marketplaceOrigin(),
+        marketplaceOrigin: null,
         // How long sessions last, and what the environment would give (#133).
         sessionPolicy: await sessionSettings(),
         localAccounts: await localAccountInfo(),
@@ -2050,7 +1925,7 @@ async function handlePOST(
     const zipImport = path.length === 2 && path[0] === "import" && path[1] === "zip";
     const maxBody = rawImport || zipImport || (path.length === 1 && path[0] === "upload") || (path.length === 2 && (path[0] === "drive" || path[0] === "agents") && path[1] === "upload")
       ? Number.MAX_SAFE_INTEGER
-      : path[0] === "import" || path[1] === "import" || path[2] === "import-markdown" || (path[0] === "marketplace" && path[1] === "check")
+      : path[0] === "import" || path[1] === "import" || path[2] === "import-markdown"
         ? ARCHIVE_LIMIT + 1_000_000
         : path[0] === "capture" && path[1] === "save"
           ? 100 * 1024 * 1024 + 1_000_000
@@ -2173,28 +2048,7 @@ async function handlePOST(
     // The open app reports that it is open and how long it has been idle.
     if (path.length === 1 && path[0] === "activity")
       return NextResponse.json(await recordActivity(user, await req.json().catch(() => null)), { headers: { "Cache-Control": "no-store" } });
-    // The import check of a marketplace package (lib/marketplace-check.ts):
-    // reads it like the import and imports it in a transaction that is rolled
-    // back. Tokens need the permission "Marketplace-Prüfung" – read tokens
-    // too, since nothing is kept. Never a real import.
-    if (path.length === 2 && path[0] === "marketplace" && path[1] === "check") {
-      await requireMarketplace();
-      requireMarketplaceCheck(user);
-      const data = await readFormData(req);
-      const file = data.get("file");
-      if (!(file instanceof File)) throw new HttpError(400, "Datei fehlt.");
-      if (file.size > 25 * 1024 * 1024) throw new HttpError(413, "Die Vorlage darf höchstens 25 MB groß sein.");
-      return NextResponse.json(
-        await checkPackage(user, Buffer.from(await file.arrayBuffer()), { workspaceId: data.get("workspaceId") || null, dryRun: data.get("dryRun") !== "0" }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     if (user.apiScope === "read") throw new HttpError(403, "Dieses API-Token darf nur lesen.");
-    // Workflows (#168, lib/workflows/rest.ts): the commands as REST routes.
-    if (path[0] === "workflows" || path[0] === "workflow-runs" || path[0] === "workflow-approvals") {
-      const answer = await workflowPost(user, path, await req.json().catch(() => ({})));
-      if (answer !== undefined) return NextResponse.json(answer, { headers: { "Cache-Control": "no-store" } });
-    }
     if (path.length === 2 && path[0] === "home" && path[1] === "action")
       return NextResponse.json(await homeAction(user, await req.json()), { headers: { "Cache-Control": "no-store" } });
     // Home Daily TODO Calendar actions and atomic lazy rollover.
@@ -2405,9 +2259,6 @@ async function handlePOST(
         );
       }
     }
-    // Block extensions: the manifest is fetched and checked (lib/plugins.ts).
-    if (path.length === 1 && path[0] === "plugins")
-      return NextResponse.json(await registerPlugin(user, await req.json()));
     // Custom domains: checks the DNS TXT record (the only proof accepted).
     if (path.length === 2 && path[0] === "domains" && path[1] === "verify")
       return NextResponse.json(await verifyDomain(user, await req.json()));
@@ -2447,54 +2298,6 @@ async function handlePOST(
     // Whiteboards switched off for the instance (#386): their templates,
     // racks and imports are not changed.
     if (path.length === 3 && path[0] === "whiteboards" && ["templates", "rack-templates", "netbox"].includes(path[2])) await requireModule("whiteboards");
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "templates") {
-      if (user.apiScope) throw new HttpError(403, "Hier nicht verfügbar.");
-      const body = z.object({ action: z.enum(["save", "delete"]) }).passthrough().parse(await req.json());
-      return NextResponse.json(
-        body.action === "save" ? (await saveBoardTemplate(user, path[1], body)) : (await deleteBoardTemplate(user, path[1], body.templateId)),
-      );
-    }
-    // Own devices of the rack library: save or delete (#90).
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "rack-templates") {
-      if (user.apiScope) throw new HttpError(403, "Hier nicht verfügbar.");
-      const body = z.object({ action: z.enum(["save", "delete"]) }).passthrough().parse(await req.json());
-      return NextResponse.json(
-        body.action === "save" ? (await saveRackTemplate(user, path[1], body)) : (await deleteRackTemplate(user, path[1], body.templateId)),
-      );
-    }
-    // Racks from NetBox: address and token are used for this request only.
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "netbox") {
-      if (user.apiScope) throw new HttpError(403, "Hier nicht verfügbar.");
-      return NextResponse.json(await netboxImport(user, path[1], await req.json()), { headers: { "Cache-Control": "no-store" } });
-    }
-    if (path.length === 3 && path[0] === "whiteboards" && path[2] === "cursor") {
-      const cursor = await readJsonLimited(req, 512, "Cursoranfrage zu groß.");
-      const page = await requirePage(user, z.uuid().parse(path[1]));
-      if (page.kind !== "whiteboard" && page.kind !== "notebook") throw new HttpError(400, "Kein Whiteboard.");
-      // A notebook's presenter: the sheet shown and since when (follow mode).
-      if (page.kind === "notebook") await requireUnlocked(user, page);
-      const body = z
-        .object({
-          x: z.number().finite().min(-1e7).max(1e7),
-          y: z.number().finite().min(-1e7).max(1e7),
-          laser: z.boolean().optional(),
-          sheet: z.string().regex(/^[\w-]{1,40}$/).optional(),
-          present: z.number().int().min(0).max(1e14).optional(),
-          mark: z.boolean().optional(),
-          view: z
-            .object({
-              x: z.number().finite().min(-1e7).max(1e7),
-              y: z.number().finite().min(-1e7).max(1e7),
-              w: z.number().finite().min(1).max(1e6),
-              h: z.number().finite().min(1).max(1e6),
-            })
-            .optional(),
-        })
-        .nullable()
-        .parse(cursor);
-      moveCursor(page.id, user, body);
-      return new Response(null, { status: 204 });
-    }
     if (path.length === 1 && path[0] === "presence") {
       if (Number(req.headers.get("content-length") || 0) > 4096)
         throw new HttpError(413, "Cursoranfrage zu groß.");
@@ -2622,60 +2425,6 @@ async function handlePOST(
                 })();
       after(dispatchPush);
       return NextResponse.json(result);
-    }
-    // The marketplace: a package built here (publish dialog: the details and
-    // up to four pictures) or one read and imported – from the marketplace's
-    // hand-over or a file; `preview=1` only answers what it would create.
-    // Nothing here ever contacts the marketplace.
-    if (path.length === 2 && path[0] === "marketplace" && path[1] === "package") {
-      await requireMarketplace();
-      const data = await readFormData(req);
-      const previews: Buffer[] = [];
-      for (const entry of data.getAll("preview")) {
-        if (!(entry instanceof File)) continue;
-        if (entry.size > 1024 * 1024) throw new HttpError(413, "Ein Vorschaubild ist größer als 1 MB.");
-        previews.push(Buffer.from(await entry.arrayBuffer()));
-      }
-      let meta: unknown;
-      try {
-        meta = JSON.parse(String(data.get("meta") || "{}"));
-      } catch {
-        throw new HttpError(400, "Ungültige Angaben.");
-      }
-      const built = await buildPackage(
-        user,
-        {
-          kind: z.enum(MARKETPLACE_KINDS).parse(data.get("kind")),
-          workspaceId: z.uuid().parse(data.get("workspaceId")),
-          id: data.get("id") ? String(data.get("id")) : null,
-        },
-        meta,
-        previews,
-      );
-      return new NextResponse(new Uint8Array(built.bytes), {
-        headers: {
-          "Content-Type": "application/zip",
-          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(built.name)}`,
-          "Cache-Control": "no-store",
-        },
-      });
-    }
-    if (path.length === 2 && path[0] === "marketplace" && path[1] === "import") {
-      await requireMarketplace();
-      const data = await readFormData(req);
-      const file = data.get("file");
-      if (!(file instanceof File)) throw new HttpError(400, "Datei fehlt.");
-      if (file.size > 25 * 1024 * 1024) throw new HttpError(413, "Die Vorlage darf höchstens 25 MB groß sein.");
-      const pkg = await readPackage(Buffer.from(await file.arrayBuffer()));
-      if (data.get("preview") === "1") return NextResponse.json(packagePreview(pkg), { headers: { "Cache-Control": "no-store" } });
-      return NextResponse.json(
-        await importPackage(user, pkg, {
-          workspaceId: data.get("workspaceId"),
-          spaceId: data.get("spaceId") || null,
-          parentId: data.get("parentId") || null,
-          private: data.get("private") === "true",
-        }),
-      );
     }
     if (path[0] === "templates" && path[1] === "import") {
       const data = await readFormData(req);
@@ -2942,28 +2691,6 @@ async function handlePOST(
       } finally {
         form.discard();
       }
-    }
-    // Excalidraw and draw.io files: onto a board (pageId) or as a new one.
-    if (path.length === 2 && path[0] === "whiteboards" && path[1] === "import") {
-      if (user.apiScope) throw new HttpError(403, "Hier nicht verfügbar.");
-      const data = await readFormData(req);
-      const file = data.get("file");
-      if (!(file instanceof File)) throw new HttpError(400, "Datei fehlt.");
-      if (file.size > BOARD_IMPORT_LIMITS.bytes)
-        throw new HttpError(413, "Die Datei ist zu groß (höchstens 20 MB).");
-      for (const key of ["pageId", "parentId"]) {
-        const value = data.get(key);
-        if (typeof value === "string" && value) await requirePlaintext(await one<Page>("SELECT * FROM pages WHERE id=?", value));
-      }
-      if (typeof data.get("spaceId") === "string" && data.get("spaceId")) await requirePlaintextSpace({ id: String(data.get("spaceId")) });
-      const fields = Object.fromEntries(
-        ["pageId", "workspaceId", "spaceId", "parentId"]
-          .map((key) => [key, data.get(key)])
-          .filter(([, value]) => typeof value === "string" && value),
-      );
-      return NextResponse.json(
-        await importWhiteboardFile(user, file.name, Buffer.from(await file.arrayBuffer()), fields),
-      );
     }
     // Signs out one of the person's devices, or all others.
     if (path.length === 2 && path[0] === "sessions" && path[1] === "end") {

@@ -10,7 +10,6 @@ import { ResponsiveTable, SaveState, SettingGroup, useSaveState } from "../../se
 import { useAdminData } from "../admin-context";
 import { AdminLoading } from "../shell";
 import { AdminStatus, InstanceNumber, InstanceText, NumberInput } from "./parts";
-import { WorkflowLimits } from "./workflow-limits";
 import { GroupPicker, groupLabel } from "./group-picker";
 import { LimitsFile } from "./limits-file";
 import { DirectoryMembersButton } from "./directory-groups";
@@ -138,7 +137,6 @@ export default function LimitsSection() {
           placeholder="30"
         />
       </SettingGroup>
-      <WorkflowLimits />
     </>
   );
 }

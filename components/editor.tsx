@@ -65,7 +65,6 @@ import {
 import { BlockIds, HeadingLinks } from "@/lib/block-ids-plugin";
 import { showToast, showUndo } from "./toast";
 import { copyImage } from "@/lib/copy-image";
-import { whiteboardEmbedNode } from "./whiteboard/embed";
 import { drawBlockNode } from "./ink/draw-block";
 import { queueDrawingStart } from "./ink/drawing-start";
 import { newDrawBlockId } from "@/lib/draw-block-node";
@@ -231,8 +230,6 @@ import { Cloze } from "@/lib/cloze-mark";
 import { canShiftText, pressTab } from "@/lib/block-indent";
 import { useSoftKeyboard } from "./mobile-tab-bar";
 import { followKeyboard, keepCaretAboveKeyboard } from "./keep-caret";
-import { PluginBlockView, pagePlugins, type PluginInfo } from "./plugin-block";
-import { WorkflowButtonView } from "./workflow-button";
 import { api, apiIfChanged, deviceOffline, endedSession, heldBySession, isTransient, Modal, needsConnection, PageIcon, requireConnection, sessionEnded, showNotice } from "./ui";
 import { hasPendingUploads, isPendingPage, offlineUploader, onPendingChange } from "@/lib/offline-pending";
 import { calloutDescriptions, calloutLabels } from "@/lib/callout-types";
@@ -267,7 +264,6 @@ import { PageBreak } from "@/lib/page-break-node";
 import { compressImage } from "@/lib/image-compress";
 import { primePlaceholder } from "./image-placeholder";
 import { imagePlaceholderView } from "./image-placeholder-view";
-import { boardFileName } from "@/lib/whiteboard-import";
 import { Authorship, authorshipKey, type AuthorShares } from "@/lib/authorship-plugin";
 import { authorColor } from "@/lib/authorship";
 import { Footnote, footnoteText, MAX_FOOTNOTE, type FootnoteEdit } from "@/lib/footnotes";
@@ -551,8 +547,6 @@ export default function DocumentEditor({
   // The key of the last keydown: Android's on-screen keyboards report
   // "Unidentified", so "@" and "/" open their menus from the text (#207).
   const lastKey = useRef("");
-  const [boardPicker, setBoardPicker] = useState(false),
-    [boardSearch, setBoardSearch] = useState("");
   const [voice, setVoice] = useState(false);
   const [citeOpen, setCiteOpen] = useState(false);
   // "Autoren anzeigen": who wrote what, as colours (lib/authorship.ts).
@@ -605,19 +599,6 @@ export default function DocumentEditor({
       ? chain?.setTextSelection(saved)
       : chain;
   };
-  function insertBoard(id: string) {
-    editor
-      ?.chain()
-      .focus()
-      .command(({ tr, state }) => {
-        if (state.selection instanceof NodeSelection)
-          tr.setSelection(Selection.near(tr.doc.resolve(state.selection.to)));
-        return true;
-      })
-      .insertContent({ type: "whiteboardEmbed", attrs: { pageId: id } })
-      .run();
-    setBoardPicker(false);
-  }
   // "Umwandeln in → Seite" (#238): the chosen blocks become a sub-page of
   // this page – a single text block its title, a toggle its title and
   // content, other blocks its content – and a link to the new page takes
@@ -865,27 +846,6 @@ export default function DocumentEditor({
   const slashActiveRef = useRef(slashActive);
   slashActiveRef.current = slashActive;
   const slashItems = useRef<SlashItem[]>([]);
-  // Block extensions of the workspace (lib/plugins.ts) for the block menu.
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  useEffect(() => {
-    if (!editable || !pageId || !liveOn) return;
-    let live = true;
-    void pagePlugins(pageId).then((list) => live && setPlugins(list));
-    return () => {
-      live = false;
-    };
-  }, [pageId, editable, liveOn]);
-  const pluginCommands = useMemo(
-    () =>
-      plugins.flatMap((plugin) =>
-        plugin.blocks.map((block) => ({
-          plugin,
-          block,
-          icon: block.icon && !/[a-z0-9]/i.test(block.icon) ? emojiIcon(block.icon) : PuzzlePiece,
-        })),
-      ),
-    [plugins],
-  );
   const uploadFile = useRef(async (_file: File, _caption?: { text: string; href: string }) => {});
   const slashPick = useRef((_index: number) => {});
   const slashBack = useRef(() => {});
@@ -1030,9 +990,6 @@ export default function DocumentEditor({
         mermaidNodeView(setDiagram),
         FlowDiagramView,
         MetricView.configure({ pageId }),
-        PluginBlockView.configure({ pageId, title: () => linkedContext.current?.pages.find((p) => p.id === pageId)?.title || "" }),
-        // The workflow button (#168): starts a workflow with a manual trigger.
-        WorkflowButtonView.configure({ pageId, workspaceId: () => linkedContext.current?.pages.find((p) => p.id === pageId)?.workspace_id || linkedContext.current?.pages[0]?.workspace_id || "" }),
         Mention,
         // Page links as chips (#466): one piece of the text.
         PageLink,
@@ -1061,7 +1018,6 @@ export default function DocumentEditor({
         MeetingTranscriptView,
         MeetingSegmentNode,
         MeetingCiteView,
-        whiteboardEmbedNode(),
         // Handwriting; the ink is stored per page (not in record documents).
         drawBlockNode({ pageId, enabled: !rowId }),
         Footnote.configure({ edit: (target) => openFootnote.current(target) }),
@@ -1829,24 +1785,6 @@ export default function DocumentEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, !!draft]);
   uploadFile.current = (file: File, caption?: { text: string; href: string }) => upload(file, caption);
-  async function importDrawing(file: File) {
-    const host = pages.find((p) => p.id === pageId);
-    if (!host || needsConnection()) return;
-    try {
-      onStatus("importing");
-      const form = new FormData();
-      form.set("workspaceId", host.workspace_id);
-      form.set("spaceId", host.space_id);
-      if (!rowId) form.set("parentId", host.id);
-      form.set("file", file);
-      const r = await fetch("/api/whiteboards/import", { method: "POST", body: form });
-      const data = await r.json();
-      if (!r.ok) throw new Error(serverMessage(data.error) || t("Import fehlgeschlagen.", "Import failed."));
-      insertBoard(data.pageId);
-    } catch (error) {
-      onError((error as Error).message);
-    }
-  }
   openAi.current = (prompt = false) => {
     if (!editor || editor.isDestroyed || !editable || embedded) return;
     if (aiWriteRef.current === "blocked") return onError(aiBlockedHint);
@@ -1903,13 +1841,6 @@ export default function DocumentEditor({
     };
   }, [editor, editable, pageId, rowId]);
   async function upload(original: File, caption?: { text: string; href: string }) {
-    // Excalidraw and draw.io drawings become a new whiteboard shown here.
-    if (
-      boardFileName(original.name) ||
-      (/\.(xml|svg)$/i.test(original.name) &&
-        /mxfile|mxGraphModel/.test(await original.slice(0, 1_000_000).text()))
-    )
-      return importDrawing(original);
     // Offline (or in a page made offline that is not on the server yet,
     // #370): the file waits on this device – up to 25 MB, 200 MB in all –
     // and is uploaded once the connection is back; the document refers to
@@ -2448,18 +2379,6 @@ export default function DocumentEditor({
           },
         ]),
     {
-      id: "whiteboard",
-      group: "media",
-      name: t("Whiteboard", "Whiteboard"),
-      keywords: ["board", "canvas"],
-      description: t("Board anzeigen oder neu anlegen", "Show or create a board"),
-      icon: PresentationChart,
-      run: () => {
-        setBoardSearch("");
-        setBoardPicker(true);
-      },
-    },
-    {
       // A meeting with recording, transcript and AI notes (#199).
       id: "meet",
       group: "media",
@@ -2509,15 +2428,6 @@ export default function DocumentEditor({
           onError((error as Error).message);
         }
       },
-    },
-    {
-      id: "workflow-button",
-      group: "advanced",
-      name: t("Workflow-Knopf", "Workflow button"),
-      keywords: ["workflow", "knopf", "button", "automation", "starten", "run"],
-      description: t("Startet einen Workflow mit manuellem Auslöser", "Starts a workflow with a manual trigger"),
-      icon: PlayCircle,
-      run: () => editor?.chain().focus().insertContent({ type: "workflowButton", attrs: { workflow: "", label: "" } }).run(),
     },
     {
       id: "synced-insert",
@@ -2650,23 +2560,6 @@ export default function DocumentEditor({
           } satisfies SlashItem,
         ]
       : []),
-    ...pluginCommands.map(({ plugin, block, icon }): SlashItem => ({
-      id: `plugin-${plugin.id}-${block.type}`,
-      group: "extensions",
-      name: block.label,
-      keywords: [plugin.name, block.type, "plugin", "erweiterung", "extension"],
-      description: block.description || `${plugin.name} ${plugin.version}`,
-      icon,
-      run: () =>
-        editor
-          ?.chain()
-          .focus()
-          .insertContent({
-            type: "pluginBlock",
-            attrs: { pluginId: plugin.id, blockType: block.type, label: block.label, data: "null", text: "" },
-          })
-          .run(),
-    })),
   ];
   const commands = allCommands.filter((command) => moduleShownIn(hiddenModules, SLASH_MODULE[command.id]));
   // The sections shown: a second level alone, or recents and groups
@@ -3932,63 +3825,6 @@ export default function DocumentEditor({
               {t("Noch keine synchronisierten Blöcke. Lege mit /sync einen an.", "No synced blocks yet. Create one with /sync.")}
             </p>
           )}
-        </div>
-      </Modal>
-      <Modal
-        open={boardPicker}
-        title={t("Whiteboard einbetten", "Embed whiteboard")}
-        onClose={() => setBoardPicker(false)}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          editor?.commands.focus();
-        }}
-      >
-        <input
-          aria-label={t("Whiteboard suchen", "Search whiteboard")}
-          autoFocus
-          value={boardSearch}
-          onChange={(event) => setBoardSearch(event.target.value)}
-          placeholder={t("Whiteboard suchen …", "Search whiteboards …")}
-        />
-        <div className="linked-source-list">
-          <button
-            className="button primary"
-            onClick={async () => {
-              const host = pages.find((p) => p.id === pageId);
-              if (!host) return;
-              try {
-                const created = await api<{ id: string }>("/api/command", {
-                  action: "page.create",
-                  workspaceId: host.workspace_id,
-                  spaceId: host.space_id,
-                  ...(rowId ? {} : { parentId: host.id }),
-                  title: boardSearch.trim() || t("Whiteboard", "Whiteboard"),
-                  kind: "whiteboard",
-                });
-                insertBoard(created.id);
-              } catch (error) {
-                onError((error as Error).message);
-              }
-            }}
-          >
-            {t("Neues Whiteboard anlegen", "Create new whiteboard")}
-          </button>
-          {pages
-            .filter(
-              (p) =>
-                p.kind === "whiteboard" &&
-                !p.deleted_at &&
-                p.title.toLowerCase().includes(boardSearch.toLowerCase()),
-            )
-            .map((board) => (
-              <button
-                className="button"
-                key={board.id}
-                onClick={() => insertBoard(board.id)}
-              >
-                {board.title}
-              </button>
-            ))}
         </div>
       </Modal>
       <Modal

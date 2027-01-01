@@ -1,5 +1,4 @@
 import { publicHiddenFieldIds, stripCells } from "./field-access";
-import { whiteboardSnapshotItems } from "./whiteboard";
 import { createHash } from "node:crypto";
 import { imageFileId } from "./page-appearance";
 import { all, one, run, id, nowText } from "./db";
@@ -341,11 +340,7 @@ export async function publicFile(token: string, fileId: string) {
       .join("");
   // An old, unused upload is not published simply because its parent page is public.
   const referenced = new Set<string>();
-  // Images placed on a whiteboard.
   const board = pages.find((p) => p.id === file.page_id);
-  if (board?.kind === "whiteboard")
-    for (const item of await whiteboardSnapshotItems(board as Page))
-      if (item.src === `/api/files/${fileId}`) referenced.add(fileId);
   // PDFs imported as the pages of a notebook (lib/notebook.ts).
   if (
     board?.kind === "notebook" &&

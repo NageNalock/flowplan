@@ -25,8 +25,6 @@ import { hiddenFileIds } from "./row-files";
 import { fileUrls } from "./file-cells";
 import { cleanHtml, escaped, htmlJson } from "./document-server";
 import { documentSchema } from "./document-schema";
-import { whiteboardSnapshotItems } from "./whiteboard";
-import { whiteboardSvg, type WhiteboardSvgContext } from "./whiteboard-svg";
 import { ct } from "./content-locale";
 import { dashboardSummary } from "./dashboard";
 import { inkPicture, notebookExportHtml, type InkPicture } from "./ink-export";
@@ -231,45 +229,7 @@ async function collect(user: Identity, options: ExportSelection): Promise<Collec
     files.set(info.id, result);
     return result;
   };
-  const boards = new Map<string, string | null>();
-  const boardSvg = async (pageId: string) => {
-    const page = await readable(pageId);
-    if (!page || page.kind !== "whiteboard") return null;
-    if (!boards.has(page.id)) {
-      const items = await whiteboardSnapshotItems(page);
-      boards.set(
-        page.id,
-        await withLookups<WhiteboardSvgContext, ReturnType<typeof whiteboardSvg>>(
-          {
-            // Pictures on the board go along as data: the SVG is one file.
-            image: async (src) => {
-              const picture = await file(src);
-              return picture && imageExtension(picture.mime)
-                ? `data:${picture.mime};base64,${picture.bytes.toString("base64")}`
-                : /^https?:\/\//.test(src)
-                  ? src
-                  : null;
-            },
-            page: async (id) => {
-              const target = await readable(id);
-              return target ? { title: target.title, kind: target.kind } : null;
-            },
-            record: async (databaseId, rowId) => {
-              const db = await readable(databaseId);
-              if (!db || db.kind !== "database") return null;
-              const row = (await visibleRows(user, db, await rows(db.id))).find((r) => r.id === rowId);
-              if (!row) return null;
-              const fields = (await database(db.id)).fields;
-              return { title: cellText(row.cells[fields[0]?.id || "title"]) || recordWord(), database: db.title };
-            },
-            label: ct,
-          },
-          (lookups) => whiteboardSvg(items, lookups, page.title),
-        ),
-      );
-    }
-    return boards.get(page.id)!;
-  };
+  const boardSvg = async (_pageId: string): Promise<string | null> => null;
   const members = new Map(
     (await all<{ id: string; name: string }>(
       "SELECT u.id,u.name FROM users u JOIN members m ON m.user_id=u.id WHERE m.workspace_id=?",

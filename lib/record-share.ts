@@ -45,7 +45,6 @@ import { dropLiveProjections } from "./shared-live";
 import { securityEvent } from "./security-events";
 import { publicAppearanceJson } from "./public-appearance";
 import { userPublicAppearance } from "./user-public-appearance";
-import { behindJournalPin, runnerIdentity } from "./workflows/runner";
 import type { Field, Identity, Page, Row } from "./types";
 
 export type RecordShareRole = "viewer" | "commenter" | "editor";
@@ -131,15 +130,16 @@ export async function recordSubPagesPlace(pageId: string) {
 async function readableRelationTarget(who: Identity | null, workspaceId: string, pageId: string | undefined) {
   if (!who || !pageId) return null;
   const target = await one<Page>("SELECT * FROM pages WHERE id=? AND workspace_id=? AND deleted_at IS NULL", pageId, workspaceId);
-  if (!target || !(await pageRole(who, target)) || (await behindJournalPin(target)) || (await isEncryptedPage(target))) return null;
+  if (!target || !(await pageRole(who, target)) || (await isEncryptedPage(target))) return null;
   return target;
 }
-// Relations show the titles of other records, so a share shows them only
-// as far as the person who made it may read them – loaded fresh, without
-// admin rights (runnerIdentity); none when that person is unknown or gone.
+async function lookupOwner(userId: string | null): Promise<Identity | null> {
+  const row = userId ? await one<{ id: string; name: string; email: string | null }>("SELECT id,name,email FROM users WHERE id=?", userId) : null;
+  return row ? ({ id: row.id, name: row.name, email: row.email || "", groups: [], isAdmin: false, disabled: 0, created_at: "" } as unknown as Identity) : null;
+}
 async function withReadableRelations(createdBy: string | null, workspaceId: string, shown: Field[]) {
   if (!shown.some((f) => f.type === "relation")) return shown;
-  const who = await runnerIdentity(createdBy);
+  const who = await lookupOwner(createdBy);
   const kept: Field[] = [];
   for (const f of shown)
     if (f.type !== "relation" || (await readableRelationTarget(who, workspaceId, f.relationPage))) kept.push(f);
@@ -276,7 +276,7 @@ export function recordTitle(scope: RecordScope) {
 // workspace.
 export async function recordReferenceNames(scope: RecordScope) {
   const cells = recordCells(scope);
-  const creator = scope.shown.some((f) => f.type === "relation") ? await runnerIdentity(scope.share.created_by) : null;
+  const creator = scope.shown.some((f) => f.type === "relation") ? await lookupOwner(scope.share.created_by) : null;
   const relations: Record<string, string[]> = {};
   const people: Record<string, string[]> = {};
   for (const f of scope.shown) {

@@ -3,7 +3,6 @@
 // (lib/importers/html.ts fileRef/pageRef), plus the files themselves.
 // Some sources bring more than documents (AFFiNE): whiteboards, databases
 // and journal days are pages with a kind of their own.
-import type { ImportedBoard } from "../whiteboard-import";
 import type { Field, View } from "../types";
 import type { FrontmatterValue } from "../frontmatter";
 import type { PropertyHints } from "../frontmatter-types";
@@ -103,7 +102,7 @@ export type ImportPage = {
   // their pageRef placeholder) or a database. Both only in "pages" mode.
   // A notebook (GoodNotes): its sheets, only in "pages" mode as well.
   kind?: "document" | "whiteboard" | "database" | "notebook";
-  board?: ImportedBoard;
+  board?: unknown;
   database?: ImportDatabase;
   notebook?: { sheets: ImportSheet[] };
   // A journal day (YYYY-MM-DD): written into that day of the workspace's
