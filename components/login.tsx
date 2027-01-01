@@ -159,8 +159,8 @@ export default function Login({
   // the buttons, "unknown" (the instance does not know the passkey) right
   // in the error.
   const [passkeyFallback, setPasskeyFallback] = useState<"" | "failed" | "unknown">("");
-  // The app's hand-off for passkeys: everywhere in the apps but Windows.
-  const passkeyHandOff = desktopApp && (!passkeyInApp || passkeyKeychain);
+  // Passkeys are removed in single-owner mode; desktop app uses password sign-in directly.
+  const passkeyHandOff = false;
   // In the apps the hand-off (passkey, SSO) and a password sign-in with
   // the app's device key stay signed in anyway; an older app without a key
   // signs in with the password like a browser and gets the box for it.
