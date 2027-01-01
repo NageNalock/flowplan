@@ -213,10 +213,10 @@ export default function Login({
       setProxyUrl(`/api/auth/proxy-login?returnTo=${back}`);
     };
     update();
-    setPasskeys(browserSupportsWebAuthn());
-    const desktopPasskeys = desktopPasskeySignIn();
-    setPasskeyInApp(desktopPasskeys !== null && desktopPasskeys !== "browser" && browserSupportsWebAuthn());
-    setPasskeyKeychain(desktopPasskeys === "keychain" && browserSupportsWebAuthn());
+    // Passkeys were removed in single-owner mode: show password sign-in directly.
+    setPasskeys(false);
+    setPasskeyInApp(false);
+    setPasskeyKeychain(false);
     setDesktopMac(desktopOnMac());
     // Back from SSO with an error: the way before it comes first again.
     if (error) undoAttempt();
