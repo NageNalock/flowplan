@@ -1345,7 +1345,7 @@ async function handleGET(
         build: buildInfo(),
         update: await updateStatus(),
         plainHttp: plainHttpInstance(),
-        userUsage: await usersUsage(),
+        userUsage: [],
         groupLimits: await groupLimitsView(),
         users: await all(
           "SELECT id,name,email,disabled,created_at,last_login_at,deletion_due_at,last_open_at,update_notes,settings_level,modules,COALESCE(last_active_at,(SELECT max(s.last_seen) FROM sessions s WHERE s.user_id=users.id)) last_active_at FROM users WHERE demo_until IS NULL AND subject NOT LIKE 'deleted:%' ORDER BY created_at DESC",
@@ -1353,7 +1353,7 @@ async function handleGET(
         mail: await mailStatus(),
         backup: await scheduledBackupStatus(),
         markdownExport: await markdownExportStatus(),
-        spaceGitExport: [],
+        spaceGitExport: { enabled: false, allowedHosts: [], allowPrivate: false, spaces: 0, failing: [] },
         encryption: await encryptionOverview(),
         // With the people who own each workspace (owner role; usually one).
         workspaces: (await all<{ id: string; name: string; members: number; pages: number; owners: string }>(
@@ -1381,7 +1381,7 @@ async function handleGET(
         marketplaceOrigin: null,
         sessionPolicy: await sessionSettings(),
         localAccounts: await localAccountInfo(),
-        unconfirmed: [],
+        unconfirmed: { available: false, ids: [], markable: [], marks: {} },
         identities: [],
         ldapAccounts: [],
         ssoGroups: [],
