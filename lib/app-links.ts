@@ -1,8 +1,10 @@
-// Where the apps are: the iPhone and iPad app in the App Store, the Android
-// APK straight from flowplan.org (it updates itself) and the download page.
+// Client app addresses for this personal fork.
+// The custom Electron desktop app is maintained in NageNalock/flowplan-desktop;
+// upstream mobile store builds are diverged from this server fork.
+export const DESKTOP_REPO_URL = "https://github.com/NageNalock/flowplan-desktop";
+export const DOWNLOAD_URL = `${DESKTOP_REPO_URL}/releases`;
 export const APP_STORE_URL = "https://apps.apple.com/app/id6825801344";
 export const ANDROID_APK_URL = "https://flowplan.org/download/android.apk";
-export const DOWNLOAD_URL = "https://flowplan.org/download";
 
 export type PhoneSystem = "ios" | "android";
 

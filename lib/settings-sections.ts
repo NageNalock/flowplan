@@ -166,16 +166,17 @@ export const SETTINGS_SECTIONS: SectionMeta[] = [
     icon: "PlugsConnected",
     title: { de: "API, MCP & Offline", en: "API, MCP & offline" },
     description: {
-      de: "API-Tokens, MCP-Verbindung für KI-Assistenten und Offline-Kopie auf diesem Gerät.",
-      en: "API tokens, MCP setup for AI assistants and offline copy on this device.",
+      de: "API-Tokens, MCP-Verbindung für KI-Assistenten, Offline-Kopie und Desktop-App.",
+      en: "API tokens, MCP setup for AI assistants, offline copy and desktop app.",
     },
     keywords: {
-      de: "api token mcp claude codex desktop ki assistent offline pwa cache gerät",
-      en: "api token mcp claude codex desktop ai assistant offline pwa cache device",
+      de: "api token mcp claude codex desktop app client download releases ki assistent offline pwa cache gerät",
+      en: "api token mcp claude codex desktop app client download releases ai assistant offline pwa cache device",
     },
     entries: [
       { title: { de: "API-Tokens & MCP", en: "API tokens & MCP" }, anchor: "tokens" },
       { title: { de: "Offline-Kopie", en: "Offline copy" }, anchor: "offline" },
+      { title: { de: "Desktop-App & Mobil", en: "Desktop & mobile" }, keywords: { de: "app desktop client download electron pwa", en: "app desktop client download electron pwa" }, anchor: "apps" },
     ],
   },
 
@@ -211,16 +212,16 @@ export const SETTINGS_SECTIONS: SectionMeta[] = [
     icon: "Info",
     title: { de: "Über & Diagnose", en: "About & diagnostics" },
     description: {
-      de: "Laufende Version, Commit, Diagnosezeile und Lizenz.",
-      en: "Running version, commit, diagnostics line and licence.",
+      de: "Laufende Version, Commit, Diagnosezeile, Fork-Repositories und Lizenz.",
+      en: "Running version, commit, diagnostics line, fork repositories and licence.",
     },
     keywords: {
-      de: "über version commit diagnose bug report lizenz agpl quellcode",
-      en: "about version commit diagnostics bug report licence license agpl source",
+      de: "über version commit diagnose bug report lizenz agpl quellcode fork repository desktop",
+      en: "about version commit diagnostics bug report licence license agpl source fork repository desktop",
     },
     entries: [
       { title: { de: "Version & Diagnose", en: "Version & diagnostics" }, anchor: "version" },
-      { title: { de: "Lizenz & Quellcode", en: "Licence & source code" }, anchor: "licence" },
+      { title: { de: "Code-Repositories & Lizenz", en: "Repositories & licence" }, keywords: { de: "quellcode github desktop lizenz agpl", en: "source github desktop licence license agpl" }, anchor: "licence" },
     ],
   },
 ];

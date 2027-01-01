@@ -6,7 +6,7 @@ import { catalogFor } from "./template-catalogs";
 export const siteUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 export const WEBSITE_URL = "https://flowplan.org";
 export const DOCS_URL = "https://docs.flowplan.org";
-export const GITHUB_URL = "https://github.com/yannicschuller/flowplan";
+export const GITHUB_URL = "https://github.com/NageNalock/flowplan";
 
 // Indexed pages: always the same for every reader, so no language versions.
 export async function publicPaths() {

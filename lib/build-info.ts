@@ -10,7 +10,7 @@ export function buildInfo(): BuildInfo {
     commit: /^[0-9a-f]{7,40}$/i.test(commit) ? commit.toLowerCase() : "",
     builtAt: process.env.FLOWPLAN_BUILT_AT || "",
     node: process.version,
-    repository: "https://github.com/yannicschuller/flowplan",
+    repository: "https://github.com/NageNalock/flowplan",
   };
 }
 

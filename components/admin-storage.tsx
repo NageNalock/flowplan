@@ -54,7 +54,6 @@ function partLabel(t: Awaited<ReturnType<typeof useT>>, label: string): string {
   switch (label) {
     case "Dokumente": return t("Dokumente", "Documents");
     case "Datenbanken und Einträge": return t("Datenbanken und Einträge", "Databases and records");
-    case "Whiteboards": return t("Whiteboards", "Whiteboards");
     case "Versionen": return t("Versionen", "Versions");
     case "Kommentare": return t("Kommentare", "Comments");
     case "Suchindex und Texterkennung": return t("Suchindex und Texterkennung", "Search index and text recognition");
@@ -173,7 +172,7 @@ export function StorageUsage({ storage }: { storage: Awaited<ReturnType<typeof u
         <SettingRow
           wide
           label={t("Im S3-Bucket", "In the S3 bucket")}
-          description={`${t("Dateien", "Files")} ${bytes(s3.uploads.bytes)} · ${number(s3.uploads.objects)} · ${t("Datenbanksicherung (Litestream)", "Database backup (Litestream)")} ${bytes(s3.backup?.bytes || 0)}${s3.partial ? ` · ${t("Mehr als 50 000 Objekte – Werte unvollständig.", "More than 50,000 objects – values incomplete.")}` : ""}`}
+          description={`${t("Dateien", "Files")} ${bytes(s3.uploads.bytes)} · ${number(s3.uploads.objects)} · ${t("Datenbanksicherung", "Database backup")} ${bytes(s3.backup?.bytes || 0)}${s3.partial ? ` · ${t("Mehr als 50 000 Objekte – Werte unvollständig.", "More than 50,000 objects – values incomplete.")}` : ""}`}
         >
           <Breakdown parts={s3.uploads.byType} label={t("Dateien im Bucket nach Art", "Files in the bucket by kind")} />
         </SettingRow>
@@ -192,17 +191,13 @@ export function StorageCounts({ data }: { data: StorageOverview }) {
     [t("Dokumente", "Documents"), c.documents],
     [t("Datenbanken", "Databases"), c.databases],
     [t("Datensätze", "Records"), c.rows],
-    [t("Whiteboards", "Whiteboards"), c.whiteboards],
-    [t("Journale", "Journals"), t(`${number(c.journals)} · ${number(c.journalDays)} Tage`, `${number(c.journals)} · ${number(c.journalDays)} days`)],
     [t("Dateien", "Files"), c.files],
     [t("Kommentare", "Comments"), c.comments],
     [t("Versionen", "Versions"), c.versions],
     [t("Vorlagen", "Templates"), c.templates],
     [t("Im Papierkorb", "In trash"), c.trashedPages],
-    [t("Gastlinks", "Guest links"), c.shareLinks],
+    [t("Freigabelinks", "Share links"), c.shareLinks],
     [t("Veröffentlicht", "Published"), c.publications],
-    [t("Aktive Formulare", "Active forms"), c.forms],
-    [t("Benutzer", "Users"), `${number(c.users)}${c.disabledUsers ? t(` · ${number(c.disabledUsers)} deaktiviert`, ` · ${number(c.disabledUsers)} disabled`) : ""}`],
     [t("Aktive Sitzungen", "Active sessions"), c.sessions],
   ];
   return (

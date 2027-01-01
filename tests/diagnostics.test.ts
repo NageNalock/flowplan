@@ -101,11 +101,11 @@ test("a member gets version and build only – never Node, database, storage or 
 });
 
 test("an admin gets the instance details", async () => {
-  const admin = await backendDiagnostics({ isAdmin: true }, { FLOWPLAN_CHANNEL: "release", KUBERNETES_SERVICE_HOST: "10.0.0.1" }, probe({ databaseKind: () => "postgres", postgresMajor: async () => 17, storage: () => "s3", cluster: () => true }));
+  const admin = await backendDiagnostics({ isAdmin: true }, { FLOWPLAN_CHANNEL: "release", KUBERNETES_SERVICE_HOST: "10.0.0.1" }, probe({ databaseKind: () => "sqlite", storage: () => "s3" }));
   assert.equal(admin.scope, "admin");
   assert.equal(admin.node, process.version);
-  assert.deepEqual([admin.database, admin.databaseVersion, admin.storage, admin.mode, admin.installMethod, admin.installMethodSource], ["postgres", 17, "s3", "cluster", "kubernetes", "detected"]);
-  assert.equal(admin.text, `Flowplan 0.12.2 (release, build 28c0c38, built 2026-11-27T12:10Z, Node.js ${process.version}, kubernetes, PostgreSQL 17, S3 storage, cluster)`);
+  assert.deepEqual([admin.database, admin.databaseVersion, admin.storage, admin.mode, admin.installMethod, admin.installMethodSource], ["sqlite", null, "s3", "single", "kubernetes", "detected"]);
+  assert.equal(admin.text, `Flowplan 0.12.2 (release, build 28c0c38, built 2026-11-27T12:10Z, Node.js ${process.version}, kubernetes, SQLite, S3 storage, single instance)`);
   // The Kubernetes service address never goes in.
   assert.doesNotMatch(JSON.stringify(admin), /10\.0\.0\.1/);
   const sqlite = await backendDiagnostics({ isAdmin: true }, {}, probe({ exists: (p) => p === "/.dockerenv" }));

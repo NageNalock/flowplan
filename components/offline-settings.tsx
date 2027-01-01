@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useT } from "./i18n";
-import { ANDROID_APK_URL, APP_STORE_URL, DOWNLOAD_URL } from "@/lib/app-links";
+import { DESKTOP_REPO_URL, DOWNLOAD_URL } from "@/lib/app-links";
 import { friendlyError } from "./ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { CircleNotch } from "@phosphor-icons/react";
@@ -609,8 +609,8 @@ export function OfflineSettings({
         <SettingRow
           label={t("Synchronisierung", "Sync")}
           description={t(
-            "Dokumente und Whiteboards werden zusätzlich auf diesem Gerät gespeichert und nach Wiederherstellung der Verbindung zusammengeführt. Einträge in Datenbanken lassen sich offline anlegen, ändern und löschen; Konflikte kannst du danach auflösen.",
-            "Documents and whiteboards are also stored on this device and merged once the connection is back. Database records can be created, changed and deleted offline; you can resolve conflicts afterwards.",
+            "Dokumente werden zusätzlich auf diesem Gerät gespeichert und nach Wiederherstellung der Verbindung zusammengeführt. Einträge in Datenbanken lassen sich offline anlegen, ändern und löschen; Konflikte kannst du danach auflösen.",
+            "Documents are also stored on this device and merged once the connection is back. Database records can be created, changed and deleted offline; you can resolve conflicts afterwards.",
           )}
         >
           {null}
@@ -619,33 +619,17 @@ export function OfflineSettings({
       {!inApp && (
         <SettingGroup
           id="apps"
-          title={t("Apps", "Apps")}
+          title={t("Desktop-App & Mobil", "Desktop & mobile")}
           description={t(
-            "Flowplan auf weiteren Geräten – angemeldet bei derselben Instanz.",
-            "Flowplan on more devices – signed in to the same instance.",
+            "Eigener Desktop-Client aus deinem Fork sowie mobiler Zugriff per Browser / PWA – verbunden mit derselben Instanz.",
+            "Custom desktop client from your fork and mobile access via browser / PWA – connected to the same instance.",
           )}
         >
           <SettingRow
-            label={t("iPhone und iPad", "iPhone and iPad")}
+            label={t("Desktop-App (Persönlicher Fork)", "Desktop app (personal fork)")}
             description={t(
-              "Im App Store erhältlich – mit Widgets, Siri und Kurzbefehlen und Teilen aus jeder App.",
-              "Available on the App Store – with widgets, Siri and Shortcuts and sharing from any app.",
-            )}
-          >
-            <a
-              className="button"
-              href={APP_STORE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t("Im App Store laden", "Download on the App Store")}
-            </a>
-          </SettingRow>
-          <SettingRow
-            label={t("macOS, Windows und Linux", "macOS, Windows and Linux")}
-            description={t(
-              "Desktop-App mit Schnellerfassung von überall.",
-              "Desktop app with quick capture from anywhere.",
+              "Eigener Electron-Client (macOS, Windows, Linux) mit Schnellerfassung, lokalem MCP-Server und Remote-Agents-Runner.",
+              "Custom Electron client (macOS, Windows, Linux) with Quick Capture, local MCP server and Remote Agents runner.",
             )}
           >
             <a
@@ -654,24 +638,33 @@ export function OfflineSettings({
               target="_blank"
               rel="noopener noreferrer"
             >
-              {t("Herunterladen", "Download")}
+              {t("GitHub Releases", "GitHub Releases")}
             </a>
           </SettingRow>
           <SettingRow
-            label="Android"
+            label={t("Desktop-Quellcode", "Desktop source")}
             description={t(
-              "App direkt von flowplan.org, ohne Play Store: die Datei öffnen und installieren; neue Versionen findet die App selbst.",
-              "App straight from flowplan.org, without the Play Store: open the file and install it; the app finds new versions by itself.",
+              "Quellcode-Repository des angepassten Desktop-Clients.",
+              "Source repository of the customised desktop client.",
             )}
           >
             <a
               className="button"
-              href={ANDROID_APK_URL}
+              href={DESKTOP_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
             >
-              {t("Herunterladen", "Download")}
+              {t("Repository öffnen", "Open repository")}
             </a>
+          </SettingRow>
+          <SettingRow
+            label={t("Smartphone & Tablet (PWA)", "Phone & tablet (PWA)")}
+            description={t(
+              "Dieser Fork ist vom offiziellen Flowplan-Projekt abgewichen und nutzt nicht die offiziellen App-Store-/APK-Versionen. Öffne deine Instanz-Adresse einfach in Safari oder Chrome und nutze „Zum Home-Bildschirm hinzufügen“.",
+              "This fork has diverged from upstream Flowplan and does not use the upstream App Store or APK releases. Open your instance URL in Safari or Chrome and use “Add to Home Screen”.",
+            )}
+          >
+            <StatusBadge tone="ok">{t("Browser / PWA", "Browser / PWA")}</StatusBadge>
           </SettingRow>
         </SettingGroup>
       )}

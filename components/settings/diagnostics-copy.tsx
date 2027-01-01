@@ -64,16 +64,16 @@ export function DiagnosticsCopy({ backend, anchor }: { backend?: BackendDiagnost
     <SettingRow
       anchor={anchor}
       wide
-      label={t("Für Bug-Report kopieren", "Copy for bug report")}
+      label={t("Diagnosezeile kopieren", "Copy diagnostics")}
       description={
         data?.scope === "admin"
           ? t(
-              "Version, Build, Node.js, Installationsart, Datenbank, Speicher und Betriebsart dieser Instanz und dein Gerät – zum Einfügen in einen Bug-Report. Ohne Namen, Adressen oder Hosts.",
-              "Version, build, Node.js, install method, database, storage and mode of this instance, and your device – to paste into a bug report. No names, addresses or hosts.",
+              "Version, Build, Node.js, Installationsart, Datenbank, Speicher und Client-Umgebung in einer Zeile – ohne Namen, Adressen oder Hosts.",
+              "Version, build, Node.js, install method, database, storage and client environment in one line – no names, addresses or hosts.",
             )
           : t(
-              "Version und Build dieser Instanz und dein Gerät – zum Einfügen in einen Bug-Report. Ohne Namen, Adressen oder Hosts.",
-              "Version and build of this instance, and your device – to paste into a bug report. No names, addresses or hosts.",
+              "Version, Build und Client-Umgebung in einer Zeile – ohne Namen, Adressen oder Hosts.",
+              "Version, build and client environment in one line – no names, addresses or hosts.",
             )
       }
     >
@@ -84,7 +84,7 @@ export function DiagnosticsCopy({ backend, anchor }: { backend?: BackendDiagnost
         <div className="about-diagnostics-actions">
           <button type="button" className="button" onClick={() => void copy()} disabled={!text}>
             {state === "copied" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-            {state === "copied" ? t("Kopiert", "Copied") : t("Für Bug-Report kopieren", "Copy for bug report")}
+            {state === "copied" ? t("Kopiert", "Copied") : t("Diagnose kopieren", "Copy diagnostics")}
           </button>
           <span role="status" className="about-diagnostics-status">
             {state === "copied"

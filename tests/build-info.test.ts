@@ -8,7 +8,7 @@ const build: BuildInfo = {
   commit: "abc1234def5678abc1234def5678abc1234def56",
   builtAt: "2026-11-10T09:00:00.000Z",
   node: "v26.1.0",
-  repository: "https://github.com/yannicschuller/flowplan",
+  repository: "https://github.com/NageNalock/flowplan",
 };
 
 test("the version line names version, channel, commit, build time and Node.js", () => {

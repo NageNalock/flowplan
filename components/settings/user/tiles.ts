@@ -40,13 +40,17 @@ export function userTiles(boot: Bootstrap, theme: ThemeChoice, t: T): Record<str
       line: t("SMTP-Versand & Pulse-Mail-Alerts", "SMTP delivery & Pulse mail alerts"),
     },
     devices: {
-      line: t("API-Tokens, MCP & Offline-Kopie", "API tokens, MCP & offline copy"),
+      line: t("API-Tokens, MCP, Offline & Desktop-App", "API tokens, MCP, offline & desktop app"),
     },
     data: {
       line: t("Import, Export, Drucken, Tags, Auto-Links", "Import, export, print, tags, auto-links"),
     },
     about: {
-      line: [boot.instance?.about?.version ? `Flowplan ${boot.instance.about.version}` : "", "Single-Owner Control Center"].filter(Boolean).join(" · "),
+      line: [
+        boot.instance?.about?.version ? `Flowplan ${boot.instance.about.version}` : "",
+        boot.instance?.about?.commit ? boot.instance.about.commit.slice(0, 7) : "",
+        t("Persönlicher Fork", "Personal fork"),
+      ].filter(Boolean).join(" · "),
     },
   };
 }

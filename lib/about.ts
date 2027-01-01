@@ -14,7 +14,10 @@ import { buildInfo } from "./build-info";
 
 // No server-only imports: the settings page and the sign-in page use the
 // addresses below as well.
-export const GITHUB_URL = "https://github.com/yannicschuller/flowplan";
+export const GITHUB_URL = "https://github.com/NageNalock/flowplan";
+export const DESKTOP_REPO_URL = "https://github.com/NageNalock/flowplan-desktop";
+export const DESKTOP_RELEASES_URL = `${DESKTOP_REPO_URL}/releases`;
+export const UPSTREAM_URL = "https://github.com/yannicschuller/flowplan";
 
 export const LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html";
 export const SPONSOR_URL = "https://github.com/sponsors/yannicschuller";
