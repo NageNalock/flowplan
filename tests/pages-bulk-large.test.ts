@@ -100,9 +100,6 @@ test("more pages than the limit: a specific message, nothing changed", async () 
   );
   assert.equal(englishMessage("Höchstens 1000 Seiten auf einmal."), "At most 1000 pages at a time.");
   assert.equal(localizedMessage("Höchstens 1000 Seiten auf einmal.", "de"), "Höchstens 1000 Seiten auf einmal.");
-  // The reporter's language: no longer "Entrada inválida.".
-  await (await import("../lib/i18n-catalogs-server")).ensureCatalog("pt");
-  assert.equal(localizedMessage("Höchstens 1000 Seiten auf einmal.", "pt"), "No máximo 1000 páginas de cada vez.");
   assert.equal((await one<{ deleted_at: string | null }>("SELECT deleted_at FROM pages WHERE id=?", kept))!.deleted_at, null);
 });
 

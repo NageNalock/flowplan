@@ -50,7 +50,6 @@ import { siteUrl } from "@/lib/seo";
 import { LocaleProvider } from "@/components/i18n";
 import { catalogScript } from "@/lib/i18n-catalogs-server";
 import { PdfViewerHost } from "@/components/pdf-viewer";
-import { ModelViewerHost } from "@/components/model-viewer";
 import { HtmlViewerHost } from "@/components/html-viewer";
 import { SheetViewerHost } from "@/components/sheet-viewer";
 import { OfficeViewerHost } from "@/components/office-viewer";
@@ -159,7 +158,6 @@ export default async function RootLayout({
           <TouchFeedback />
           {children}
           <PdfViewerHost />
-          <ModelViewerHost />
           <HtmlViewerHost />
           <SheetViewerHost />
           <OfficeViewerHost />

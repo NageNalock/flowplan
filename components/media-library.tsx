@@ -4,15 +4,12 @@ import { LOCALE_TAG } from "@/lib/locale-tag";
 import { FILES_BULK_MAX } from "@/lib/bulk-limits";
 import { useT } from "./i18n";
 import { PdfThumbnail, openPdfPanel } from "./pdf-viewer";
-import { isDrawingFormat, isModelName, modelFormatOf } from "@/lib/model-formats";
 import { isHtmlName } from "@/lib/html-files";
 import { isPreviewableSheet, isSheetName, sheetKindOf } from "@/lib/sheet-files";
 import { isOfficeName, isPresentationKind, isPreviewableOffice, officeKindOf } from "@/lib/office-files";
 import { Modal } from "./ui";
 import { useEffect, useRef, useState } from "react";
 import {
-  Blueprint,
-  Cube,
   File as FileIcon,
   FileAudio,
   FileCsv,
@@ -35,8 +32,6 @@ const kinds: [MediaKind, string, string][] = [
   ["video", "Videos", "Videos"],
   ["audio", "Audio", "Audio"],
   ["pdf", "PDF", "PDF"],
-  // 3D models and 2D drawings (DXF, DWG) alike: the kind is "model".
-  ["model", "3D/CAD", "3D/CAD"],
   ["other", "Sonstige", "Other"],
 ];
 const size = (bytes: number) =>
@@ -280,7 +275,6 @@ export function MediaLibrary({
               rel="noopener noreferrer"
               aria-label={t(`${item.name} öffnen`, `Open ${item.name}`)}
               data-pdf={item.kind === "pdf" ? item.name : undefined}
-              data-model={item.kind === "model" || isModelName(item.name) ? item.name : undefined}
               data-html={isHtmlName(item.name) ? item.name : undefined}
               data-sheet={isPreviewableSheet(item.name) ? item.name : undefined}
               data-office={isPreviewableOffice(item.name) ? item.name : undefined}
@@ -294,10 +288,6 @@ export function MediaLibrary({
                 <FileAudio size={36} />
               ) : item.kind === "pdf" ? (
                 <PdfThumbnail src={item.url} width={180} />
-              ) : isDrawingFormat(modelFormatOf(item.name)) ? (
-                <Blueprint size={36} weight="duotone" />
-              ) : item.kind === "model" || isModelName(item.name) ? (
-                <Cube size={36} weight="duotone" />
               ) : isHtmlName(item.name) ? (
                 <FileHtml size={36} weight="duotone" />
               ) : isSheetName(item.name) ? (

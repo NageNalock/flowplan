@@ -4,7 +4,6 @@
 import { closeSync, createReadStream, createWriteStream, fstatSync, openSync, readSync, renameSync, rmSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "./auth";
-import { modelUploadMime } from "./model-formats";
 
 // Uploads must say how large they are; a body without Content-Length
 // (chunked) would be read into memory before any limit applies.
@@ -57,8 +56,8 @@ export function verifiedMime(claimed: string, data: Buffer) {
 // The type of an upload with its name: 3D and CAD files (#384, by their
 // extension – browsers send no or differing types for them) get their
 // model/* type when the content fits, everything else verifiedMime.
-export function uploadMime(claimed: string, name: string, data: Buffer) {
-  return modelUploadMime(name, data.subarray(0, 512)) ?? verifiedMime(claimed, data);
+export function uploadMime(claimed: string, _name: string, data: Buffer) {
+  return verifiedMime(claimed, data);
 }
 
 // Notebook recordings (lib/notebook-audio.ts) take only what MediaRecorder

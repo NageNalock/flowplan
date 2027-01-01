@@ -7,13 +7,11 @@
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { DOMSerializer } from "@tiptap/pm/model";
 import type { Node as TiptapNode } from "@tiptap/core";
-import { Blueprint, Cube, FileHtml, FilePdf } from "@phosphor-icons/react";
+import { FileHtml, FilePdf } from "@phosphor-icons/react";
 import { PdfThumbnail, openPdf } from "./pdf-viewer";
-import { openModel } from "./model-viewer";
 import { openHtml } from "./html-viewer";
 import { SheetCard } from "./sheet-card";
 import { OfficeCard } from "./office-card";
-import { MODEL_FORMAT_LABELS, isDrawingFormat, modelFormatOf } from "@/lib/model-formats";
 import { useT } from "./i18n";
 
 function PdfCard({ node, selected }: NodeViewProps) {
@@ -36,41 +34,6 @@ function PdfCard({ node, selected }: NodeViewProps) {
         <PdfThumbnail src={src} width={260} />
         <span className="pdf-card-name">
           <FilePdf size={16} /> {title || "PDF"}
-        </span>
-      </button>
-    </NodeViewWrapper>
-  );
-}
-
-function ModelCard({ node, selected }: NodeViewProps) {
-  const t = useT();
-  // A card of its own size: no width (and no style attribute).
-  const { src, title } = node.attrs as { src: string; title: string };
-  const name = title || "3D";
-  const format = modelFormatOf(name);
-  const drawing = isDrawingFormat(format);
-  return (
-    <NodeViewWrapper
-      className={`model-block${selected ? " is-selected" : ""}`}
-      data-model={src}
-      data-title={title}
-      contentEditable={false}
-    >
-      <button
-        type="button"
-        className="model-card"
-        onClick={() => openModel(src, name)}
-        aria-label={drawing ? t(`Zeichnung „${name}“ öffnen`, `Open drawing “${name}”`) : t(`3D-Modell „${name}“ öffnen`, `Open 3D model “${name}”`)}
-      >
-        <span className="model-card-icon" aria-hidden>
-          {drawing ? <Blueprint size={30} weight="duotone" /> : <Cube size={30} weight="duotone" />}
-        </span>
-        <span className="model-card-text">
-          <span className="model-card-name">{name}</span>
-          <small>
-            {format ? `${MODEL_FORMAT_LABELS[format]} · ` : ""}
-            {drawing ? t("Im Zeichnungs-Viewer öffnen", "Open in drawing viewer") : t("Im 3D-Viewer öffnen", "Open in 3D viewer")}
-          </small>
         </span>
       </button>
     </NodeViewWrapper>
@@ -100,13 +63,11 @@ export function withPdfView<T extends TiptapNode>(media: T): T {
   return media.extend({
     addNodeView() {
       const pdf = ReactNodeViewRenderer(PdfCard);
-      const model = ReactNodeViewRenderer(ModelCard);
       const html = ReactNodeViewRenderer(HtmlCard);
       const sheet = ReactNodeViewRenderer(SheetCard);
       const office = ReactNodeViewRenderer(OfficeCard);
       return (props) => {
         if (props.node.attrs.kind === "pdf") return pdf(props);
-        if (props.node.attrs.kind === "model") return model(props);
         if (props.node.attrs.kind === "html") return html(props);
         if (props.node.attrs.kind === "sheet") return sheet(props);
         if (props.node.attrs.kind === "office") return office(props);

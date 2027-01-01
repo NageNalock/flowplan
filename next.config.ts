@@ -122,7 +122,6 @@ const config: NextConfig = {
   serverExternalPackages: [
     "node:sqlite",
     "pdfjs-dist",
-    "tesseract.js",
     "ssh2",
     "pg",
     "yjs",
@@ -132,46 +131,15 @@ const config: NextConfig = {
     "isomorphic-git",
     "emojibase-data",
   ],
-  // The PDF text worker loads pdf.js and its worker module at runtime (not
-  // their minified twins or the scripting sandbox; an include here is kept
-  // even where an exclude below matches it).
   outputFileTracingIncludes: {
     "/*": [
       "./node_modules/pdfjs-dist/legacy/build/{pdf,pdf.worker}.mjs",
       // Its worker thread (lib/pdf-text.ts), plain JavaScript run as it is.
       "./lib/workers/*.mjs",
-      // OCR: worker script, WebAssembly core and bundled language data.
-      "./node_modules/tesseract.js/src/**/*",
-      // Only the LSTM cores (lib/ocr.ts asks for OEM 1) as .js and .wasm;
-      // the *.wasm.js copies are the browser's.
-      "./node_modules/tesseract.js-core/index.js",
-      "./node_modules/tesseract.js-core/tesseract-core-lstm.{js,wasm}",
-      "./node_modules/tesseract.js-core/tesseract-core-simd-lstm.{js,wasm}",
-      "./node_modules/tesseract.js-core/tesseract-core-relaxedsimd-lstm.{js,wasm}",
-      // The language data lib/ocr.ts copies (4.0.0, not 4.0.0_best_int).
-      "./node_modules/@tesseract.js-data/deu/4.0.0/*",
-      "./node_modules/@tesseract.js-data/eng/4.0.0/*",
-      "./node_modules/@tesseract.js-data/fra/4.0.0/*",
-      "./node_modules/@tesseract.js-data/chi_sim/4.0.0/*",
-      // zlibjs and idb-keyval are only for tesseract.js's browser worker;
-      // in Node.js it unpacks with zlib and caches in files.
-      "./node_modules/bmp-js/**/*",
-      "./node_modules/wasm-feature-detect/**/*",
       // PDF viewer in the browser: fonts, character maps and decoders.
       "./node_modules/pdfjs-dist/cmaps/*",
       "./node_modules/pdfjs-dist/standard_fonts/*",
       "./node_modules/pdfjs-dist/wasm/*",
-      // The 3D viewer's CAD reader for STEP and IGES (app/occt, #384).
-      "./node_modules/occt-import-js/dist/occt-import-js.wasm",
-      // The drawing viewer's DWG reader (app/libredwg, LibreDWG, GPL-3.0).
-      "./node_modules/@mlightcad/libredwg-web/dist/libredwg-web.js",
-      "./node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.{js,wasm}",
-      // Typst preview of code blocks (app/typst): WebAssembly and fonts.
-      "./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/*.wasm",
-      "./node_modules/@myriaddreamin/typst-ts-renderer/pkg/*.wasm",
-      "./node_modules/@typst-wasm/fonts/dist/files/LibertinusSerif-*.otf",
-      "./node_modules/@typst-wasm/fonts/dist/files/NewCMMath-Regular.otf",
-      "./node_modules/@typst-wasm/fonts/dist/files/DejaVuSansMono*.ttf",
       // The PostgreSQL schema, read from its file (lib/db-driver/pg-schema-file.ts).
       "./lib/db-driver/postgres-schema.json",
       // The curated release notes for "Neu in Flowplan" (#223, lib/release-notes.ts).
@@ -200,10 +168,6 @@ const config: NextConfig = {
       "./node_modules/@img/sharp-wasm32/**/*",
       "./node_modules/@img/sharp-webcontainers-wasm32/**/*",
       "./node_modules/@img/sharp-freebsd-wasm32/**/*",
-      "./node_modules/tesseract.js-core/tesseract-core.{js,wasm}",
-      "./node_modules/tesseract.js-core/tesseract-core-simd.{js,wasm}",
-      "./node_modules/tesseract.js-core/tesseract-core-relaxedsimd.{js,wasm}",
-      "./node_modules/tesseract.js-core/*.wasm.js",
       "./node_modules/pdfjs-dist/build/**/*",
       "./node_modules/pdfjs-dist/web/**/*",
       "./node_modules/pdfjs-dist/legacy/web/**/*",
@@ -215,11 +179,6 @@ const config: NextConfig = {
       "./node_modules/pdfjs-dist/legacy/build/pdf.sandbox.mjs",
       "./node_modules/pdfjs-dist/legacy/image_decoders/**/*",
       "./node_modules/pdfjs-dist/image_decoders/**/*",
-      // Unused OCR files: the other model of the language data (lib/ocr.ts
-      // reads 4.0.0) and the browser worker's helpers (see above).
-      "./node_modules/@tesseract.js-data/*/4.0.0_best_int/**/*",
-      "./node_modules/zlibjs/**/*",
-      "./node_modules/idb-keyval/**/*",
     ],
   },
   // The documentation is its own site (github.com/yannicschuller/flowplan-docs).

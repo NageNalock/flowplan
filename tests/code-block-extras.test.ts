@@ -29,8 +29,6 @@ import { htmlToMarkdown, markdownSource } from "../lib/markdown";
 import { documentSchema } from "../lib/document-schema";
 import { codeLinesKey, codeLinesPlugin, lineStarts } from "../lib/code-lines-plugin";
 import { htmlPreviewDocument, HTML_PREVIEW_CSP, latexFormulas, svgImage } from "../lib/code-preview";
-import { typstError } from "../lib/typst-render";
-import { TYPST_FONTS } from "../lib/typst-assets";
 import { chatTextToHtml, looksLikeChatText } from "../lib/chat-paste";
 import { renderNodes, parseHtml } from "../lib/importers/html";
 import { customHostRoute } from "../lib/custom-domain-routing";
@@ -83,7 +81,7 @@ test("preview kinds, default views and collapsing", () => {
   assert.equal(previewKind("mermaid"), "mermaid");
   assert.equal(previewKind("latex"), "latex");
   assert.equal(previewKind("tex"), "latex");
-  assert.equal(previewKind("typst"), "typst");
+  assert.equal(previewKind("typst"), null);
   assert.equal(previewKind("javascript"), null);
   // Readers see the preview, editors the code – unless the block says.
   assert.equal(effectiveView(null, "html", false), "preview");
@@ -232,22 +230,4 @@ test("HTML previews run nothing and load nothing; SVG, LaTeX and Typst helpers",
   assert.ok("url" in svg && decodeURIComponent(svg.url).includes('xmlns="http://www.w3.org/2000/svg"'));
   assert.deepEqual(latexFormulas("$$a^2$$\n\n\\[ b \\]\n\nc + d"), ["a^2", "b", "c + d"]);
   assert.equal(latexFormulas("\\documentclass{article}\n\\begin{document}x\\end{document}"), null);
-  const line = (n: number) => `Zeile ${n}`;
-  assert.equal(typstError([{ range: "3:4-3:9", severity: "error", message: "unknown variable: x" }], line), "Zeile 3: unknown variable: x");
-  assert.equal(typstError([], line), null);
-  assert.ok(TYPST_FONTS.includes("NewCMMath-Regular.otf"));
-  // A publication on its own domain loads the Typst files too.
-  assert.deepEqual(customHostRoute({ status: "verified", token: "abc" }, "/typst/compiler.wasm", "GET"), { kind: "next" });
-});
-
-test("the Typst route serves the compiler, renderer and fonts, nothing else", async () => {
-  const { GET } = await import("../app/typst/[file]/route");
-  const get = (file: string) => GET(new Request(`http://x/typst/${file}`), { params: Promise.resolve({ file }) });
-  const wasm = await get("renderer.wasm");
-  assert.equal(wasm.status, 200);
-  assert.equal(wasm.headers.get("content-type"), "application/wasm");
-  const font = await get("LibertinusSerif-Regular.otf");
-  assert.equal(font.status, 200);
-  assert.equal(font.headers.get("content-type"), "font/otf");
-  for (const name of ["../package.json", "NewCM10-Regular.otf", "constructor", "__proto__"]) assert.equal((await get(name)).status, 404, name);
 });

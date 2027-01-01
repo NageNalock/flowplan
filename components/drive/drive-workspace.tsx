@@ -58,12 +58,10 @@ import { PdfThumbnail, isPdfName, openPdf, openPdfPanel, pdfPanelAvailable } fro
 import { openOffice } from "../office-viewer";
 import { openSheet } from "../sheet-viewer";
 import { openHtml } from "../html-viewer";
-import { openModel } from "../model-viewer";
 import { ImageViewer } from "../image-viewer";
 import { isPreviewableOffice } from "@/lib/office-files";
 import { isPreviewableSheet } from "@/lib/sheet-files";
 import { isHtmlName } from "@/lib/html-files";
-import { isModelName } from "@/lib/model-formats";
 import { localeTag } from "@/lib/i18n";
 import {
   formatDriveBytes,
@@ -464,10 +462,6 @@ export function DriveWorkspace({
       openHtml(item.url, item.name);
       return;
     }
-    if (isModelName(item.name)) {
-      openModel(item.url, item.name);
-      return;
-    }
     setInspectItem(item);
   };
 
@@ -477,8 +471,7 @@ export function DriveWorkspace({
     isPdfName(item.name) ||
     isPreviewableOffice(item.name) ||
     isPreviewableSheet(item.name) ||
-    isHtmlName(item.name) ||
-    isModelName(item.name);
+    isHtmlName(item.name);
 
   // ---- Copy Note Reference ----
   const copyReference = async (item: DriveItem) => {

@@ -35,8 +35,6 @@ const rowsOf = async (uid: string) =>
   await all<Note & { kind: string | null }>("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC,seq DESC", uid);
 const de = (d: string, _e: string) => d;
 const en = translate("en");
-await (await import("../lib/i18n-catalogs-server")).ensureCatalog("fr");
-const fr = translate("fr");
 
 test("schema 136 adds the structured columns to notifications", async () => {
   const columns = (db().prepare("PRAGMA table_info(notifications)").all() as { name: string }[]).map((c) => c.name);
@@ -62,7 +60,7 @@ test("a comment notifies with its author, type, page and first words", async () 
     { actor: line.actor, title: line.title, place: line.place, category: line.category, plain: line.plain },
     { actor: { id: jonas.id, name: "Jonas W." }, title: "commented", place: "Q1-Roadmap", category: "comment", plain: false },
   );
-  assert.equal(notificationLine(n, fr).title, "a commenté");
+  assert.equal(notificationLine(n, en).title, "commented");
   assert.equal(notificationLine(n, de).title, "hat kommentiert");
   assert.equal(notificationActionLabel(line, en), "Reply");
   await run("DELETE FROM notifications");

@@ -27,8 +27,7 @@ import { TagCellInput } from "./tag-cell-input";
 import { OptionInput, type CreateOption } from "./option-picker";
 import { isMultiPerson, personIds } from "@/lib/person-values";
 import { PageIcon } from "./ui";
-import { Cube, Eye } from "@phosphor-icons/react";
-import { isModelName } from "@/lib/model-formats";
+import { Eye } from "@phosphor-icons/react";
 import { isHtmlName } from "@/lib/html-files";
 import { openHtml } from "./html-viewer";
 import { isPreviewableSheet } from "@/lib/sheet-files";
@@ -673,8 +672,6 @@ function FilesInput({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={url} alt="" className="file-thumb" />
               )}
-              {/* A 3D file (#384): the link opens the 3D viewer. */}
-              {!image(url) && isModelName(fileLabel(url, names)) && <Cube size={16} aria-hidden className="file-model-icon" />}
               <a href={url} target="_blank" rel="noreferrer noopener">
                 {fileLabel(url, names)}
               </a>

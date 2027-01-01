@@ -91,14 +91,11 @@ test("numbering: per kind in document order, only blocks with a caption, in the 
   const tree = doc(html);
   const numbers = [...captionNumbers(tree).values()].map((n) => `${n.kind} ${n.number}`);
   assert.deepEqual(numbers, ["figure 1", "table 1", "figure 2", "listing 1", "table 2"]);
-  await (await import("../lib/i18n-catalogs-server")).ensureCatalog("fr");
   const de = translate("de"),
-    en = translate("en"),
-    fr = translate("fr");
+    en = translate("en");
   assert.equal(captionLabel("figure", 3, de), "Abbildung 3");
   assert.equal(captionLabel("table", 1, en), "Table 1");
   assert.equal(captionLabel("listing", 2, en), "Listing 2");
-  assert.equal(captionLabel("table", 4, fr), "Tableau 4");
   // The walk the exports use gives the same order.
   const next = captionCounter(true, en);
   const labels: string[] = [];

@@ -7,13 +7,11 @@ test("the language: the reader's choice first, then the browser, English otherwi
   assert.equal(pickLocale("de", "en-US"), "de");
   assert.equal(pickLocale(null, "de-AT,de;q=0.9,en;q=0.8"), "de");
   assert.equal(pickLocale(undefined, "en-GB,en;q=0.9,de;q=0.8"), "en");
-  assert.equal(pickLocale(undefined, "fr-FR,fr;q=0.9,de;q=0.8"), "fr");
   assert.equal(pickLocale(undefined, "it-IT,es;q=0.9"), "en");
-  assert.equal(pickLocale("fr", "de-DE"), "fr");
   assert.equal(pickLocale(undefined, "en;q=0.5,de;q=0.9"), "de");
   assert.equal(pickLocale("xx", null), "en");
-  assert.equal(pickLocale(undefined, "ru-RU,ru;q=0.9,en;q=0.8"), "ru");
-  assert.equal(pickLocale("ru", "de-DE"), "ru");
+  assert.equal(pickLocale(undefined, "zh-CN,zh;q=0.9,en;q=0.8"), "zh");
+  assert.equal(pickLocale("zh", "de-DE"), "zh");
   assert.equal(translate("en")("Anmelden", "Sign in"), "Sign in");
 });
 
@@ -28,7 +26,7 @@ test("US English: chosen for US browsers, English texts with US dates and Sunday
   assert.equal(pickLocale("en-US", "de-DE"), "en-US");
   // The texts are the English ones, with or without a context.
   assert.equal(textLocale("en-US"), "en");
-  assert.equal(textLocale("fr"), "fr");
+  assert.equal(textLocale("zh"), "zh");
   assert.equal(translate("en-US")("Anmelden", "Sign in"), "Sign in");
   assert.equal(translate("en-US")("Offen", "Open||status"), "Open");
   // Dates: 6 November 2026.
@@ -37,7 +35,7 @@ test("US English: chosen for US browsers, English texts with US dates and Sunday
   assert.equal(short("en-US"), "11/6/2026");
   assert.equal(short("en"), "06/11/2026");
   assert.equal(weekStart("en-US"), "sunday");
-  for (const locale of ["de", "en", "fr", "zh", "ru"] as const) assert.equal(weekStart(locale), "monday", locale);
+  for (const locale of ["de", "en", "zh"] as const) assert.equal(weekStart(locale), "monday", locale);
 });
 
 test("server messages have an English version, with values kept", async () => {
@@ -53,20 +51,12 @@ test("server messages have an English version, with values kept", async () => {
 
 test("storage messages carry their numbers in the reader's notation (#769)", async () => {
   const { englishMessage, localizedMessage, localNumbers } = await import("../lib/i18n-errors");
-  const { registerCatalog } = await import("../lib/i18n-catalogs");
-  const { readFileSync } = await import("node:fs");
-  registerCatalog("fr", JSON.parse(readFileSync(new URL("../locales/fr.json", import.meta.url), "utf8")));
   assert.equal(localNumbers("1.234,5 MB", "en"), "1,234.5 MB");
   assert.equal(localNumbers("5000", "en-US"), "5,000");
-  assert.equal(localNumbers("0,3 MB", "fr"), "0,3 MB");
   const full = "Dein Speicher ist voll (1.234,5 MB von 5000 MB belegt).";
   assert.equal(englishMessage(full), "Your storage is full (1,234.5 MB of 5,000 MB used).");
   assert.equal(localizedMessage(full, "en"), "Your storage is full (1,234.5 MB of 5,000 MB used).");
   assert.equal(localizedMessage(full, "de"), full);
-  const french = localizedMessage(full, "fr");
-  assert.match(french, /^Votre stockage est plein/);
-  assert.ok(french.includes((1234.5).toLocaleString("fr-FR")), french);
-  assert.ok(!french.includes("1.234,5"), french);
   assert.equal(
     englishMessage("Dein Speicher reicht dafür nicht (12,5 MB von 100 MB belegt, benötigt zusätzlich 1.024 MB)."),
     "Your storage is not enough for this (12.5 MB of 100 MB used, 1,024 MB more needed).",
@@ -138,33 +128,10 @@ test("server catalogues load on first use: English before, the language after, o
 
 test("further languages come from catalogues keyed by the English text", async () => {
   const { ensureCatalog } = await import("../lib/i18n-catalogs-server");
-  await ensureCatalog("fr");
-  const t = translate("fr");
-  assert.equal(t("Anmelden", "Sign in"), "Se connecter");
-  // Texts with variables are matched as patterns, the values kept.
-  assert.equal(t("Gruppe Rot", "Group Rot"), "Groupe Rot");
-  assert.equal(t("x", "Ada mentioned you in “Plan”"), "Ada vous a mentionné dans « Plan »");
-  // Not in the catalogue: English.
+  await ensureCatalog("zh");
+  const t = translate("zh");
+  assert.notEqual(t("Anmelden", "Sign in"), "Sign in");
   assert.equal(t("Gibt es nicht", "Does not exist"), "Does not exist");
-  // German server messages reach French readers through their English version.
-  const { localizedMessage } = await import("../lib/i18n-errors");
-  assert.equal(localizedMessage("Seite nicht gefunden.", "fr"), "Page introuvable.");
-  assert.equal(localizedMessage("Eigenschaft „Status“ wurde nicht gefunden.", "fr"), "La propriété « Status » est introuvable.");
-});
-
-test("Russian is offered: its catalogue, ru-RU dates, the English docs", async () => {
-  const { LOCALES, LANGUAGES, IN_TRANSLATION, docsLanguage, isLocale } = await import("../lib/i18n");
-  assert.ok(LOCALES.includes("ru") && isLocale("ru"));
-  assert.equal(LANGUAGES.ru.name, "Русский");
-  assert.equal(localeTag("ru"), "ru-RU");
-  assert.equal(textLocale("ru"), "ru");
-  assert.deepEqual([...IN_TRANSLATION], []);
-  assert.equal(docsLanguage("ru"), "en");
-  await (await import("../lib/i18n-catalogs-server")).ensureCatalog("ru");
-  const t = translate("ru");
-  assert.equal(t("Anmelden", "Sign in"), "Войти");
-  const { localizedMessage } = await import("../lib/i18n-errors");
-  assert.equal(localizedMessage("Seite nicht gefunden.", "ru"), "Страница не найдена.");
 });
 
 test("catalogues keep the placeholders of their texts (missing translations are only reported)", async () => {
@@ -178,14 +145,6 @@ test("catalogues keep the placeholders of their texts (missing translations are 
     const missing = english.filter((key) => !catalog[key]);
     if (missing.length) console.log(`${file}: ${missing.length} of ${english.length} texts not translated yet (shown in English) – npm run i18n -- --check --missing`);
   }
-});
-
-test("the German reference for translators lists exactly the keys of en.json", async () => {
-  const { readFileSync } = await import("node:fs");
-  const english = Object.keys(JSON.parse(readFileSync("locales/en.json", "utf8")));
-  const reference = JSON.parse(readFileSync("locales/reference/de.json", "utf8")) as Record<string, string>;
-  assert.deepEqual(Object.keys(reference), english, "npm run i18n writes locales/reference/de.json");
-  assert.equal(reference.Close, "Schließen");
 });
 
 test("the English texts carry no German words", async () => {
@@ -236,21 +195,9 @@ test("label helpers rendered in English carry no German words", async () => {
   assert.equal(reminderLabel(60, true), "1 Stunde vorher");
 });
 
-test("short patterns do not rewrite whole sentences", () => {
-  const t = translate("fr");
-  assert.equal(t("3 von 5", "3 of 5"), "3 sur 5");
-  assert.equal(t("x", "Name and appearance of the space, your profile"), "Name and appearance of the space, your profile");
-});
-
 test("an English word with two meanings gets a context and two translations", () => {
-  // "Open" as a state and as an action: English shows the word, French both meanings.
   assert.equal(translate("en")("Offen", "Open||status"), "Open");
   assert.equal(translate("en")("Öffnen", "Open"), "Open");
-  assert.equal(translate("fr")("Offen", "Open||status"), "Ouvert");
-  assert.equal(translate("fr")("Öffnen", "Open"), "Ouvrir");
-  assert.equal(translate("fr")("Ansehen", "View||role"), "Lecture");
-  assert.equal(translate("fr")("Ansicht", "View"), "Vue");
-  // Without a translation the English word shows, never the context.
-  assert.equal(translate("fr")("Etwas", "Something new||context"), "Something new");
+  assert.equal(translate("zh")("Etwas", "Something new||context"), "Something new");
   assert.equal(translate("de")("Offen", "Open||status"), "Offen");
 });

@@ -7,14 +7,12 @@ import type { Identity } from "../lib/types";
 process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-ocr-"));
 const { writeZip } = await import("../lib/archive");
 const { officeText, officeKind } = await import("../lib/office-text");
-const { ocrImage, stopOcr } = await import("../lib/ocr");
-const { pdfScanImages, pdfText } = await import("../lib/pdf-text");
+const { pdfText } = await import("../lib/pdf-text");
 const { run, id } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const { extractPendingFileTexts } = await import("../lib/file-text");
 const { searchWorkspace } = await import("../lib/search-index");
-after(() => stopOcr());
 
 const zip = (files: Record<string, string>) =>
   writeZip(new Map(Object.entries(files).map(([k, v]) => [k, Buffer.from(v)])));
@@ -53,17 +51,6 @@ test("Office documents yield their text", async () => {
     await officeText(odt, "odt"),
     "Protokoll\nTeilnehmer: Kim und Lea",
   );
-});
-
-test("scanned images and PDFs are recognised", async () => {
-  const text = await ocrImage(readFileSync("tests/fixtures/scan.png"));
-  assert.match(text, /Rechnung/);
-  assert.match(text, /4711/);
-  const pdf = readFileSync("tests/fixtures/scan.pdf");
-  assert.equal((await pdfText(pdf)).trim(), "");
-  const pages = await pdfScanImages(pdf);
-  assert.equal(pages.length, 1);
-  assert.match(await ocrImage(pages[0]), /Wartungsvertrag/);
 });
 
 test("the background extraction makes Office files and scans searchable", async (t) => {

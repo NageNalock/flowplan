@@ -2,9 +2,8 @@ import { ensureLocal } from "./storage";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { all, run } from "./db";
-import { MAX_PDF_TEXT, pdfScanImages, pdfText } from "./pdf-text";
+import { MAX_PDF_TEXT, pdfText } from "./pdf-text";
 import { OFFICE_TYPES, officeKind, officeText } from "./office-text";
-import { ocrImage } from "./ocr";
 import { leaderDuty } from "./cluster/leader";
 
 const MAX_PDF_BYTES = 50 * 1024 * 1024,
@@ -24,11 +23,7 @@ function withTimeout<T>(promise: Promise<T>, ms = TIMEOUT) {
   ]).finally(() => clearTimeout(timer));
 }
 
-const OCR_TIMEOUT = 180000,
-  MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const ocrEnabled = () => process.env.FLOWPLAN_OCR !== "0";
-const IMAGE_TYPES = ["image/png", "image/jpeg"];
-// Office and image types are listed for the query; names catch Office
+// Office types are listed for the query; names catch Office
 // files uploaded without a specific type.
 const officeMimes = Object.keys(OFFICE_TYPES);
 
@@ -48,42 +43,21 @@ async function extract(file: { id: string; name: string; mime: string }) {
       status: "ok",
     };
   }
-  if (IMAGE_TYPES.includes(file.mime)) {
-    if (!ocrEnabled()) return { text: "", status: "skipped" };
-    if (size > MAX_IMAGE_BYTES) return { text: "", status: "too-large" };
-    return {
-      text: await withTimeout(ocrImage(readFileSync(path)), OCR_TIMEOUT),
-      status: "ocr",
-    };
-  }
   if (size > MAX_PDF_BYTES) return { text: "", status: "too-large" };
   const data = readFileSync(path);
   const text = await withTimeout(pdfText(data));
-  if (text.trim().length >= 20 || !ocrEnabled()) return { text, status: "ok" };
-  // Scanned documents: recognise the page images.
-  const pages = await withTimeout(pdfScanImages(data), OCR_TIMEOUT);
-  const recognised: string[] = [];
-  const started = Date.now();
-  for (const image of pages) {
-    if (Date.now() - started > OCR_TIMEOUT) break;
-    recognised.push(await withTimeout(ocrImage(image), OCR_TIMEOUT));
-  }
-  return {
-    text: [text, ...recognised].join("\n").trim().slice(0, MAX_PDF_TEXT),
-    status: pages.length ? "ocr" : "ok",
-  };
+  return { text, status: "ok" };
 }
-// Extracts text of PDFs, Office files and images without a stored result;
+// Extracts text of PDFs and Office files without a stored result;
 // failures are stored too, so a broken file is not retried on every run.
 export async function extractPendingFileTexts(limit = 5) {
   const pending = await all<{ id: string; name: string; mime: string }>(
     `SELECT f.id,f.name,f.mime FROM files f LEFT JOIN file_texts t ON t.file_id=f.id
-     WHERE t.file_id IS NULL AND f.deleted_at IS NULL AND (f.mime IN (${["application/pdf", ...IMAGE_TYPES, ...officeMimes].map(() => "?").join(",")})
+     WHERE t.file_id IS NULL AND f.deleted_at IS NULL AND (f.mime IN (${["application/pdf", ...officeMimes].map(() => "?").join(",")})
        OR lower(f.name) LIKE '%.docx' OR lower(f.name) LIKE '%.xlsx' OR lower(f.name) LIKE '%.pptx'
        OR lower(f.name) LIKE '%.odt' OR lower(f.name) LIKE '%.ods' OR lower(f.name) LIKE '%.odp')
      LIMIT ?`,
     "application/pdf",
-    ...IMAGE_TYPES,
     ...officeMimes,
     limit,
   );

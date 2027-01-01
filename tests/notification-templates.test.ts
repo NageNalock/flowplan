@@ -148,9 +148,9 @@ test("Matrix: HTML subset and plain body; Teams: Adaptive Card; Discord: embed",
 
 test("every event has a default template and a sample that renders in every format", async () => {
   const { ensureCatalog } = await import("../lib/i18n-catalogs-server");
-  for (const lang of ["fr", "zh", "ru"]) await ensureCatalog(lang);
+  await ensureCatalog("zh");
   for (const event of [...templates.noticeEvents, "test" as const])
-    for (const lang of ["de", "en", "fr", "zh", "ru"] as const) {
+    for (const lang of ["de", "en", "zh"] as const) {
       const sample = sampleNotice(event, lang);
       for (const format of ["slack", "matrix", "teams", "discord"] as const) {
         const json = JSON.stringify(templates.renderPayload(format, sample, { config: { language: lang } }));

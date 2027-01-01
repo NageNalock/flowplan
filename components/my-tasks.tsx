@@ -474,7 +474,7 @@ export function MyTasks({
         workspaceId,
         text,
         today: today(),
-        ...(locale === "de" || locale === "en" || locale === "fr" ? { locale } : {}),
+        ...(locale === "de" || locale === "en" ? { locale } : {}),
       });
       setDraft("");
       const lines: string[] = [];

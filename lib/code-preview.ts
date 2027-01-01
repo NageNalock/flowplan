@@ -238,24 +238,6 @@ export function mountCodePreview(element: HTMLElement, kind: PreviewKind, text: 
         stop = watchDiagramTheme(draw);
       }, fail);
       break;
-    case "typst":
-      void import("./typst-render")
-        .then(({ renderTypst }) => renderTypst(text, (n) => tr(`Zeile ${n}`, `Line ${n}`)))
-        .then(
-          // Typst measures in points: shown at its real size (1 pt = 4/3 px).
-          (svg) =>
-            !cancelled &&
-            picture(
-              element,
-              `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-              tr("Typst-Vorschau", "Typst preview"),
-              done,
-              isCancelled,
-              (Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svg)?.[1]) || 0) * (4 / 3),
-            ),
-          fail,
-        );
-      break;
     case "latex": {
       const formulas = latexFormulas(text);
       if (!formulas) {

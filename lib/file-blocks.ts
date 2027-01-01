@@ -5,7 +5,6 @@
 // components/editor.tsx) and the server (a page made from a file,
 // lib/file-pages.ts, #569), so both give the same block. Pure: nothing here
 // reads a file.
-import { isModelName } from "./model-formats";
 import { isHtmlName } from "./html-files";
 import { isSheetName } from "./sheet-files";
 import { isOfficeName } from "./office-files";
@@ -27,8 +26,6 @@ export function fileBlock(file: { url: string; name: string; type: string; alt?:
   const media = (kind: string) => ({ type: "media", attrs: { src: url, kind, title: name } });
   if (type.startsWith("image/")) return { type: "image", attrs: { src: url, alt: file.alt ?? name } };
   if (type === "application/pdf" || /\.pdf$/i.test(name)) return media("pdf");
-  // A 3D or CAD file (#384): a card that opens the 3D viewer.
-  if (isModelName(name) && STORED.test(url)) return media("model");
   // An HTML file (#398): a card that opens the sandboxed preview.
   if (isHtmlName(name) && STORED.test(url)) return media("html");
   // A spreadsheet (#402): a card that opens the table viewer (.xls: the download).

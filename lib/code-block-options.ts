@@ -12,7 +12,7 @@ export const CODE_VIEWS: CodeView[] = ["code", "preview", "split"];
 export const codeView = (value: unknown): CodeView | null =>
   typeof value === "string" && (CODE_VIEWS as string[]).includes(value) ? (value as CodeView) : null;
 
-export type PreviewKind = "html" | "svg" | "markdown" | "mermaid" | "latex" | "typst";
+export type PreviewKind = "html" | "svg" | "markdown" | "mermaid" | "latex";
 // An SVG picture (Shiki has no language of its own for it: ```svg fences
 // become "xml").
 // Whether the text starts like an SVG file: white space, an XML declaration,
@@ -54,8 +54,6 @@ export function previewKind(language: string | null | undefined, text = ""): Pre
     case "latex":
     case "tex":
       return "latex";
-    case "typst":
-      return "typst";
     default:
       return null;
   }

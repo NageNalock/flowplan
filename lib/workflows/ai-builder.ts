@@ -252,7 +252,8 @@ export async function aiDraftWorkflow(user: Identity, raw: unknown, signal?: Abo
     { workspaceId: page.workspace_id, signal },
   );
   const { graph, dropped, gaps } = sanitizeAiGraph(answer, meta, timeZone);
-  const issues: (GraphIssue & { message: string })[] = checkGraph(graph).map((i) => ({ ...i, message: issueMessage(i, b.locale) }));
+  const loc = b.locale === "de" || b.locale === "zh" ? b.locale : "en";
+  const issues: (GraphIssue & { message: string })[] = checkGraph(graph).map((i) => ({ ...i, message: issueMessage(i, loc) }));
   await audit(user.id, "ai.workflow", page.id, `draft:${graph.nodes.length}`);
   return { graph, title: answer.title || null, explanation: answer.explanation || null, dropped, gaps, issues };
 }

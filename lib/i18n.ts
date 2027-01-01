@@ -17,11 +17,7 @@ export const LANGUAGES = {
   de: { name: "Deutsch", tag: "de-DE", flag: "🇩🇪" },
   en: { name: "English", tag: "en-GB", flag: "🇬🇧" },
   "en-US": { name: "English (US)", tag: "en-US", flag: "🇺🇸" },
-  fr: { name: "Français", tag: "fr-FR", flag: "🇫🇷" },
-  pl: { name: "Polski", tag: "pl-PL", flag: "🇵🇱" },
-  pt: { name: "Português", tag: "pt-PT", flag: "🇵🇹" },
   zh: { name: "简体中文", tag: "zh-CN", flag: "🇨🇳" },
-  ru: { name: "Русский", tag: "ru-RU", flag: "🇷🇺" },
 } as const;
 export type Locale = keyof typeof LANGUAGES;
 // Catalogues being translated at translate.flowplan.org that are not offered
@@ -34,7 +30,7 @@ export type TextLocale = Exclude<Locale, `${string}-${string}`>;
 // The language path of docs.flowplan.org for a UI language (#367): German,
 // English, and French and Chinese (a translated first-steps page, the
 // rest in English with a note); Russian and others read the English docs.
-export const docsLanguage = (locale: string): "de" | "en" | "fr" | "zh" => (locale === "de" || locale === "fr" || locale === "zh" ? locale : "en");
+export const docsLanguage = (locale: string): "de" | "en" | "zh" => (locale === "de" || locale === "zh" ? locale : "en");
 export const textLocale = (locale: Locale) => locale.split("-")[0] as TextLocale;
 export const LOCALES = Object.keys(LANGUAGES) as Locale[];
 export const LOCALE_COOKIE = "flowplan-lang";
