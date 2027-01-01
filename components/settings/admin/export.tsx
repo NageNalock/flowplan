@@ -39,17 +39,6 @@ export default function ExportSection() {
             label: t(`Letzter Export ${ago(last.at, t)}`, `Last export ${ago(last.at, t)}`),
           },
     );
-  items.push(
-    data.spaceGitExport.enabled
-      ? {
-          tone: data.spaceGitExport.failing.length ? "error" : "ok",
-          label: t("Git-Export der Bereiche an", "Git export of spaces on"),
-        }
-      : {
-          tone: "off",
-          label: t("Git-Export der Bereiche aus", "Git export of spaces off"),
-        },
-  );
   return (
     <>
       <AdminStatus items={items} action={!data.backup.enabled ? <FixLink href="#settings/storage/backup">{t("Geplante Sicherung einschalten", "Turn on the scheduled backup")}</FixLink> : undefined}>

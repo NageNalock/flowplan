@@ -118,9 +118,7 @@ export async function mySecurity(user: Identity, currentToken: string | undefine
   const checks: SecurityCheck[] = [];
   if (local) {
     checks.push({ id: "second-factor", state: secondFactor ? "ok" : "todo", anchor: "two-factor" });
-    checks.push({ id: "passkey", state: passkeys ? "ok" : "todo", anchor: "passkeys", count: passkeys });
     if (factor?.enabled) checks.push({ id: "recovery", state: factor.recoveryLeft >= 3 ? "ok" : "todo", anchor: "two-factor", count: factor.recoveryLeft });
-    if (unconfirmed) checks.push({ id: "email", state: "todo", anchor: "profile" });
   } else checks.push({ id: ldap ? "directory" : "provider", state: "info" });
   checks.push({ id: "devices", state: stale.length ? "todo" : "ok", anchor: "sessions", count: stale.length });
   if (tokens.length) checks.push({ id: "tokens", state: idleTokens.length || endlessTokens.length ? "todo" : "ok", count: idleTokens.length + endlessTokens.length });

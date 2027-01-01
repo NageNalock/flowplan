@@ -117,7 +117,7 @@ function checkText(c: SecurityCheck, t: T): { title: string; text: string; link?
         ? { title: t("Zweiter Faktor ist an", "Second factor is on"), text: t("Ein gestohlenes Passwort allein reicht nicht für dein Konto.", "A stolen password alone is not enough for your account.") }
         : {
             title: t("Zweiten Faktor einschalten", "Turn on a second factor"),
-            text: t("Mit einer Authenticator-App oder einem Passkey braucht ein Angreifer mehr als dein Passwort.", "With an authenticator app or a passkey an attacker needs more than your password."),
+            text: t("Mit einer Authenticator-App braucht ein Angreifer mehr als dein Passwort.", "With an authenticator app an attacker needs more than your password."),
             link: [account("two-factor"), t("Einrichten", "Set up")],
           };
     case "passkey":
@@ -181,7 +181,7 @@ function checkText(c: SecurityCheck, t: T): { title: string; text: string; link?
             title: n === 1 ? t("1 fehlgeschlagene Anmeldung (30 Tage)", "1 failed sign-in (30 days)") : t(`${n} fehlgeschlagene Anmeldungen (30 Tage)`, `${n} failed sign-ins (30 days)`),
             text:
               c.state === "todo"
-                ? t("Jemand probiert Passwörter für dein Konto. Ein zweiter Faktor oder Passkey hält ihn draußen.", "Someone is trying passwords for your account. A second factor or a passkey keeps them out.")
+                ? t("Jemand probiert Passwörter für dein Konto. Ein zweiter Faktor hält ihn draußen.", "Someone is trying passwords for your account. A second factor keeps them out.")
                 : t("Vermutlich ein Tippfehler – sieh unten nach, wann und woher.", "Probably a typo – see below when and from where."),
             link: ["#settings/account/activity", t("Ansehen", "See")],
           };

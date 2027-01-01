@@ -32,6 +32,7 @@ import { useDeviceAi } from "./ai-context";
 import { AiModelSelect } from "./ai-model-choice";
 import type { Bootstrap } from "@/lib/types";
 
+const ACTIVE_AI_FEATURES = AI_FEATURES.filter((f) => !["whiteboard", "handwriting", "flashcards", "workflows"].includes(f.id));
 type Provider = { kind: AiProviderKind; baseUrl: string; model: string; embeddingModel: string };
 type KeyInfo = { stored: boolean; hint: string; fromEnv?: boolean; unreadable?: boolean };
 type InstanceAi = {
@@ -696,7 +697,7 @@ export function AdminAi({ onError, onChange }: { onError: (message: string) => v
       </SettingGroup>
 
       <SettingGroup id="ai-allowed" title={t("Funktionen", "Features")} description={t("Jede Funktion lässt sich einzeln erlauben. Personen können erlaubte Funktionen für sich ausschalten.", "Each feature can be allowed separately. People can switch allowed features off for themselves.")}>
-        {AI_FEATURES.map((f) => (
+        {ACTIVE_AI_FEATURES.map((f) => (
           <SwitchRow
             key={f.id}
             label={t(f.label[0], f.label[1])}
@@ -917,7 +918,7 @@ export function UserAiSettings({ boot, onError, onRefresh }: { boot: Bootstrap; 
         )}
         <SwitchRow label={t("KI-Funktionen verwenden", "Use AI features")} checked={settings.enabled} onChange={(enabled) => void command({ action: "ai.settings", enabled })} />
         {settings.enabled &&
-          AI_FEATURES.map((f) => (
+          ACTIVE_AI_FEATURES.map((f) => (
             <SwitchRow
               key={f.id}
               label={t(f.label[0], f.label[1])}

@@ -376,8 +376,8 @@ export function TwoFactorSettings({
                   "Two-factor sign-in is required on this instance.",
                 )
               : t(
-                  "Nach dem Passwort fragt Flowplan nach einem Code aus einer Authenticator-App. Wer sich mit einem Passkey anmeldet, braucht keinen Code.",
-                  "After the password, Flowplan asks for a code from an authenticator app. Signing in with a passkey needs no code.",
+                  "Nach dem Passwort fragt Flowplan nach einem Code aus einer Authenticator-App.",
+                  "After the password, Flowplan asks for a code from an authenticator app.",
                 )}
           </p>
           <button
@@ -413,7 +413,7 @@ export function TwoFactorSettings({
         description={
           status?.required && !enabled
             ? t("Auf dieser Instanz ist eine Zwei-Faktor-Anmeldung vorgeschrieben.", "Two-factor sign-in is required on this instance.")
-            : t("Nach dem Passwort ein Code aus einer Authenticator-App. Mit einem Passkey braucht es keinen Code.", "After the password, a code from an authenticator app. Signing in with a passkey needs no code.")
+            : t("Nach dem Passwort ein Code aus einer Authenticator-App.", "After the password, a code from an authenticator app.")
         }
       >
         {/* "Aus" only where it says something the setup button beside it

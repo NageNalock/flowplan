@@ -560,6 +560,7 @@ function Gallery({ widgets, isAdmin, navigation, onAdd, onClose }: { widgets: Ho
   const groups: WidgetGroup[] = ["overview", "plan", "write", "tools"];
   // Widgets of a switched-off feature are not offered (#378).
   const hiddenModules = useHiddenModules();
+  const removedKinds = new Set<HomeWidgetKind>(["journal", "focus", "habits", "tasks", "study", "instance"]);
   return (
     <Modal open wide title={t("Widget hinzufügen", "Add widget")} onClose={onClose} className="home-gallery">
       {full && <p className="muted">{t(`Höchstens ${MAX_HOME_WIDGETS} Widgets – entferne zuerst eines.`, `At most ${MAX_HOME_WIDGETS} widgets – remove one first.`)}</p>}
@@ -568,7 +569,7 @@ function Gallery({ widgets, isAdmin, navigation, onAdd, onClose }: { widgets: Ho
           <h3>{t(groupNames[group].de, groupNames[group].en)}</h3>
           <div className="home-gallery-grid">
             {homeWidgetKinds
-              .filter((kind) => widgetMeta[kind].group === group && (!widgetMeta[kind].adminOnly || isAdmin) && moduleShownIn(hiddenModules, HOME_WIDGET_MODULE[kind]) && placeShownIn(navigation, HOME_WIDGET_PLACE[kind]))
+              .filter((kind) => !removedKinds.has(kind) && widgetMeta[kind].group === group && (!widgetMeta[kind].adminOnly || isAdmin) && moduleShownIn(hiddenModules, HOME_WIDGET_MODULE[kind]) && placeShownIn(navigation, HOME_WIDGET_PLACE[kind]))
               .map((kind) => {
                 const meta = widgetMeta[kind];
                 const taken = !!meta.single && widgets.some((w) => w.kind === kind);

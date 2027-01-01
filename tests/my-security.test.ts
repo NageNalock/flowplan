@@ -27,7 +27,7 @@ test("the check is tailored to the account: second factor, passkeys and failures
   let s = await mySecurity(anna, undefined);
   assert.equal(s.account.kind, "local");
   assert.equal(state(s, "second-factor"), "todo");
-  assert.equal(state(s, "passkey"), "todo");
+  assert.equal(state(s, "passkey"), undefined);
   assert.equal(state(s, "failures"), "ok");
   for (let i = 0; i < 6; i++) await failed(["ip:203.0.113.5", "email:anna@example.test"]);
   await settle();

@@ -10,7 +10,7 @@ import { exportName } from "@/lib/export-name";
 import { useT } from "./i18n";
 import { Select } from "./select";
 import { downloadBlob, Modal } from "./ui";
-import { downloadExport, epubUrl, pdfUrl, printExport } from "./export-download";
+import { pdfUrl, printExport } from "./export-download";
 import { requestPrint } from "./print-dialog";
 
 type SpaceChoice = { id: string; name: string };
@@ -34,11 +34,6 @@ export function SpaceExportDialog({ spaces, initial, onClose }: { spaces: SpaceC
         const url = pdfUrl({ spaceId });
         onClose();
         requestPrint({ kind: "book", run: (options) => printExport(url, options) });
-        return;
-      }
-      if (format === "epub") {
-        await downloadExport(epubUrl({ spaceId }), `${exportName(space.name)}.epub`);
-        onClose();
         return;
       }
       const response = await fetch("/api/markdown-export", {
@@ -80,7 +75,6 @@ export function SpaceExportDialog({ spaces, initial, onClose }: { spaces: SpaceC
           <Select aria-label={t("Exportformat", "Export format")} value={format} disabled={busy} onChange={(event) => setFormat(event.target.value)}>
             <option value="zip">{t("Bereich als Markdown (.zip)", "Space as Markdown (.zip)")}</option>
             <option value="pdf">{t("Bereich als PDF", "Space as PDF")}</option>
-            <option value="epub">{t("Bereich als E-Book (EPUB)", "Space as e-book (EPUB)")}</option>
           </Select>
         </label>
         {format === "zip" && (
@@ -95,15 +89,10 @@ export function SpaceExportDialog({ spaces, initial, onClose }: { spaces: SpaceC
                 "Ein ZIP mit allen Seiten und Datenbanken des Bereichs, die du lesen darfst – jede Seite der obersten Ebene in einem eigenen Ordner, mit Anhängen und relativen Links. Private Einträge und Journale mit PIN anderer bleiben draußen.",
                 "One ZIP with all pages and databases of the space you may read – every top-level page in a folder of its own, with attachments and relative links. Other people's private records and PIN-locked journals stay out.",
               )
-            : format === "pdf"
-              ? t(
-                  "Eine Druckansicht mit Deckblatt, Inhaltsverzeichnis und jeder Seite des Bereichs als Kapitel, die der Druckdialog als PDF sichert. Enthalten ist, was du lesen darfst – höchstens 200 Seiten.",
-                  "A print view with a cover, a table of contents and every page of the space as a chapter, which the print dialog saves as PDF. It holds what you may read – at most 200 pages.",
-                )
-              : t(
-                  "Ein E-Book mit jeder Seite des Bereichs als Kapitel, Bildern und Inhaltsverzeichnis. Enthalten ist, was du lesen darfst – höchstens 200 Seiten.",
-                  "An e-book with every page of the space as a chapter, pictures and a table of contents. It holds what you may read – at most 200 pages.",
-                )}
+            : t(
+                "Eine Druckansicht mit Deckblatt, Inhaltsverzeichnis und jeder Seite des Bereichs als Kapitel, die der Druckdialog als PDF sichert. Enthalten ist, was du lesen darfst – höchstens 200 Seiten.",
+                "A print view with a cover, a table of contents and every page of the space as a chapter, which the print dialog saves as PDF. It holds what you may read – at most 200 pages.",
+              )}
         </p>
         {space && format === "zip" && (
           <p className="muted small">

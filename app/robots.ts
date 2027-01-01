@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: "*",
-      allow: ["/login", "/register", "/templates", "/llms.txt", "/opengraph-image"],
+      allow: ["/login", "/opengraph-image"],
       disallow: ["/"],
     },
     sitemap: `${siteUrl()}/sitemap.xml`,

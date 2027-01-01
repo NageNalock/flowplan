@@ -135,19 +135,6 @@ export function SpaceManager({
                 disabled={busy}
               />
             </label>
-            <label>
-              {t("Sichtbarkeit", "Visibility")}
-              <Select
-                value={visibility}
-                onChange={(event) =>
-                  setVisibility(event.target.value as Space["visibility"])
-                }
-                disabled={busy}
-              >
-                <option value="team">{t("Gesamtes Team", "Whole team")}</option>
-                <option value="private">{t("Nur Berechtigte", "Only people with access")}</option>
-              </Select>
-            </label>
             {!duplicating && (
               <SpaceAppearance
                 icon={icon}
@@ -158,29 +145,6 @@ export function SpaceManager({
                   setColor(nextColor);
                 }}
               />
-            )}
-            {!duplicating && (
-              // "Als Bibliothek anzeigen" (#329, lib/library.ts).
-              <label className="checkbox-label space-library-toggle">
-                <input type="checkbox" checked={library} disabled={busy} onChange={(event) => setLibrary(event.target.checked)} />
-                <span>
-                  {t("Als Bibliothek anzeigen", "Show as library")}
-                  <small>
-                    {t(
-                      "Seiten oben im Bereich werden zu Büchern, ihre Unterseiten zu Kapiteln. In der Seitenleiste steht dann nur „Bibliothek öffnen“ – der Seitenbaum bleibt aufklappbar.",
-                      "Pages at the top of the space become books, their sub-pages chapters. The sidebar then shows just “Open library” – the page tree can still be expanded.",
-                    )}
-                  </small>
-                  {space.own_library !== undefined && (
-                    <small className="space-library-workspace">
-                      {t(
-                        "Der Arbeitsbereich zeigt gerade alle Bereiche als Bibliothek. Deine Wahl hier gilt, sobald das ausgeschaltet ist.",
-                        "The workspace currently shows every space as a library. Your choice here applies once that is switched off.",
-                      )}
-                    </small>
-                  )}
-                </span>
-              </label>
             )}
             {!duplicating && <AiBlockToggle targetId={space.id} kind="space" onError={setError} />}
             {!duplicating && (

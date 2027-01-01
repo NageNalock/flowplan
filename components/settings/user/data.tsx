@@ -281,8 +281,8 @@ export default function DataSection() {
         <SettingRow
           label={t("Einen Bereich", "One space")}
           description={t(
-            "Eine lesbare Kopie eines Bereichs als Markdown-ZIP, PDF oder E-Book – zum Archivieren, offline Lesen oder für ein eigenes Git-Repository.",
-            "A readable copy of a space as a Markdown ZIP, PDF or e-book – to archive, read offline or put into your own Git repository.",
+            "Eine lesbare Kopie eines Bereichs als Markdown-ZIP oder PDF – zum Archivieren oder offline Lesen.",
+            "A readable copy of a space as a Markdown ZIP or PDF – to archive or read offline.",
           )}
         >
           <button className="button" disabled={!boot.spaces.length} onClick={() => setSpaceExport(true)}>

@@ -5,7 +5,7 @@
 // mounted while the dialog is open: their counts feed the summary, and a
 // half-filled form survives switching tabs.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowSquareOut, CaretRight, Check, Copy, FolderSimple, Globe, Link as LinkIcon, Users } from "@phosphor-icons/react";
+import { ArrowSquareOut, CaretRight, Check, Copy, FolderSimple, Globe, Link as LinkIcon } from "@phosphor-icons/react";
 import type { Page, Role, Space } from "@/lib/types";
 import type { ShareLink } from "@/lib/share-links";
 import type { PublicAppearance, PublicAppearanceChange } from "@/lib/public-appearance";
@@ -16,13 +16,12 @@ import { pageLocationHash } from "@/lib/page-location";
 import { AiBlockToggle } from "./ai-settings";
 import { useT } from "./i18n";
 import { ExpiryEditor, PasswordEditor, formatExpiry } from "./link-protection";
-import { PagePeople, type Shares } from "./page-people";
 import { PublicationDomain } from "./publication-domain";
 import { Hint } from "./share-hint";
 import { ShareLinks } from "./share-links";
 import { Modal } from "./ui";
 
-type Tab = "people" | "links" | "web";
+type Tab = "web" | "links";
 export type SharePublication = {
   includeChildren: boolean;
   // Sub-pages added later join by themselves (lib/publication.ts).
@@ -84,17 +83,15 @@ export function ShareDialog({
 }) {
   const t = useT();
   const id = useId();
-  const [tab, setTab] = useState<Tab>("people"),
-    [people, setPeople] = useState<number | null>(null),
+  const [tab, setTab] = useState<Tab>("web"),
     [copied, setCopied] = useState<"page" | "public" | null>(null),
     [status, setStatus] = useState(""),
     [protection, setProtection] = useState<"password" | "expiry" | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
-  // Every opening starts on "Personen".
+  // Every opening starts directly on "Web" (public sharing) in single-owner mode.
   useEffect(() => {
     if (!open) return;
-    setTab("people");
-    setPeople(null);
+    setTab("web");
     setProtection(null);
     setStatus("");
   }, [open, page?.id]);
@@ -103,9 +100,8 @@ export function ShareDialog({
   const published = !!page?.public_token;
   const publicUrl = page?.public_token ? `${location.origin}/share/${page.public_token}` : "";
   const list: { key: Tab; label: string; icon: React.ReactNode; count?: number | null; dot?: boolean }[] = [
-    { key: "people", label: t("Personen", "People"), icon: <Users aria-hidden />, count: people },
-    ...(links ? [{ key: "links" as Tab, label: t("Links", "Links"), icon: <LinkIcon aria-hidden />, count: shareLinks?.length ?? 0 }] : []),
     { key: "web", label: t("Web", "Web"), icon: <Globe aria-hidden />, dot: published },
+    ...(links ? [{ key: "links" as Tab, label: t("Links", "Links"), icon: <LinkIcon aria-hidden />, count: shareLinks?.length ?? 0 }] : []),
   ];
   const keyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     const i = list.findIndex((x) => x.key === tab);
@@ -173,9 +169,6 @@ export function ShareDialog({
                 {t(`Bereich ${space.name}`, `Space ${space.name}`)}
               </span>
             )}
-            {people !== null && (
-              <span className="sh-summary-item">{people === 1 ? t("1 Person", "1 person") : t(`${people} Personen`, `${people} people`)}</span>
-            )}
             {links && (
               <span className="sh-summary-item">
                 {shareLinks?.length === 1 ? t("1 Link", "1 link") : t(`${shareLinks?.length ?? 0} Links`, `${shareLinks?.length ?? 0} links`)}
@@ -209,37 +202,6 @@ export function ShareDialog({
             ))}
           </div>
 
-          <section {...panel("people")}>
-            <PagePeople
-              pageId={page.id}
-              workspaceId={workspaceId}
-              me={me}
-              myRole={role}
-              members={members}
-              onChanged={onChanged}
-              onShares={(s: Shares) => setPeople(s.people.filter((p) => p.id !== me.id).length + s.pending.length)}
-              onError={onError}
-            />
-            {space && (
-              <p className="sh-inherit">
-                <Users aria-hidden />
-                <span>
-                  {space.visibility === "private" || spaceMembers === null
-                    ? t(`Dazu alle mit Zugriff auf den Bereich ${space.name}`, `Plus everyone with access to the space ${space.name}`)
-                    : spaceMembers === 1
-                      ? t(`Dazu das 1 Mitglied des Bereichs ${space.name}`, `Plus the 1 member of the space ${space.name}`)
-                      : t(`Dazu alle ${spaceMembers} Mitglieder des Bereichs ${space.name}`, `Plus all ${spaceMembers} members of the space ${space.name}`)}
-                </span>
-                {onManageSpace && (
-                  <button type="button" className="sh-link-button" onClick={onManageSpace}>
-                    {t("Bereich verwalten", "Manage space")}
-                  </button>
-                )}
-              </p>
-            )}
-            <AiBlockToggle targetId={page.id} kind="page" onError={onError} />
-          </section>
-
           {links && (
             <section {...panel("links")}>
               <ShareLinks pageId={page.id} links={shareLinks || []} act={act} />
@@ -247,6 +209,7 @@ export function ShareDialog({
           )}
 
           <section {...panel("web")}>
+            <AiBlockToggle targetId={page.id} kind="page" onError={onError} />
             <div className="sh-publish">
               <span className="sh-publish-icon" aria-hidden>
                 <Globe />

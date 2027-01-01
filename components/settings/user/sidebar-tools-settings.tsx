@@ -46,7 +46,7 @@ export function SidebarToolsSettings() {
       >
         <div className="sidebar-tools-choice">
           <ul role="group" aria-label={t("Symbole unten in der Seitenleiste", "Symbols at the bottom of the sidebar")}>
-            {SIDEBAR_TOOL_IDS.map((id) => {
+            {SIDEBAR_TOOL_IDS.filter((id) => id !== "study").map((id) => {
               const { label, icon: ToolIcon } = names[id];
               return (
                 <li key={id}>

@@ -89,7 +89,6 @@ export function MarkdownExportSettings({
     const needle = query.trim().toLocaleLowerCase(LOCALE_TAG);
     return (choices || []).filter((c) => !needle || `${c.title} ${c.workspace} ${c.parent}`.toLocaleLowerCase(LOCALE_TAG).includes(needle)).slice(0, 200);
   }, [choices, query]);
-  const git = status.git;
   return (
     <div className="markdown-export-settings">
       <SettingGroup
@@ -202,121 +201,6 @@ export function MarkdownExportSettings({
               </button>
             </div>
           </form>
-        )}
-      </SettingGroup>
-
-      <SettingGroup
-        id="space-git"
-        title={t("Git-Export der Bereiche", "Git export of spaces")}
-        description={t(
-          "Bereichseigentümer übertragen ihren Bereich selbst in ein eigenes Git-Repository (Einstellungen des Bereichs).",
-          "Space owners push their space into their own Git repository themselves (the space's settings).",
-        )}
-        actions={
-          spaceGit.enabled ? (
-            <StatusBadge tone={spaceGit.failing.length ? "error" : "ok"}>
-              {spaceGit.failing.length ? t(`${spaceGit.failing.length} mit Fehler`, `${spaceGit.failing.length} failing`) : t("An", "On")}
-            </StatusBadge>
-          ) : (
-            <StatusBadge tone="off">{t("Aus", "Off")}</StatusBadge>
-          )
-        }
-      >
-        {spaceGit.enabled ? (
-          <>
-            <SettingRow label={t("Bereiche", "Spaces")} description={t("Bereiche mit eigenem Git-Export.", "Spaces with their own Git export.")}>
-              <span className="setting-value">{spaceGit.spaces}</span>
-            </SettingRow>
-            <SettingRow
-              label={t("Erlaubte Git-Server", "Allowed Git servers")}
-              description={
-                (spaceGit.allowedHosts.length
-                  ? t("Aus SPACE_GIT_ALLOWED_HOSTS.", "From SPACE_GIT_ALLOWED_HOSTS.")
-                  : t("Alle öffentlichen https-Server (SPACE_GIT_ALLOWED_HOSTS schränkt das ein).", "Every public https server (SPACE_GIT_ALLOWED_HOSTS narrows this down).")) +
-                (spaceGit.allowPrivate
-                  ? ` ${t("Diese Server dürfen auch interne Adressen haben (SPACE_GIT_ALLOW_PRIVATE).", "These servers may also have internal addresses (SPACE_GIT_ALLOW_PRIVATE).")}`
-                  : "")
-              }
-            >
-              <span className="setting-value admin-break">{spaceGit.allowedHosts.length ? spaceGit.allowedHosts.join(", ") : t("alle", "all")}</span>
-            </SettingRow>
-            {spaceGit.failing.length > 0 && (
-              <SettingRow wide label={t("Fehler", "Errors")}>
-                <ul className="space-git-errors">
-                  {spaceGit.failing.map((f, index) => (
-                    <li key={index}>
-                      <small className="error">
-                        {when(f.at)} · {f.workspace} · {f.owner}: {serverMessage(f.error)}
-                      </small>
-                    </li>
-                  ))}
-                </ul>
-              </SettingRow>
-            )}
-          </>
-        ) : (
-          <SettingRow
-            label={t("Einschalten", "Turn on")}
-            description={t(
-              "Mit SPACE_GIT_EXPORT=true in der Umgebung; SPACE_GIT_ALLOWED_HOSTS begrenzt die Git-Server.",
-              "With SPACE_GIT_EXPORT=true in the environment; SPACE_GIT_ALLOWED_HOSTS limits the Git servers.",
-            )}
-          >
-            <code>SPACE_GIT_EXPORT=true</code>
-          </SettingRow>
-        )}
-      </SettingGroup>
-
-      <SettingGroup
-        id="instance-git"
-        title={t("Git-Repository der Instanz (veraltet)", "Instance Git repository (deprecated)")}
-        description={
-          git.configured
-            ? t("Läuft weiter, wird aber durch den Git-Export der Bereiche ersetzt.", "Keeps working but is replaced by the Git export of spaces.")
-            : `${t("Nicht eingerichtet. Mit EXPORT_GIT_URL und EXPORT_GIT_TOKEN überträgt Flowplan jeden Export in ein Git-Repository (Forgejo, Gitea, GitHub, GitLab).", "Not set up. With EXPORT_GIT_URL and EXPORT_GIT_TOKEN Flowplan pushes every export into a Git repository (Forgejo, Gitea, GitHub, GitLab).")} ${t("Besser ist der Git-Export der Bereiche.", "The Git export of spaces is the better choice.")}`
-        }
-        actions={
-          git.configured ? <StatusBadge tone={git.problem || git.last?.error ? "error" : "warn"}>{t("Veraltet", "Deprecated")}</StatusBadge> : <StatusBadge tone="off">{t("Aus", "Off")}</StatusBadge>
-        }
-      >
-        {git.problem && (
-          <SettingRow label={t("Problem", "Problem")}>
-            <span className="error">{serverMessage(git.problem)}</span>
-          </SettingRow>
-        )}
-        {git.configured && (
-          <>
-            <SettingRow
-              label={t("Ziel", "Target")}
-              description={
-                git.importChanges
-                  ? t(
-                      "Änderungen im Repository übernimmt Flowplan vorher (Einträge über ihre flowplan.id, Dokumente über die Kennung im Dateinamen; der vorige Stand bleibt als Version).",
-                      "Changes made in the repository are taken over first (records by their flowplan.id, documents by the id in their file name; the previous state stays as a version).",
-                    )
-                  : t(
-                      "Änderungen im Repository werden nicht übernommen (EXPORT_GIT_IMPORT=true schaltet das ein).",
-                      "Changes made in the repository are not taken over (EXPORT_GIT_IMPORT=true turns this on).",
-                    )
-              }
-            >
-              <code className="admin-break">
-                {git.url} ({git.branch})
-              </code>
-            </SettingRow>
-            {git.last && (
-              <SettingRow
-                label={t("Zuletzt", "Last")}
-                description={
-                  git.last.error
-                    ? serverMessage(git.last.error)
-                    : `${git.last.pushed ? t("übertragen", "pushed") : t("keine Änderungen", "no changes")}${git.last.commit ? ` (${git.last.commit.slice(0, 7)})` : ""}${git.last.imported ? t(` · ${git.last.imported} aus Git übernommen`, ` · ${git.last.imported} taken over from Git`) : ""}`
-                }
-              >
-                <span className="setting-value">{when(git.last.at)}</span>
-              </SettingRow>
-            )}
-          </>
         )}
       </SettingGroup>
     </div>

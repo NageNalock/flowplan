@@ -7,7 +7,7 @@ import { downloadBlob, download as downloadText, Modal } from "./ui";
 import { showToast } from "./toast";
 import { flushOpenDocuments } from "@/lib/document-flush";
 import { exportName } from "@/lib/export-name";
-import { docxUrl, downloadExport, epubUrl, exportText, pdfUrl, printExport, textExportUrl } from "./export-download";
+import { docxUrl, downloadExport, pdfUrl, printExport } from "./export-download";
 import { requestPrint } from "./print-dialog";
 import { absoluteLinks, copyExport, storeDestination, storedDestination, type ExportDestination as Destination } from "@/lib/export-clipboard";
 
@@ -15,7 +15,7 @@ import { absoluteLinks, copyExport, storeDestination, storedDestination, type Ex
 // is the fragment for rich-text pasting), JSON of a database.
 export type LegacyExport = { name: string; text: string; mime: string; html?: string };
 // Text formats can also go to the clipboard (#220); the others are files.
-const TEXT_FORMATS = new Set(["markdown", "jira", "confluence", "legacy"]);
+const TEXT_FORMATS = new Set(["markdown", "legacy"]);
 export function PageExportDialog({
   page,
   onClose,
@@ -35,7 +35,7 @@ export function PageExportDialog({
     [history, setHistory] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const tree = format === "pdf" || format === "epub";
+  const tree = format === "pdf";
   const textFormat = TEXT_FORMATS.has(format);
   const toClipboard = textFormat && destination === "clipboard";
   const htmlLegacy = format === "legacy" && page.kind === "document";
@@ -51,7 +51,6 @@ export function PageExportDialog({
       const origin = window.location.origin;
       return { text: absoluteLinks(result.text, origin), html: result.html === undefined ? undefined : absoluteLinks(result.html, origin) };
     }
-    if (format === "jira" || format === "confluence") return { text: await exportText(textExportUrl(format, page.id)) };
     return { text: await (await markdown()).text() };
   }
   async function markdown() {
@@ -94,7 +93,6 @@ export function PageExportDialog({
         const result = await legacy();
         downloadText(result.name, result.text, result.mime);
       } else if (format === "docx") await downloadExport(docxUrl(page.id), `${exportName(page.title)}.docx`);
-      else if (format === "epub") await downloadExport(epubUrl({ pageId: page.id, children: treeChildren }), `${exportName(page.title)}.epub`);
       else if (format === "pdf") {
         // The print options (#215), then the browser's print dialog.
         const url = pdfUrl({ pageId: page.id, children: treeChildren });
@@ -102,8 +100,6 @@ export function PageExportDialog({
         requestPrint({ kind: "book", run: (options) => printExport(url, options) });
         return;
       }
-      else if (format === "jira") await downloadExport(textExportUrl("jira", page.id), `${exportName(page.title)}.jira.txt`);
-      else if (format === "confluence") await downloadExport(textExportUrl("confluence", page.id), `${exportName(page.title)}.confluence.xhtml`);
       else downloadBlob(`${exportName(page.title)}.${format === "zip" ? "zip" : "md"}`, await (await markdown()).blob());
       onClose();
     } catch (error) {
@@ -138,9 +134,6 @@ export function PageExportDialog({
             <option value="zip">{t("Markdown mit Dateien (.zip)", "Markdown with files (.zip)")}</option>
             <option value="docx">{t("Als Word (DOCX)", "As Word (DOCX)")}</option>
             <option value="pdf">{t("Als PDF (mit Unterseiten)", "As PDF (with sub-pages)")}</option>
-            <option value="epub">{t("Als E-Book (EPUB)", "As e-book (EPUB)")}</option>
-            <option value="jira">{t("Jira (Wiki-Markup)", "Jira (wiki markup)")}</option>
-            <option value="confluence">{t("Confluence (Speicherformat)", "Confluence (storage format)")}</option>
             <option value="legacy">
               {page.kind === "document"
                 ? "HTML (.html)"
@@ -201,22 +194,7 @@ export function PageExportDialog({
                       "Eine Druckansicht mit Deckblatt, Inhaltsverzeichnis und jeder Seite als Kapitel, die der Druckdialog als PDF sichert. Höchstens 200 Seiten.",
                       "A print view with a cover, a table of contents and every page as a chapter, which the print dialog saves as PDF. At most 200 pages.",
                     )
-                  : format === "epub"
-                    ? t(
-                        "Ein E-Book mit jeder Seite als Kapitel, Bildern und Inhaltsverzeichnis – für Lesegeräte und E-Book-Apps. Höchstens 200 Seiten.",
-                        "An e-book with every page as a chapter, pictures and a table of contents – for e-readers and e-book apps. At most 200 pages.",
-                      )
-                    : format === "jira"
-                      ? t(
-                          "Wiki-Markup für Jira-Beschreibungen und -Kommentare: Überschriften, Listen, Aufgaben, Tabellen, Code, Hinweise und Links. Nur diese Seite, ohne Unterseiten.",
-                          "Wiki markup for Jira descriptions and comments: headings, lists, tasks, tables, code, callouts and links. This page only, without sub-pages.",
-                        )
-                      : format === "confluence"
-                        ? t(
-                            "Confluence-Speicherformat (XHTML) für den Quelltext-Editor oder die REST-API: Code-, Info- und Aufgaben-Makros, Tabellen und Bilder. Nur diese Seite, ohne Unterseiten.",
-                            "Confluence storage format (XHTML) for the source editor or the REST API: code, info and task macros, tables and pictures. This page only, without sub-pages.",
-                          )
-                        : t("Das vorhandene Exportformat dieser Seite.", "This page's existing export format.")}
+                  : t("Das vorhandene Exportformat dieser Seite.", "This page's existing export format.")}
         </p>
         {toClipboard && (
           <p className="muted">

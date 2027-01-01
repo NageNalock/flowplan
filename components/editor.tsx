@@ -2213,60 +2213,6 @@ export default function DocumentEditor({
       run: () => openInlineMath(),
     },
     {
-      id: "plot",
-      group: "math",
-      name: t("Funktionsgraph", "Function graph"),
-      keywords: ["graph", "plot", "funktion", "function", "kurve", "diagramm"],
-      description: t("Funktionen von x zeichnen, live bearbeitbar", "Draw functions of x, editable live"),
-      icon: ChartLine,
-      run: () =>
-        editor
-          ?.chain()
-          .focus()
-          .insertContent({ type: "functionPlot", attrs: { plot: JSON.stringify({ functions: [{ expr: "x²", color: "#3b3fd8" }] }) } })
-          .run(),
-    },
-    {
-      id: "metric",
-      group: "database",
-      name: t("Kennzahl", "Metric"),
-      keywords: ["metric", "kpi", "zahl", "anzahl", "summe", "dashboard"],
-      description: t("Eine Zahl aus einer Datenbank, aktuell gehalten", "A number from a database, kept up to date"),
-      icon: ChartLine,
-      run: () => editor?.chain().focus().insertContent({ type: "metricBlock" }).run(),
-    },
-    {
-      id: "dashboard",
-      group: "database",
-      name: t("Dashboard", "Dashboard"),
-      keywords: ["dashboard", "kennzahlen", "metrics", "kpi", "übersicht", "overview"],
-      description: t("Drei Kennzahlen nebeneinander, darunter Diagramme einbinden", "Three metrics side by side, embed charts below"),
-      icon: ChartLine,
-      run: () =>
-        editor
-          ?.chain()
-          .focus()
-          .insertContent([
-            {
-              type: "columns",
-              content: [0, 1, 2].map(() => ({ type: "column", content: [{ type: "metricBlock" }, { type: "paragraph" }] })),
-            },
-            {
-              type: "paragraph",
-              content: [
-                {
-                  type: "text",
-                  text: t(
-                    "Diagramme: /Verknüpfte Datenbank einfügen und dort eine Diagramm-Ansicht wählen.",
-                    "Charts: insert /Linked database and choose a chart view there.",
-                  ),
-                },
-              ],
-            },
-          ])
-          .run(),
-    },
-    {
       id: "fraction",
       group: "math",
       name: t("Bruch", "Fraction"),
@@ -2324,29 +2270,6 @@ export default function DocumentEditor({
       ? []
       : [
         ]),
-    {
-      // A meeting with recording, transcript and AI notes (#199).
-      id: "meet",
-      group: "media",
-      name: t("Besprechung", "Meeting"),
-      keywords: ["meet", "besprechung", "meeting", "protokoll", "minutes", "transkript", "transcript", "aufnahme", "notes", "réunion", "会议"],
-      description: t("Aufnehmen, transkribieren und automatisch zusammenfassen", "Record, transcribe and summarise automatically"),
-      icon: UsersThree,
-      run: () =>
-        editor
-          ?.chain()
-          .focus()
-          .insertContent({
-            type: "meeting",
-            attrs: { meetingId: crypto.randomUUID(), title: "", date: todayLocal(), attendees: JSON.stringify([{ id: userId, name: memberNames.current.get(userId) || "" }].filter((a) => a.name)) },
-            content: [
-              { type: "meetingSummary", content: [{ type: "paragraph" }] },
-              { type: "meetingAgenda", content: [{ type: "paragraph" }] },
-              { type: "meetingTranscript" },
-            ],
-          })
-          .run(),
-    },
     {
       id: "voice",
       group: "media",

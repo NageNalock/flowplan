@@ -234,7 +234,8 @@ export function ToolbarLayoutCustomizer({
   );
   const presets = Object.keys(TOOLBAR_GROUP_PRESETS) as ToolbarGroupPreset[];
   const places = dividerPlaces(layout);
-  const outside = blocksOutside(layout);
+  const removedBlocks = new Set(["block:citation", "block:bibliography", "block:drawio", "block:whiteboard", "block:plot"]);
+  const outside = blocksOutside(layout).filter((b) => !removedBlocks.has(b));
 
   // The toolbar as it will look: the editor's icons and group menus,
   // without an editor – only a group's menu opens, to show its buttons.

@@ -164,20 +164,6 @@ export function CommandPalette(props: CommandPaletteProps) {
   useEffect(() => {
     if (open) onOpenedRef.current?.();
   }, [open]);
-  // "Lernen: <Stapel>": the decks of the workspace with cards left today,
-  // once per opening of the palette (the deck list is not in the bootstrap).
-  useEffect(() => {
-    if (!open || deviceOffline()) return;
-    let live = true;
-    void api<{ decks: { pageId: string; title: string; new: number; learning: number; review: number }[] }>(
-      `/api/study/due?${new URLSearchParams({ workspace: workspaceId, zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" })}`,
-    )
-      .then((due) => live && setDecks(due.decks.map((d) => ({ pageId: d.pageId, title: d.title, left: d.new + d.learning + d.review })).filter((d) => d.left > 0).slice(0, 30)))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [open, workspaceId]);
   // Nothing typed: the recently visited list (refreshed with each opening
   // and filter change).
   const typed = !!query.trim();
