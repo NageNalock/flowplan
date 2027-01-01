@@ -1,39 +1,11 @@
 "use client";
-// The sidebar of the settings (#532): "Übersicht" (the start page), the
-// personal groups – Persönlich, Verbindungen, Arbeitsbereich, Hilfe & Info –
-// and, for admins only, the instance's groups under the heading "Instanz".
-// Wide screens: a sticky column next to the section, with a search while a
-// section is open (the start page has its own). Phones: the list under the
-// start page, one line of facts per section; a section opens full screen.
-// Each group folds by its heading (#744, lib/settings-nav-groups.ts): the
-// choice is remembered on the device; the group of the open section can't
-// be folded (its toggle is disabled) and search results never fold.
+// Flat unified sidebar for the single-owner Control Center settings.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowsInLineVertical, ArrowsOutLineVertical, CaretDown, CaretRight, MagnifyingGlass, ShieldCheck, SquaresFour } from "@phosphor-icons/react";
+import { CaretRight, MagnifyingGlass, SquaresFour } from "@phosphor-icons/react";
 import { searchSettings, settingsHash, type GroupMeta, type Text } from "@/lib/settings-sections";
-import { NAV_GROUPS_STORAGE_KEY, allGroupsOpen, isGroupOpen, navGroupKey, parseNavGroups, serializeNavGroups, setAllGroups, setGroupOpen, type NavGroupState } from "@/lib/settings-nav-groups";
 import { useT } from "../i18n";
-import { Sparkline } from "../sparkline";
 import type { TileSummary } from "./shell";
 import type { SectionDef } from "./registry";
-
-// A small picture of a section's facts on phones: a trend or a meter.
-function MiniVisual({ summary }: { summary?: TileSummary }) {
-  if (!summary) return null;
-  if (summary.spark && summary.spark.filter((v) => typeof v === "number").length >= 2)
-    return (
-      <span className="sv-mini spark">
-        <Sparkline values={summary.spark} label={summary.sparkLabel || ""} tone={summary.sparkTone} height={22} />
-      </span>
-    );
-  const meter = summary.meter ?? summary.bars?.find((b) => b.share !== null)?.share ?? undefined;
-  if (meter === undefined || meter === null) return null;
-  return (
-    <span className="sv-mini meter">
-      <progress max={1000} value={Math.round(Math.min(1, meter) * 1000)} aria-label={summary.meterLabel || summary.line || ""} />
-    </span>
-  );
-}
 
 export function SettingsNav({
   sections,
@@ -46,8 +18,6 @@ export function SettingsNav({
   tx,
   searchOn,
 }: {
-  // What the list shows (personal sections up to the person's level, the
-  // instance's for admins) and what the search finds (every level).
   sections: SectionDef[];
   searchable: SectionDef[];
   groups: GroupMeta[];
@@ -56,41 +26,20 @@ export function SettingsNav({
   home: boolean;
   summaryOf: (s: SectionDef) => TileSummary | undefined;
   tx: (text: Text) => string;
-  // The search in the sidebar (wide screens, a section open).
   searchOn: boolean;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const results = useMemo(() => (searchOn && query.trim() ? searchSettings(searchable, query, tx) : null), [searchOn, query, searchable, tx]);
   const nav = useRef<HTMLElement>(null);
-  // The current section stays in sight in a long sidebar.
   useEffect(() => {
     const el = nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
     if (!el || !nav.current || nav.current.scrollHeight <= nav.current.clientHeight) return;
     const box = nav.current.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     if (r.top < box.top || r.bottom > box.bottom) nav.current.scrollTop += r.top - box.top - box.height / 3;
-  }, [current?.id, current?.area]);
-  // The folded groups: the defaults on the first paint (server and client
-  // agree), the device's choices read after mount.
-  const [folds, setFolds] = useState<NavGroupState>({});
-  useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(NAV_GROUPS_STORAGE_KEY);
-    } catch {}
-    if (stored) setFolds(parseNavGroups(stored));
-  }, []);
-  const change = (next: NavGroupState) => {
-    setFolds(next);
-    try {
-      localStorage.setItem(NAV_GROUPS_STORAGE_KEY, serializeNavGroups(next));
-    } catch {}
-  };
-  const currentKey = current ? navGroupKey({ area: current.area, id: current.group }) : null;
-  const shown = groups.filter((g) => sections.some((s) => s.group === g.id && s.area === g.area));
-  const allOpen = allGroupsOpen(folds, shown, currentKey);
-  let instanceHeading = false;
+  }, [current?.id]);
+  const shown = groups.filter((g) => sections.some((s) => s.group === g.id));
   return (
     <nav ref={nav} className="sv-side" aria-label={t("Bereiche der Einstellungen", "Settings sections")} data-search={searchOn ? "true" : "false"}>
       {searchOn && (
@@ -103,15 +52,12 @@ export function SettingsNav({
         <ul className="sv-side-list">
           {results.length === 0 && <li className="sv-side-empty">{t("Nichts gefunden.", "Nothing found.")}</li>}
           {results.map((r, i) => (
-            <li key={`${r.section.area}-${r.section.id}-${i}`}>
-              <a href={settingsHash({ area: r.section.area, section: r.section.id, anchor: r.anchor })} onClick={() => setQuery("")}>
+            <li key={`${r.section.id}-${i}`}>
+              <a href={settingsHash({ area: "settings", section: r.section.id, anchor: r.anchor })} onClick={() => setQuery("")}>
                 <r.section.Icon size={17} aria-hidden />
                 <span className="sv-side-text">
                   <span>{r.entry ? tx(r.entry.title) : tx(r.section.title)}</span>
-                  <small className="sv-side-place">
-                    {r.section.area === "admin" ? `${t("Instanz", "Instance")} › ` : ""}
-                    {r.entry ? tx(r.section.title) : tx(r.section.description)}
-                  </small>
+                  <small className="sv-side-place">{r.entry ? tx(r.section.title) : tx(r.section.description)}</small>
                 </span>
               </a>
             </li>
@@ -129,59 +75,24 @@ export function SettingsNav({
               </a>
             </li>
           </ul>
-          {shown.length > 1 && (
-            <div className="sv-side-folds">
-              <button type="button" className="sv-side-fold-all" onClick={() => change(setAllGroups(folds, shown, !allOpen))}>
-                {allOpen ? <ArrowsInLineVertical size={15} aria-hidden /> : <ArrowsOutLineVertical size={15} aria-hidden />}
-                {allOpen ? t("Alle zuklappen", "Collapse all") : t("Alle aufklappen", "Expand all")}
-              </button>
-            </div>
-          )}
           {shown.map((g) => {
-            const items = sections.filter((s) => s.group === g.id && s.area === g.area);
-            const key = navGroupKey(g);
-            const open = isGroupOpen(folds, g, currentKey);
-            const locked = key === currentKey;
-            const showInstance = g.area === "admin" && !instanceHeading;
-            if (showInstance) instanceHeading = true;
+            const items = sections.filter((s) => s.group === g.id);
             return (
-              <div key={key} className="sv-side-group" data-area={g.area} data-open={open ? "true" : "false"}>
-                {showInstance && (
-                  <h2 className="sv-side-scope" id="settings-nav-instance">
-                    <ShieldCheck size={14} aria-hidden />
-                    {t("Instanz", "Instance")}
-                    <span>{t("nur für Admins", "admins only")}</span>
-                  </h2>
-                )}
-                <h3 id={`settings-nav-${key}`}>
-                  <button
-                    type="button"
-                    className="sv-side-fold"
-                    aria-expanded={open}
-                    aria-controls={`settings-nav-list-${key}`}
-                    disabled={locked}
-                    title={locked ? t("Der geöffnete Bereich bleibt sichtbar.", "The open section stays visible.") : undefined}
-                    onClick={() => change(setGroupOpen(folds, g, !open))}
-                  >
-                    <span>{groupName(g)}</span>
-                    <CaretDown size={14} className="sv-side-fold-caret" aria-hidden />
-                  </button>
+              <div key={g.id} className="sv-side-group" data-area="settings" data-open="true">
+                <h3 id={`settings-nav-${g.id}`} className="sv-side-heading">
+                  <span>{groupName(g)}</span>
                 </h3>
-                <ul id={`settings-nav-list-${key}`} className="sv-side-list" aria-labelledby={`settings-nav-${key}`} hidden={!open}>
+                <ul id={`settings-nav-list-${g.id}`} className="sv-side-list" aria-labelledby={`settings-nav-${g.id}`}>
                   {items.map((s) => {
                     const summary = summaryOf(s);
                     return (
-                      <li key={`${s.area}-${s.id}`}>
-                        <a href={settingsHash({ area: s.area, section: s.id })} data-section={s.id} data-area={s.area} aria-current={current && current.id === s.id && current.area === s.area ? "page" : undefined}>
+                      <li key={s.id}>
+                        <a href={settingsHash({ area: "settings", section: s.id })} data-section={s.id} data-area="settings" aria-current={current && current.id === s.id ? "page" : undefined}>
                           <s.Icon size={17} aria-hidden />
                           <span className="sv-side-text">
                             <span>{tx(s.title)}</span>
                             <small>{summary?.line || tx(s.description)}</small>
                           </span>
-                          {summary?.badge && summary.tone && summary.tone !== "off" && summary.tone !== "info" && (
-                            <span className={`sv-side-dot tone-${summary.tone}`} role="img" aria-label={summary.badge} />
-                          )}
-                          <MiniVisual summary={summary} />
                           <CaretRight size={14} className="sv-side-caret" aria-hidden />
                         </a>
                       </li>

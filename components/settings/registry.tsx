@@ -1,161 +1,162 @@
 "use client";
-// The sections of lib/settings-sections.ts with their icon and the component
-// that renders them. A new section: its metadata there, its component here
-// (one file per section in ./user or ./admin). docs/settings-architecture.md
+// Unified single-owner Settings sections registry.
 import type { ComponentType } from "react";
 import {
-  BellRinging,
   BellSimple,
-  BookmarkSimple,
-  CalendarBlank,
-  ChatCircleDots,
   Database,
-  DeviceMobile,
   EnvelopeSimple,
-  FileArrowDown,
-  FolderSimple,
-  Gauge,
   HardDrives,
   Info,
-  Key,
-  ListChecks,
-  LinkSimple,
-  LockKey,
-  Megaphone,
-  Microphone,
   PaintBrush,
-  Palette,
   PlugsConnected,
-  Printer,
-  Pulse,
-  PuzzlePiece,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkle,
-  Stack,
-  Tag,
-  Timer,
   UserCircle,
-  Users,
-  UsersThree,
-  WebhooksLogo,
   type Icon,
 } from "@phosphor-icons/react";
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS, type SectionMeta, type SettingsArea } from "@/lib/settings-sections";
 import dynamic from "next/dynamic";
 import { loadView } from "../view-fallback";
 import { AdminLoading } from "./shell";
+import { useUserSettings } from "./user-context";
 
-// Each section loads with its page (next/dynamic): the workspace bundle
-// carries none of them, the landing page only the tiles. The outline
-// (AdminLoading) stands in while a section loads.
 const Loading = () => <AdminLoading />;
-const AccountSection = dynamic(() => loadView(() => import("./user/account")), { ssr: false, loading: Loading });
-const MySecuritySection = dynamic(() => loadView(() => import("./user/security")), { ssr: false, loading: Loading });
-const AppearanceSection = dynamic(() => loadView(() => import("./user/appearance")), { ssr: false, loading: Loading });
-const NotificationsSection = dynamic(() => loadView(() => import("./user/notifications")), { ssr: false, loading: Loading });
-const AiSection = dynamic(() => loadView(() => import("./user/ai")), { ssr: false, loading: Loading });
-const DevicesSection = dynamic(() => loadView(() => import("./user/devices")), { ssr: false, loading: Loading });
-const ApiSection = dynamic(() => loadView(() => import("./user/api")), { ssr: false, loading: Loading });
-const WorkspaceSection = dynamic(() => loadView(() => import("./user/workspace")), { ssr: false, loading: Loading });
-const WorkspaceLookSection = dynamic(() => loadView(() => import("./user/workspace-look")), { ssr: false, loading: Loading });
-const LinkRulesSection = dynamic(() => loadView(() => import("./user/link-rules")), { ssr: false, loading: Loading });
-const PrintSection = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.PrintSection }))), { ssr: false, loading: Loading });
-const WorkspacePrintSection = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.WorkspacePrintSection }))), { ssr: false, loading: Loading });
-const SpacesSection = dynamic(() => loadView(() => import("./user/spaces")), { ssr: false, loading: Loading });
-const TagsSection = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
-const DataSection = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
-const AboutSection = dynamic(() => loadView(() => import("./user/about")), { ssr: false, loading: Loading });
-const StorageSection = dynamic(() => loadView(() => import("./admin/storage")), { ssr: false, loading: Loading });
-const ExportSection = dynamic(() => loadView(() => import("./admin/export")), { ssr: false, loading: Loading });
-const MailSection = dynamic(() => loadView(() => import("./admin/mail")), { ssr: false, loading: Loading });
-const PushSection = dynamic(() => loadView(() => import("./admin/push")), { ssr: false, loading: Loading });
-const AdminAiSection = dynamic(() => loadView(() => import("./admin/ai")), { ssr: false, loading: Loading });
-const SecuritySection = dynamic(() => loadView(() => import("./admin/security")), { ssr: false, loading: Loading });
-const GeneralSection = dynamic(() => loadView(() => import("./admin/general")), { ssr: false, loading: Loading });
-const EmptySection = () => null;
-const TimeSection = EmptySection;
-const SecurityCenterSection = EmptySection;
-const AuditSection = EmptySection;
-const MonitoringSection = EmptySection;
-const MaintenanceSection = EmptySection;
+const AccountPanel = dynamic(() => loadView(() => import("./user/account")), { ssr: false, loading: Loading });
+const MySecurityPanel = dynamic(() => loadView(() => import("./user/security")), { ssr: false, loading: Loading });
+const AppearancePanel = dynamic(() => loadView(() => import("./user/appearance")), { ssr: false, loading: Loading });
+const WorkspaceLookPanel = dynamic(() => loadView(() => import("./user/workspace-look")), { ssr: false, loading: Loading });
+const WorkspacePanel = dynamic(() => loadView(() => import("./user/workspace")), { ssr: false, loading: Loading });
+const SpacesPanel = dynamic(() => loadView(() => import("./user/spaces")), { ssr: false, loading: Loading });
+const NotificationsPanel = dynamic(() => loadView(() => import("./user/notifications")), { ssr: false, loading: Loading });
+const PushStatusPanel = dynamic(() => loadView(() => import("./admin/push")), { ssr: false, loading: Loading });
+const AdminAiPanel = dynamic(() => loadView(() => import("./admin/ai")), { ssr: false, loading: Loading });
+const UserAiPanel = dynamic(() => loadView(() => import("./user/ai")), { ssr: false, loading: Loading });
+const StoragePanel = dynamic(() => loadView(() => import("./admin/storage")), { ssr: false, loading: Loading });
+const EncryptionPanel = dynamic(() => loadView(() => import("./admin/security")), { ssr: false, loading: Loading });
+const MailPanel = dynamic(() => loadView(() => import("./admin/mail")), { ssr: false, loading: Loading });
+const ApiPanel = dynamic(() => loadView(() => import("./user/api")), { ssr: false, loading: Loading });
+const DevicesPanel = dynamic(() => loadView(() => import("./user/devices")), { ssr: false, loading: Loading });
+const DataPanel = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
+const ExportPanel = dynamic(() => loadView(() => import("./admin/export")), { ssr: false, loading: Loading });
+const PrintPanel = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.PrintSection }))), { ssr: false, loading: Loading });
+const WorkspacePrintPanel = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.WorkspacePrintSection }))), { ssr: false, loading: Loading });
+const TagsPanel = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
+const LinkRulesPanel = dynamic(() => loadView(() => import("./user/link-rules")), { ssr: false, loading: Loading });
+const AboutPanel = dynamic(() => loadView(() => import("./user/about")), { ssr: false, loading: Loading });
+
+function AccountSection() {
+  return (
+    <>
+      <AccountPanel />
+      <MySecurityPanel />
+    </>
+  );
+}
+
+function AppearanceSection() {
+  return (
+    <>
+      <AppearancePanel />
+      <WorkspacePanel />
+      <WorkspaceLookPanel />
+      <SpacesPanel />
+    </>
+  );
+}
+
+function NotificationsSection() {
+  const { boot } = useUserSettings();
+  return (
+    <>
+      <NotificationsPanel />
+      {boot.user.isAdmin && <PushStatusPanel />}
+    </>
+  );
+}
+
+function AiSection() {
+  const { boot } = useUserSettings();
+  return (
+    <>
+      {boot.user.isAdmin && <AdminAiPanel />}
+      <UserAiPanel />
+    </>
+  );
+}
+
+function StorageSection() {
+  const { boot } = useUserSettings();
+  if (!boot.user.isAdmin) return null;
+  return (
+    <>
+      <StoragePanel />
+      <EncryptionPanel />
+    </>
+  );
+}
+
+function MailSection() {
+  const { boot } = useUserSettings();
+  if (!boot.user.isAdmin) return null;
+  return <MailPanel />;
+}
+
+function DevicesSection() {
+  return (
+    <>
+      <ApiPanel />
+      <DevicesPanel />
+    </>
+  );
+}
+
+function DataSection() {
+  const { boot } = useUserSettings();
+  return (
+    <>
+      <DataPanel />
+      {boot.user.isAdmin && <ExportPanel />}
+      <PrintPanel />
+      <WorkspacePrintPanel />
+      <TagsPanel />
+      <LinkRulesPanel />
+    </>
+  );
+}
 
 export const ICONS: Record<string, Icon> = {
-  BellRinging,
   BellSimple,
-  BookmarkSimple,
-  CalendarBlank,
-  ChatCircleDots,
   Database,
-  DeviceMobile,
   EnvelopeSimple,
-  FileArrowDown,
-  FolderSimple,
-  Gauge,
   HardDrives,
   Info,
-  Key,
-  ListChecks,
-  LinkSimple,
-  LockKey,
-  Megaphone,
-  Microphone,
   PaintBrush,
-  Palette,
   PlugsConnected,
-  Printer,
-  Pulse,
-  PuzzlePiece,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkle,
-  Stack,
-  Tag,
-  Timer,
   UserCircle,
-  Users,
-  UsersThree,
-  WebhooksLogo,
 };
 
-const USER_COMPONENTS: Record<string, ComponentType> = {
+const COMPONENTS: Record<string, ComponentType> = {
   account: AccountSection,
-  security: MySecuritySection,
   appearance: AppearanceSection,
   notifications: NotificationsSection,
   ai: AiSection,
-  devices: DevicesSection,
-  api: ApiSection,
-  workspace: WorkspaceSection,
-  look: WorkspaceLookSection,
-  autolinks: LinkRulesSection,
-  print: PrintSection,
-  printpresets: WorkspacePrintSection,
-  spaces: SpacesSection,
-  tags: TagsSection,
-  data: DataSection,
-  time: TimeSection,
-  about: AboutSection,
-};
-
-const ADMIN_COMPONENTS: Record<string, ComponentType> = {
   storage: StorageSection,
-  export: ExportSection,
   mail: MailSection,
-  push: PushSection,
-  ai: AdminAiSection,
-  security: SecuritySection,
-  threats: SecurityCenterSection,
-  audit: AuditSection,
-  monitoring: MonitoringSection,
-  general: GeneralSection,
-  maintenance: MaintenanceSection,
+  devices: DevicesSection,
+  data: DataSection,
+  about: AboutPanel,
 };
 
 export type SectionDef = SectionMeta & { Icon: Icon; Component: ComponentType };
 
 export function sectionDefs(area: SettingsArea): SectionDef[] {
-  const components = area === "admin" ? ADMIN_COMPONENTS : USER_COMPONENTS;
-  return SETTINGS_SECTIONS.filter((s) => s.area === area && components[s.id]).map((s) => ({ ...s, Icon: ICONS[s.icon] ?? SlidersHorizontal, Component: components[s.id] }));
+  return SETTINGS_SECTIONS.filter((s) => s.area === area && COMPONENTS[s.id]).map((s) => ({
+    ...s,
+    Icon: ICONS[s.icon] ?? SlidersHorizontal,
+    Component: COMPONENTS[s.id],
+  }));
 }
+
 export const groupsOf = (area: SettingsArea) => SETTINGS_GROUPS.filter((g) => g.area === area);

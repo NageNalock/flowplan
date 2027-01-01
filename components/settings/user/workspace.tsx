@@ -6,12 +6,11 @@ import { useState } from "react";
 import { useT } from "../../i18n";
 import { CONTROL, SaveState, SettingGroup, SettingRow, useSaveState, type SaveStatus } from "../../settings-ui";
 import { WorkspaceIconPicker } from "../../workspace-icon";
-import { WorkspaceLifecycle } from "../../workspace-lifecycle";
 import { useUserSettings } from "../user-context";
 
 export default function WorkspaceSection() {
   const t = useT();
-  const { boot, owner, mutate, reload, onError, onWorkspaceExit } = useUserSettings();
+  const { boot, owner, mutate, reload } = useUserSettings();
   const [name, setName] = useState(boot.workspace.name);
   const [nameStatus, saveName] = useSaveState();
   const [iconSaved, setIconSaved] = useState<SaveStatus>({ state: "idle" });
@@ -63,7 +62,6 @@ export default function WorkspaceSection() {
           </SettingRow>
         </form>
       </SettingGroup>
-      <WorkspaceLifecycle key={boot.workspace.id} boot={boot} onExit={onWorkspaceExit} />
     </>
   );
 }

@@ -6,10 +6,10 @@
 // 24 hours. "Erreichbarkeit prüfen" checks again at once (otherwise the
 // checks are a minute old at most).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowClockwise, ArrowsClockwise, PaperPlaneTilt } from "@phosphor-icons/react";
+import { ArrowClockwise, PaperPlaneTilt } from "@phosphor-icons/react";
 import type { PushStatus } from "@/lib/push-status";
 import { useT } from "../../i18n";
-import { api, Modal } from "../../ui";
+import { api } from "../../ui";
 import { ResponsiveTable, SettingGroup, SettingRow, StatusBadge, type Tone } from "../../settings-ui";
 import { Sparkline } from "../../sparkline";
 import { useAdmin } from "../admin-context";
@@ -39,8 +39,6 @@ export default function PushSection() {
   const { onError } = useAdmin();
   const [status, setStatus] = useState<PushStatus | null>(null);
   const [checking, setChecking] = useState(false);
-  const [rotating, setRotating] = useState<null | "ask" | "busy">(null);
-  const [immediate, setImmediate] = useState(false);
   const errorRef = useRef(onError);
   errorRef.current = onError;
   const load = useCallback(async (check = false) => {
@@ -193,15 +191,9 @@ export default function PushSection() {
           id="keys"
           title={t("Signaturschlüssel", "Signing key")}
           description={t(
-            "Mit diesem Ed25519-Schlüssel signiert die Instanz jede Anfrage an das Relay. Er wechselt nicht von selbst; ein neuer Schlüssel wird sofort veröffentlicht und signiert nach gut einer Stunde.",
-            "The instance signs every request to the relay with this Ed25519 key. It does not change on its own; a new key is published at once and signs after a little more than an hour.",
+            "Mit diesem Ed25519-Schlüssel signiert die Instanz jede Anfrage an das Relay.",
+            "The instance signs every request to the relay with this Ed25519 key.",
           )}
-          actions={
-            <button type="button" className="button compact" onClick={() => setRotating("ask")}>
-              <ArrowsClockwise size={15} aria-hidden />
-              {t("Schlüssel wechseln …", "Rotate key …")}
-            </button>
-          }
         >
           <ResponsiveTable
             label={t("Signaturschlüssel", "Signing keys")}
@@ -344,50 +336,6 @@ export default function PushSection() {
           <StatusBadge tone={status.web.subject ? "ok" : "info"}>{status.web.subject ? t("Gesetzt", "Set||status") : t("APP_URL wird verwendet", "APP_URL is used")}</StatusBadge>
         </SettingRow>
       </SettingGroup>
-
-      <Modal open={!!rotating} onClose={() => rotating !== "busy" && setRotating(null)} title={t("Signaturschlüssel wechseln?", "Rotate the signing key?")}>
-        <div className="push-rotate">
-          <p>
-            {t(
-              "Der neue Schlüssel wird sofort unter /.well-known/flowplan-push veröffentlicht und signiert nach gut einer Stunde – so kennt ihn das Relay rechtzeitig. Der bisherige bleibt 7 Tage gelistet.",
-              "The new key is published at /.well-known/flowplan-push at once and signs after a little more than an hour – so the relay knows it in time. The current one stays listed for 7 days.",
-            )}
-          </p>
-          <label className="push-rotate-option">
-            <input type="checkbox" checked={immediate} onChange={(e) => setImmediate(e.target.checked)} />
-            <span>
-              {t(
-                "Sofort wechseln (bei einem womöglich bekannt gewordenen Schlüssel): der neue signiert sofort, alle alten verschwinden. Bis das Relay das Dokument neu lädt, können Zustellungen kurz fehlschlagen.",
-                "Rotate immediately (for a key that may have leaked): the new one signs at once, all old ones go. Until the relay reloads the document, deliveries may fail briefly.",
-              )}
-            </span>
-          </label>
-          <div className="modal-actions">
-            <button type="button" className="button" disabled={rotating === "busy"} onClick={() => setRotating(null)}>
-              {t("Abbrechen", "Cancel")}
-            </button>
-            <button
-              type="button"
-              className={`button ${immediate ? "danger-solid" : "primary"}`}
-              disabled={rotating === "busy"}
-              onClick={async () => {
-                setRotating("busy");
-                try {
-                  await api("/api/admin/operations", { action: "pushRelay.rotate", immediate });
-                  setRotating(null);
-                  setImmediate(false);
-                  await load();
-                } catch (e) {
-                  errorRef.current((e as Error).message);
-                  setRotating("ask");
-                }
-              }}
-            >
-              {rotating === "busy" ? t("Wird gewechselt …", "Rotating …") : immediate ? t("Sofort wechseln", "Rotate now") : t("Schlüssel wechseln", "Rotate key")}
-            </button>
-          </div>
-        </div>
-      </Modal>
     </>
   );
 }

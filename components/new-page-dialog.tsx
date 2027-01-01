@@ -8,12 +8,7 @@
 import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
 import {
   FileText,
-  FlowArrow,
   Folder,
-  Gauge,
-  Notebook,
-  NotePencil,
-  PresentationChart,
   Sparkle,
   SquaresFour,
   Table,
@@ -140,18 +135,6 @@ export function NewPageDialog({
       description: t("Aufgaben und strukturierte Daten – Tabelle, Board, Kalender …", "Tasks and structured data – table, board, calendar …"),
     },
     {
-      id: "whiteboard",
-      icon: PresentationChart,
-      label: t("Whiteboard", "Whiteboard"),
-      description: t("Ideen, Diagramme und Workshops auf einer unendlichen Fläche", "Ideas, diagrams and workshops on an endless canvas"),
-    },
-    { id: "journal", icon: Notebook, label: t("Journal", "Journal"), description: t("Jeden Tag eine Seite, offene Aufgaben wandern mit", "A page every day, open tasks move along") },
-    { id: "dashboard", icon: Gauge, label: t("Dashboard", "Dashboard"), description: t("Kennzahlen, Diagramme und Aufgaben auf einen Blick", "Metrics, charts and tasks at a glance") },
-    { id: "notebook", icon: NotePencil, label: t("Notizbuch", "Notebook"), description: t("Handschrift auf Papier oder PDFs, mit Stift", "Handwriting on paper or PDFs, with a pen") },
-    ...(boot.workspace.guest
-      ? []
-      : [{ id: "workflow" as const, icon: FlowArrow, label: t("Workflow", "Workflow"), description: t("Abläufe automatisch: wenn etwas passiert, dann …", "Automatic flows: when something happens, then …") }]),
-    {
       id: "template",
       icon: SquaresFour,
       label: template ? t("Vorlage gewählt", "Template chosen") : t("Aus Vorlage", "From a template"),
@@ -159,7 +142,7 @@ export function NewPageDialog({
       short: t("Vorlage", "Template"),
       description: template
         ? t(`Vorlage „${template.name}“ – tippe, um eine andere zu wählen`, `Template “${template.name}” – tap to choose another one`)
-        : t("Besprechungsnotizen, Projektsteckbrief, Spezifikation … und deine gespeicherten Vorlagen", "Meeting notes, project brief, spec … and your saved templates"),
+        : t("Vorlagen und gespeicherte Seitenvorlagen", "Built-in and saved page templates"),
     },
   ];
   // Kinds of a switched-off feature leave out their tile (#378) – unless
@@ -285,22 +268,6 @@ export function NewPageDialog({
                 }}
               />
             )}
-          </div>
-        )}
-        {chosen === "notebook" && (
-          <div className="np-options">
-            <label className="np-pdf">
-              {t("PDF als Notizbuch öffnen (optional)", "Open a PDF as the notebook (optional)")}
-              <input
-                type="file"
-                accept="application/pdf,.pdf"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  onNotebookPdf(file);
-                  if (file && !title) onTitle(file.name.replace(/\.pdf$/i, ""));
-                }}
-              />
-            </label>
           </div>
         )}
         {onUploadFiles && (

@@ -356,15 +356,11 @@ export default function DataSection() {
         </SettingRow>
         <SettingRow
           label={t("Sicherung der Instanz", "Backup of the instance")}
-          description={
-            boot.user.isAdmin
-              ? t("Geplante Sicherungen, S3 und die Wiederherstellung der ganzen Instanz findest du unter Einstellungen → Instanz → Speicher & Sicherung.", "Scheduled backups, S3 and restoring the whole instance are under Settings → Instance → Storage & backup.")
-              : t("Regelmäßige Sicherungen der ganzen Instanz richtet die Administration ein; dafür ist hier nichts zu tun.", "Regular backups of the whole instance are set up by the administration; nothing to do here.")
-          }
+          description={t("Geplante Sicherungen, S3/COS und die Wiederherstellung der ganzen Datenbank findest du unter Einstellungen → Speicher & Sicherungen.", "Scheduled backups, S3/COS and restoring the whole database are under Settings → Storage & backups.")}
         >
           {boot.user.isAdmin ? (
-            <a className="button" href="#settings/instance/storage">
-              {t("Speicher & Sicherung", "Storage & backup")}
+            <a className="button" href="#settings/storage">
+              {t("Speicher & Sicherungen", "Storage & backups")}
               <ArrowRight aria-hidden />
             </a>
           ) : null}
@@ -375,21 +371,13 @@ export default function DataSection() {
         <SettingRow
           label={t("Papierkorb", "Trash")}
           description={t(
-            "Gelöschte Seiten und Bereiche bleiben im Papierkorb, bis jemand sie endgültig löscht. Gelöschte Einträge aus Datenbanken bleiben 30 Tage.",
-            "Deleted pages and spaces stay in the trash until someone deletes them permanently. Deleted database records stay for 30 days.",
+            "Gelöschte Seiten und Bereiche bleiben im Papierkorb, bis sie endgültig gelöscht werden. Gelöschte Einträge aus Datenbanken bleiben 30 Tage.",
+            "Deleted pages and spaces stay in the trash until deleted permanently. Deleted database records stay for 30 days.",
           )}
         >
           <a className="button" href="#trash">
             {t("Papierkorb öffnen", "Open trash")}
           </a>
-        </SettingRow>
-        <SettingRow label={t("Frühere Versionen", "Earlier versions")} description={t("Wie lange frühere Versionen von Seiten aufbewahrt werden, legt die Administration der Instanz fest.", "How long earlier versions of pages are kept is set by the instance's administration.")}>
-          {boot.user.isAdmin ? (
-            <a className="button" href="#settings/instance/general">
-              {t("Instanz", "Instance")}
-              <ArrowRight aria-hidden />
-            </a>
-          ) : null}
         </SettingRow>
       </SettingGroup>
     </>

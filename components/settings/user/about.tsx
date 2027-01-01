@@ -5,8 +5,7 @@
 // decided on the server (lib/about.ts): FLOWPLAN_SOURCE_URL, and no sponsor
 // link with FLOWPLAN_HIDE_SPONSOR or inside the mobile apps.
 import { useSyncExternalStore, type ReactNode } from "react";
-import { ArrowCircleUp, ArrowSquareOut, Gift, Heart } from "@phosphor-icons/react";
-import { openWhatsNew } from "@/lib/update-notes-client";
+import { ArrowSquareOut, Heart } from "@phosphor-icons/react";
 import { DISCORD_URL, ISSUES_URL, LICENSE_URL, SPONSOR_URL, hideSponsorInPage } from "@/lib/about";
 import { LOCALE_TAG } from "@/lib/locale-tag";
 import { useLocale, useT } from "../../i18n";
@@ -67,20 +66,6 @@ export default function AboutSection() {
         </SettingRow>
         {/* "Für Bug-Report kopieren" (#630): installation details in one line. */}
         <DiagnosticsCopy anchor="bug-report" backend={about?.diagnostics} />
-        {/* "Was ist neu" (#223): the release notes bundled with this version. */}
-        <SettingRow anchor="whats-new" label={t("Was ist neu", "What’s new")} description={t("Die Versionshinweise der letzten Versionen.", "The release notes of the latest versions.")}>
-          <button type="button" className="button" onClick={openWhatsNew}>
-            <Gift size={16} aria-hidden="true" />
-            {t("Was ist neu anzeigen", "Show what’s new")}
-          </button>
-        </SettingRow>
-        {about?.update && (
-          <div className="callout about-update" role="status">
-            <ArrowCircleUp size={18} aria-hidden />
-            <span>{t(`Flowplan ${about.update.latest} ist verfügbar.`, `Flowplan ${about.update.latest} is available.`)}</span>
-            <a href="#settings/instance/general">{t("Zur Instanz", "Go to the instance")}</a>
-          </div>
-        )}
       </SettingGroup>
       <SettingGroup id="licence" title={t("Lizenz & Quellcode", "Licence & source code")}>
         <SettingRow

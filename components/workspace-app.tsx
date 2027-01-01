@@ -42,9 +42,6 @@ import {
 import { SpaceAppearance, SpaceIcon } from "./space-appearance";
 import { SpaceExportDialog } from "./space-export";
 import { FindInPage } from "./find-in-page";
-import { LimitsNotice } from "./limits-notice";
-type MaintenanceNotice = unknown;
-import { AppPromo } from "./app-promo";
 import { actionLabel, KeyboardShortcuts } from "./keyboard-shortcuts";
 import { SplitDivider, SplitPane, SplitUnsupported, clampSplit } from "./split-pane";
 import { TabBar, TabEdgeDrop, frameOfElement, pageOfPlace, useFrameTabs, validPlaceIn, type PlaceLook } from "./frame-tabs";
@@ -474,9 +471,7 @@ export default function WorkspaceApp({
   maintenance = null,
 }: {
   initial: Bootstrap;
-  // A scheduled maintenance (Administration → Operations), read by the
-  // server with the page; later changes come over the live stream.
-  maintenance?: MaintenanceNotice | null;
+  maintenance?: unknown;
   // The layout kept on this device (lib/layout-cookie.ts), read by the
   // server from the cookie; null on the first load without one.
   layout?: StoredLayout | null;
@@ -614,8 +609,6 @@ export default function WorkspaceApp({
     [theme, setTheme] = useState<ThemeChoice>("system"),
     [iconPicker, setIconPicker] = useState(false),
     [coverPicker, setCoverPicker] = useState(false),
-    [newWorkspace, setNewWorkspace] = useState(false),
-    [workspaceName, setWorkspaceName] = useState(""),
     [newSpace, setNewSpace] = useState(false),
     [spaceName, setSpaceName] = useState(""),
     [spaceIcon, setSpaceIcon] = useState("folder"),
@@ -3755,7 +3748,6 @@ export default function WorkspaceApp({
         },
       },
       { label: t("Posteingang öffnen", "Open inbox"), keywords: "inbox benachrichtigungen", icon: Bell, run: () => go("inbox") },
-      { label: t("Meine Aufgaben", "My tasks"), keywords: t("tasks todo fällig", "tasks todo fällig due aufgaben"), icon: CheckSquare, run: () => go("tasks"), place: "tasks" },
       { label: t("Cloud Drive", "Drive"), keywords: t("drive cloud dateien speicher ordner", "drive cloud files storage folder wangpan yunpan 云盘 网盘"), icon: Cloud, run: () => go("drive") },
       { label: t("Remote Agents", "Remote Agents"), keywords: t("agent codex hakimi remote ki", "agent codex hakimi agy remote dispatch ai 远程 派单"), icon: Robot, run: () => go("agents") },
       { label: t("Investment-Desk", "Investment Desk"), keywords: t("ic aktien portfolio trading 投委会 实盘 持仓 股票 新闻", "ic stock portfolio trading desk news 投委会 实盘 持仓 股票 新闻"), icon: ChartLineUp, run: () => go("ic") },
@@ -3767,10 +3759,6 @@ export default function WorkspaceApp({
       { label: t("Einstellungen", "Settings"), keywords: t("settings konto mitglieder profil sprache", "settings konto mitglieder preferences account members profile language"), icon: GearSix, run: () => go("settings") },
       { label: t("Tastenkürzel", "Keyboard shortcuts"), keywords: t("shortcuts tasten hilfe tastatur", "shortcuts tasten hilfe keyboard keys help hotkeys"), icon: Keyboard, run: () => setShortcuts(true) },
       { label: t("Über Flowplan", "About Flowplan"), keywords: t("über info version lizenz quellcode hilfe", "über info about version licence license source code help"), icon: InfoIcon, run: () => void (toPlace("settings/about") || (location.hash = "settings/about")) },
-      // The instance's part of the settings (#532; formerly "Administration").
-      ...(boot.user.isAdmin
-        ? [{ label: t("Einstellungen: Instanz", "Settings: instance"), keywords: t("admin administration instanz betrieb", "admin administration instanz betrieb instance operations"), icon: ShieldCheck, run: () => void (toPlace(settingsHash({ area: "admin" }).slice(1)) || (location.hash = settingsHash({ area: "admin" }))) }]
-        : []),
       { label: dark ? t("Helles Design", "Light theme") : t("Dunkles Design", "Dark theme"), keywords: "theme dark light nacht farbe", icon: dark ? Sun : Moon, run: toggleTheme },
       { label: t("Seitenleiste ein- oder ausblenden", "Show or hide sidebar"), keywords: "sidebar navigation", icon: SidebarSimple, run: toggleCollapsed },
       ...(wide
@@ -4076,18 +4064,11 @@ export default function WorkspaceApp({
             />
             <span>
               {boot.workspace.name}
-              <small>
-                {boot.members.length}{" "}
-                {boot.members.length === 1 ? t("Mitglied", "member") : t("Mitglieder", "members")}
-              </small>
+              <small>{boot.user.name}</small>
             </span>
             <CaretDown size={14} />
           </Dropdown.Trigger>
           <Dropdown.Portal>
-            {/* One menu for the workspace and the account (#565): who is
-                signed in, the workspaces, then the account's entries (on
-                phones too: "Mehr" holds the tools alone, #613) and signing
-                out last, apart. */}
             <Dropdown.Content collisionPadding={safeCollisionPadding()} className="dropdown workspace-menu" align="start" sideOffset={4}>
               <Dropdown.Label className="workspace-menu-person">
                 <Avatar name={boot.user.name} userId={boot.user.id} small />
@@ -4096,28 +4077,20 @@ export default function WorkspaceApp({
                   {boot.user.email && <small>{boot.user.email}</small>}
                 </span>
               </Dropdown.Label>
-              <Dropdown.Separator className="dropdown-separator" />
-              {boot.workspaces.map((w) => (
-                <Dropdown.Item
-                  className="dropdown-item"
-                  key={w.id}
-                  onSelect={() => switchWorkspace(w.id, { fromSidebar: true })}
-                >
-                  <WorkspaceIcon name={w.name} icon={w.icon} small />
-                  {w.name}
-                  {w.id === boot.workspace.id && <Check />}
-                </Dropdown.Item>
-              ))}
-              {boot.instance?.allowWorkspaceCreation !== false && (
+              {boot.workspaces.length > 1 && (
                 <>
                   <Dropdown.Separator className="dropdown-separator" />
-                  <Dropdown.Item
-                    className="dropdown-item"
-                    onSelect={() => setNewWorkspace(true)}
-                  >
-                    <Plus />
-                    {t("Arbeitsbereich erstellen", "Create workspace")}
-                  </Dropdown.Item>
+                  {boot.workspaces.map((w) => (
+                    <Dropdown.Item
+                      className="dropdown-item"
+                      key={w.id}
+                      onSelect={() => switchWorkspace(w.id, { fromSidebar: true })}
+                    >
+                      <WorkspaceIcon name={w.name} icon={w.icon} small />
+                      {w.name}
+                      {w.id === boot.workspace.id && <Check />}
+                    </Dropdown.Item>
+                  ))}
                 </>
               )}
               {profileSwitcher && (
@@ -4131,8 +4104,6 @@ export default function WorkspaceApp({
               )}
               <Dropdown.Separator className="dropdown-separator" />
               <Dropdown.Group aria-label={t("Konto", "Account")}>
-                {/* Settings hidden from the row (#589): here instead, so the
-                    choice can always be undone in one step. */}
                 {settingsInMenu(hiddenTools) && (
                   <Dropdown.Item className="dropdown-item" onSelect={() => go("settings")}>
                     <GearSix />
@@ -4201,33 +4172,6 @@ export default function WorkspaceApp({
                 </span>
               )}
             </button>
-            {/* Hidden by the workspace (#564) – while open, it stays. */}
-            {(placeShown("tasks") || screen === "tasks") && (
-            <button title={navCompact ? t("Meine Aufgaben", "My tasks") : undefined}
-              className={screen === "tasks" ? "selected" : ""}
-              data-open-place=""
-              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace("tasks", openModeOf(e))) && go("tasks")}
-              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace("tasks", openModeOf(e))}
-            >
-              <CheckSquare size={19} />
-              <span className="main-nav-label">{t("Meine Aufgaben", "My tasks")}</span>
-              {/* Given to me by others since I last opened My tasks (#208). */}
-              {!!boot.newTasks && screen !== "tasks" && (
-                <span
-                  className="notification-count new-tasks"
-                  title={boot.newTasks === 1 ? t("1 neue Aufgabe für dich", "1 new task for you") : t(`${boot.newTasks} neue Aufgaben für dich`, `${boot.newTasks} new tasks for you`)}
-                  aria-label={boot.newTasks === 1 ? t("1 neue Aufgabe für dich", "1 new task for you") : t(`${boot.newTasks} neue Aufgaben für dich`, `${boot.newTasks} new tasks for you`)}
-                >
-                  {boot.newTasks > 99 ? "99+" : boot.newTasks}
-                </span>
-              )}
-              {!!boot.dueTasks && (
-                <span className="notification-count" title={t("Heute fällig oder überfällig", "Due today or overdue")}>
-                  {boot.dueTasks}
-                </span>
-              )}
-            </button>
-            )}
             <button title={navCompact ? t("Cloud Drive", "Drive") : undefined}
               className={screen === "drive" ? "selected" : ""}
               data-open-place=""
@@ -4804,8 +4748,6 @@ export default function WorkspaceApp({
             {boot.instance.announcement}
           </div>
         )}
-        {/* Storage or the AI quota at 80 % / 100 % (Speicher & KI). */}
-        <LimitsNotice boot={boot} />
         {offlineNotice}
         {appOfflineNotice}
         {signedOut && (
@@ -5906,7 +5848,6 @@ export default function WorkspaceApp({
       </main>
       {/* The docked side panel's place (components/side-panel.tsx). */}
       <div id="side-dock-root" className="side-dock-root" />
-      <AppPromo paused={false} />
       {/* "Drucken / PDF" with options and presets (#215). */}
       <PrintDialogHost
         settings={boot.print}
@@ -6431,43 +6372,6 @@ export default function WorkspaceApp({
           }
         />
       )}
-      <Modal
-        open={newWorkspace}
-        onClose={() => setNewWorkspace(false)}
-        title={t("Arbeitsbereich erstellen", "Create workspace")}
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const r = await act({
-              action: "workspace.create",
-              name: workspaceName,
-            });
-            if (r?.id) {
-              await switchWorkspace(String(r.id), { fromSidebar: true });
-              setNewWorkspace(false);
-            }
-          }}
-        >
-          <label>
-            {t("Name", "Name")}
-            <input
-              required
-              autoFocus
-              value={workspaceName}
-              onChange={(e) => setWorkspaceName(e.target.value)}
-              placeholder="z. B. Design-Team"
-            />
-          </label>
-          {/* Like the other dialogs: cancel and the main action, right-aligned. */}
-          <div className="modal-actions">
-            <button type="button" className="button" onClick={() => setNewWorkspace(false)}>
-              {t("Abbrechen", "Cancel")}
-            </button>
-            <button className="button primary">{t("Erstellen", "Create")}</button>
-          </div>
-        </form>
-      </Modal>
       <Modal
         open={newSpace}
         onClose={() => setNewSpace(false)}

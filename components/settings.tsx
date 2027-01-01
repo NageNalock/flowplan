@@ -1,38 +1,23 @@
 "use client";
-// Settings (#532): one screen for the personal settings and – for admins –
-// the instance, with one sidebar (components/settings/nav.tsx): Persönlich,
-// Verbindungen, Arbeitsbereich, Hilfe & Info, then "Instanz" with Personen,
-// Daten, Dienste, Sicherheit, Betrieb. #settings opens the start page
-// (components/settings/start.tsx), #settings/<section> a personal section,
-// #settings/instance/<section> one of the instance; the old #admin/… lead
-// there (lib/settings-sections.ts). docs/settings-architecture.md
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Unified single-owner Settings & Control Center.
+// One flat sidebar with 9 sections — no "Personal vs Instance Admin" split
+// and no Beginner/Normal/Expert level gate.
+import { useCallback, useEffect, useRef } from "react";
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
-import { settingsHash, type GroupMeta, type Text } from "@/lib/settings-sections";
-import { sectionVisible } from "@/lib/settings-level";
-import { setOwnSettingsLevel, useSettingsLevel } from "@/lib/settings-level-client";
-import { LOCALE_TAG } from "@/lib/locale-tag";
-import { quotaPossible } from "@/lib/limits-summary";
+import { type GroupMeta, type Text } from "@/lib/settings-sections";
 import { useT } from "./i18n";
-import { api } from "./ui";
-import { useAiQuota } from "./ai-quota";
-import { SettingsDetail, useSettingsRoute, type TileSummary } from "./settings/shell";
+import { SettingsDetail, useSettingsRoute } from "./settings/shell";
 import { groupsOf, sectionDefs, type SectionDef } from "./settings/registry";
 import { UserSettingsProvider, type UserSettingsProps } from "./settings/user-context";
 import { AdminProvider, useAdmin } from "./settings/admin-context";
 import { userTiles } from "./settings/user/tiles";
-import { adminTiles } from "./settings/admin/tiles";
 import { SettingsNav } from "./settings/nav";
 import { SettingsStart } from "./settings/start";
 
-const USER = sectionDefs("settings");
-const ADMIN = sectionDefs("admin");
-const USER_GROUPS = groupsOf("settings");
-const ADMIN_GROUPS = groupsOf("admin");
-// Instance sections that refresh themselves (the live dashboard, the
-// storage check and the push relay check have their own button): no
-// second "Aktualisieren".
-const OWN_REFRESH = new Set(["monitoring", "storage", "push"]);
+const ALL_SECTIONS = sectionDefs("settings");
+const ALL_GROUPS = groupsOf("settings");
+const ADMIN_ONLY_SECTIONS = new Set(["storage", "mail"]);
+const ADMIN_REFRESH_SECTIONS = new Set(["ai", "mail", "data"]);
 
 export default function Settings(props: UserSettingsProps) {
   const admin = !!props.boot.user.isAdmin;
@@ -49,21 +34,10 @@ export default function Settings(props: UserSettingsProps) {
   );
 }
 
-// The instance's facts (/api/admin/summary) for the start page and the
-// sidebar's lines; admins only. Loaded again whenever the start page shows
-// (after changes in a section) and with "Aktualisieren".
-function useAdminSummary(_enabled: boolean, _onHome: boolean, _onError: (message: string) => void) {
-  return { summary: null, load: async () => {} };
-}
-
-// "Aktualisieren" in the header of an instance section: the section's data
-// (/api/admin) and the summary.
-function AdminRefresh({ onSummary }: { onSummary: () => void }) {
+function AdminRefresh() {
   const t = useT();
   const { data, load } = useAdmin();
   return (
-    // A compact icon button in the page's header (design review): on
-    // phones it stood alone, large, above the content.
     <button
       type="button"
       className="button compact settings-refresh"
@@ -71,7 +45,6 @@ function AdminRefresh({ onSummary }: { onSummary: () => void }) {
       title={t("Aktualisieren", "Refresh")}
       onClick={() => {
         if (data) void load();
-        onSummary();
       }}
     >
       <ArrowCounterClockwise size={16} aria-hidden="true" />
@@ -84,64 +57,52 @@ function SettingsScreen(props: UserSettingsProps) {
   const t = useT();
   const tx = useCallback((text: Text) => t(text.de, text.en), [t]);
   const admin = !!boot.user.isAdmin;
-  // The settings level (#294, lib/settings-level.ts): what the sidebar shows.
-  const level = useSettingsLevel();
-  const levelProp = { value: level, onChange: (next: typeof level) => void setOwnSettingsLevel(props.mutate, next).catch((e) => props.onError((e as Error).message)) };
-  // Speicher & KI: the AI ring and the sidebar's line.
-  const quota = useAiQuota(quotaPossible(boot.ai, !!boot.user.demo));
   const route = useSettingsRoute();
-  const found: SectionDef | null = route.section ? (route.area === "admin" ? (admin ? ADMIN : []) : USER).find((s) => s.id === route.section) || null : null;
+  const sections = admin ? ALL_SECTIONS : ALL_SECTIONS.filter((s) => !ADMIN_ONLY_SECTIONS.has(s.id));
+  const found: SectionDef | null = route.section ? sections.find((s) => s.id === route.section) || null : null;
   const onHome = !found;
-  const { summary, load: loadSummary } = useAdminSummary(admin, onHome, props.onError);
-  // The instance's addresses are for admins: everyone else gets the start page.
-  const refused = route.area === "admin" && !admin;
-  useEffect(() => {
-    if (refused) history.replaceState(history.state, "", `${location.pathname}${location.search}${settingsHash({ area: "settings" })}`);
-  }, [refused]);
-  const userSummaries = userTiles(boot, props.theme, t, quota, LOCALE_TAG);
-  const adminSummaries = useMemo(() => (summary ? adminTiles(summary, t) : {}), [summary, t]);
-  const summaryOf = useCallback((s: SectionDef) => (s.area === "admin" ? adminSummaries[s.id] : userSummaries[s.id]), [adminSummaries, userSummaries]);
-  const listed = useMemo(() => {
-    const own = USER.filter((s) => sectionVisible(s, level));
-    return admin ? [...own, ...ADMIN] : own;
-  }, [admin, level]);
-  const searchable = useMemo(() => (admin ? [...USER, ...ADMIN] : USER), [admin]);
-  const groups: GroupMeta[] = admin ? [...USER_GROUPS, ...ADMIN_GROUPS] : USER_GROUPS;
-  const groupName = (g: GroupMeta) => (g.id === "workspace" && g.area === "settings" ? t(`Arbeitsbereich „${boot.workspace.name}“`, `Workspace “${boot.workspace.name}”`) : tx(g.title));
+  const summaries = userTiles(boot, props.theme, t);
+  const summaryOf = useCallback((s: SectionDef) => summaries[s.id], [summaries]);
+  const groupName = (g: GroupMeta) => tx(g.title);
   const root = useRef<HTMLDivElement>(null);
-  // A new page starts at the top (the app scrolls an inner container).
   useEffect(() => {
     if (!route.anchor) root.current?.scrollIntoView({ block: "start" });
-  }, [route.area, route.section, route.anchor]);
-  const group = found ? groups.find((g) => g.id === found.group && g.area === found.area) : undefined;
-  const crumb = group ? (found?.area === "admin" ? t(`Instanz › ${tx(group.title)}`, `Instance › ${tx(group.title)}`) : groupName(group)) : "";
+  }, [route.section, route.anchor]);
+  const group = found ? ALL_GROUPS.find((g) => g.id === found.group) : undefined;
+  const crumb = group ? groupName(group) : "";
   return (
-    <div ref={root} className={`utility-content settings-shell settings-page sv${found?.area === "admin" ? " admin-page" : ""}`} data-area={found?.area ?? "settings"}>
+    <div ref={root} className="utility-content settings-shell settings-page sv" data-area="settings">
       <div className="sv-layout" data-home={onHome ? "true" : "false"}>
-        <SettingsNav sections={listed} searchable={searchable} groups={groups} groupName={groupName} current={found} home={onHome} summaryOf={summaryOf} tx={tx} searchOn={!onHome} />
+        <SettingsNav
+          sections={sections}
+          searchable={sections}
+          groups={ALL_GROUPS}
+          groupName={groupName}
+          current={found}
+          home={onHome}
+          summaryOf={summaryOf}
+          tx={tx}
+          searchOn={!onHome}
+        />
         <div className="sv-main">
           {found ? (
             <SettingsDetail
-              key={`${found.area}-${found.id}`}
-              area={found.area}
+              key={found.id}
+              area="settings"
               title={t("Einstellungen", "Settings")}
               groupName={crumb}
               section={found}
               anchor={route.anchor}
-              level={found.area === "settings" ? levelProp : undefined}
               describePlace={props.describePlace}
-              detailActions={found.area === "admin" && !OWN_REFRESH.has(found.id) ? <AdminRefresh onSummary={() => void loadSummary()} /> : undefined}
+              detailActions={admin && ADMIN_REFRESH_SECTIONS.has(found.id) ? <AdminRefresh /> : undefined}
             />
           ) : (
             <SettingsStart
               boot={boot}
               theme={props.theme}
-              quota={quota}
-              searchable={searchable}
+              sections={sections}
+              groups={ALL_GROUPS}
               summaryOf={summaryOf}
-              level={levelProp}
-              admin={admin ? { summary, tiles: adminSummaries, sections: ADMIN } : null}
-              atInstance={route.area === "admin"}
               tx={tx}
             />
           )}
@@ -150,4 +111,3 @@ function SettingsScreen(props: UserSettingsProps) {
     </div>
   );
 }
-

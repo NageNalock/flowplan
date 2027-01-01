@@ -38,7 +38,6 @@ export default function StorageSection() {
               label: t("S3 nicht erreichbar", "S3 not reachable"),
             },
     );
-  items.push(data.encryption.litestream ? { tone: "ok", label: t("Litestream aktiv", "Litestream active") } : { tone: "off", label: t("Litestream aus", "Litestream off") });
   items.push(
     !backup.enabled
       ? {
@@ -57,12 +56,6 @@ export default function StorageSection() {
             }
           : { tone: "warn", label: t("Noch keine Sicherung", "No backup yet") },
   );
-  if (backup.sftp?.enabled)
-    items.push(
-      backup.sftp.last?.error || !backup.sftp.hostKey
-        ? { tone: "error", label: t("SFTP-Sicherung fehlgeschlagen", "SFTP backup failed") }
-        : { tone: backup.sftp.last ? "ok" : "warn", label: backup.sftp.last ? t("SFTP verbunden", "SFTP connected") : t("SFTP wartet auf erste Sicherung", "SFTP waits for the first backup") },
-    );
   if (data.restorePending)
     items.push({
       tone: "warn",
@@ -73,10 +66,8 @@ export default function StorageSection() {
       <AdminStatus
         items={items}
         action={
-          backup.sftp?.enabled && (backup.sftp.last?.error || !backup.sftp.hostKey) ? (
-            <FixLink href="#settings/instance/storage/sftp-backup">{t("Zum SFTP-Ziel", "To the SFTP target")}</FixLink>
-          ) : !backup.enabled || backup.last?.error ? (
-            <FixLink href="#settings/instance/storage/backup">{t("Zur Sicherung", "To the backup")}</FixLink>
+          !backup.enabled || backup.last?.error ? (
+            <FixLink href="#settings/storage/backup">{t("Zur Sicherung", "To the backup")}</FixLink>
           ) : s3 && !s3.enabled ? (
             <FixLink
               href={docs("configuration-storage", "s3-und-datenbanksicherung", "s3-and-database-backup")}
@@ -131,7 +122,6 @@ function Backups({ data, storage, onChange }: { data: AdminData; storage: Awaite
   const [note, setNote] = useState("");
   const backup = data.backup;
   const s3 = storage.data?.objectStorage;
-  const enc = data.encryption;
   return (
     <SettingGroup
       id="backup"
@@ -195,24 +185,6 @@ function Backups({ data, storage, onChange }: { data: AdminData; storage: Awaite
             <StatusBadge tone="error">{t("Nicht erreichbar", "Not reachable")}</StatusBadge>
           ))}
       </SettingRow>
-      <SettingRow
-        label="Litestream"
-        description={
-          enc.litestream
-            ? [
-                t("Fortlaufende Kopie der Datenbank im Bucket (Ordner db/)", "Continuous copy of the database in the bucket (folder db/)"),
-                s3 && s3.enabled && s3.reachable && s3.backup?.lastModified
-                  ? t(`zuletzt ${ago(Date.parse(s3.backup.lastModified), t)} · ${bytes(s3.backup.bytes)}`, `last ${ago(Date.parse(s3.backup.lastModified), t)} · ${bytes(s3.backup.bytes)}`)
-                  : "",
-                enc.litestreamSseC ? t("SSE-C verschlüsselt", "SSE-C encrypted") : t("unverschlüsselt", "unencrypted"),
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : t("Aus. Läuft mit S3 automatisch, außer bei FLOWPLAN_LITESTREAM=off.", "Off. Runs automatically with S3 unless FLOWPLAN_LITESTREAM=off.")
-        }
-      >
-        <StatusBadge tone={enc.litestream ? (enc.litestreamSseC || !enc.enabled ? "ok" : "warn") : "off"}>{enc.litestream ? t("Aktiv", "Active") : t("Aus", "Off")}</StatusBadge>
-      </SettingRow>
       <InstanceSwitch
         field="backupSchedule"
         label={backup.hourly ? t("Geplante Datenbanksicherung", "Scheduled database backup") : t("Tägliche Datenbanksicherung", "Daily database backup")}
@@ -220,12 +192,6 @@ function Backups({ data, storage, onChange }: { data: AdminData; storage: Awaite
           <>
             {backup.target === "s3" ? t("In den S3-Bucket (Ordner backups/)", "Into the S3 bucket (folder backups/)") : t("In den Datenordner (backups/)", "Into the data folder (backups/)")} ·{" "}
             {backup.encrypted ? t("verschlüsselt", "encrypted") : t("unverschlüsselt", "unencrypted")}
-            {!backup.encrypted && (
-              <>
-                {" "}
-                · <a href="#settings/instance/security">{t("Verschlüsselung", "Encryption")}</a>
-              </>
-            )}
           </>
         }
       />
@@ -235,8 +201,8 @@ function Backups({ data, storage, onChange }: { data: AdminData; storage: Awaite
         patch={(on) => ({ backupInterval: on ? "hourly" : "daily" })}
         label={t("Stündlich statt täglich", "Hourly instead of daily")}
         description={t(
-          "Für verschlüsselte Sicherungen anstelle von Litestream (FLOWPLAN_LITESTREAM=off). Dann mehr Sicherungen aufbewahren, z. B. 72 für drei Tage.",
-          "For encrypted backups in place of Litestream (FLOWPLAN_LITESTREAM=off). Keep more backups then, e.g. 72 for three days.",
+          "Stündliche SQLite-Sicherungen anstelle von täglichen. Empfohlen: mehr Kopien aufbewahren, z. B. 72 für drei Tage.",
+          "Hourly SQLite backups instead of daily. Keep more copies then, e.g. 72 for three days.",
         )}
         disabled={!backup.enabled}
       />
@@ -334,8 +300,8 @@ function Restore({ pending, onChange, onError }: { pending: AdminData["restorePe
         <SettingRow
           label={t("Sicherung hochladen", "Upload backup")}
           description={t(
-            "Eine ZIP-Datei aus „Herunterladen“ (oder .enc, verschlüsselt). Mit PostgreSQL auch eine geplante Sicherung (flowplan-….dump): nur die Datenbank, die Dateien bleiben.",
-            "A ZIP file from “Download” (or .enc, encrypted). With PostgreSQL also a scheduled backup (flowplan-….dump): only the database, the files stay.",
+            "Eine SQLite-ZIP-Datei aus „Herunterladen“ (oder .enc, verschlüsselt).",
+            "A SQLite ZIP file from “Download” (or .enc, encrypted).",
           )}
         >
           <label className={`button danger file-label${busy ? " disabled" : ""}`}>
@@ -343,7 +309,7 @@ function Restore({ pending, onChange, onError }: { pending: AdminData["restorePe
             {busy ? t("Sicherung wird geprüft …", "Checking backup …") : t("Sicherung auswählen", "Choose backup")}
             <input
               type="file"
-              accept=".zip,.dump,.enc"
+              accept=".zip,.enc"
               hidden
               aria-label={t("Instanzsicherung hochladen", "Upload instance backup")}
               disabled={busy}

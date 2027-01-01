@@ -587,7 +587,7 @@ export function AdminAi({ onError, onChange }: { onError: (message: string) => v
         }
       }}
     >
-      <AdminStatus items={items} action={saved.enabled && !saved.provider && !saved.userProviders ? <FixLink href="#settings/instance/ai/ai-provider">{t("Anbieter einrichten", "Set up provider")}</FixLink> : undefined}>
+      <AdminStatus items={items} action={saved.enabled && !saved.provider && !saved.userProviders ? <FixLink href="#settings/ai/ai-provider">{t("Anbieter einrichten", "Set up provider")}</FixLink> : undefined}>
         {saved.enabled
           ? saved.provider?.kind === "ollama"
             ? t("Texte bleiben auf deinem Server.", "Text stays on your server.")
@@ -677,38 +677,18 @@ export function AdminAi({ onError, onChange }: { onError: (message: string) => v
         )}
       </SettingGroup>
 
-      <SettingGroup id="ai-who" title={t("Wer KI nutzen darf", "Who may use AI")}>
-        <SettingRow
-          id="ai-access"
-          label={t("Personen", "People")}
-          description={
-            <>
-              {t("„Ausgewählte“: pro Person freischalten unter", "“Selected”: enable per person under")} <a href="#settings/instance/users">{t("Benutzer", "Users")}</a>.
-            </>
-          }
-        >
-          <Select id="ai-access" value={draft.access} onChange={(e) => set({ access: e.target.value as InstanceAi["access"] })}>
-            <option value="everyone">{t("Alle", "Everyone")}</option>
-            <option value="selected">{t("Ausgewählte Personen", "Selected people")}</option>
-          </Select>
-        </SettingRow>
+      <SettingGroup id="ai-who" title={t("Zugriff & Tokens", "Access & tokens")}>
         <SwitchRow
-          label={t("Auch Gäste", "Guests too")}
-          description={t("Gäste sehen nur, was mit ihnen geteilt ist. Ausgeschaltet haben sie keine KI-Funktionen.", "Guests only see what is shared with them. When off, they have no AI features.")}
-          checked={draft.guests}
-          onChange={(guests) => set({ guests })}
-        />
-        <SwitchRow
-          label={t("Nutzer dürfen eigene Anbieter/Schlüssel hinterlegen", "People may add their own provider/key")}
-          description={t("Unabhängig vom Anbieter der Instanz: Personen nutzen dann auch ihr eigenes Konto bei einem Anbieter. Eigene Anbieter erreichen nur öffentliche https-Adressen.", "Independent of the instance provider: people can use their own account with a provider. Own providers only reach public https addresses.")}
+          label={t("Eigene Anbieter/Schlüssel erlauben", "Allow personal provider/key")}
+          description={t("Zusätzlich zum Instanz-Anbieter einen eigenen API-Schlüssel im Profil hinterlegen.", "Allow configuring a personal provider/key in addition to the default provider.")}
           checked={draft.userProviders}
           onChange={(userProviders) => set({ userProviders })}
         />
         <SwitchRow
           label={t("API-Tokens mit „KI und Transkription“", "API tokens with “AI and transcription”")}
           description={t(
-            "Tokens, bei deren Erstellung diese Berechtigung gewählt wurde, dürfen KI-Funktionen, Transkription und Besprechungsnotizen nutzen – mit denselben Grenzen wie die Oberfläche. Ausgeschaltet gilt die Berechtigung bei keinem Token.",
-            "Tokens created with this permission may use AI features, transcription and meeting notes – with the same limits as the interface. When off, no token gets this permission.",
+            "Tokens, bei deren Erstellung diese Berechtigung gewählt wurde, dürfen KI-Funktionen und Transkription nutzen.",
+            "Tokens created with this permission may use AI features and transcription.",
           )}
           checked={draft.tokens !== false}
           onChange={(tokens) => set({ tokens })}

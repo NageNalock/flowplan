@@ -156,7 +156,7 @@ function checkText(c: SecurityCheck, t: T): { title: string; text: string; link?
         : {
             title: t(`${n} API-Tokens ohne Ablauf oder ungenutzt`, `${n} API tokens without end or unused`),
             text: t("Tokens ohne Ablaufdatum oder seit drei Monaten ungenutzt besser widerrufen.", "Better revoke tokens without an end date or unused for three months."),
-            link: [settingsHash({ area: "settings", section: "api" }), t("Tokens ansehen", "See tokens")],
+            link: [settingsHash({ area: "settings", section: "devices" }), t("Tokens ansehen", "See tokens")],
           };
     case "links":
       return c.state === "ok"
@@ -164,7 +164,7 @@ function checkText(c: SecurityCheck, t: T): { title: string; text: string; link?
         : {
             title: n === 1 ? t("1 Bearbeiten-Link ohne Schutz", "1 edit link without protection") : t(`${n} Bearbeiten-Links ohne Schutz`, `${n} edit links without protection`),
             text: t("Wer den Link hat, kann ändern. Gib ihm ein Passwort oder ein Ablaufdatum – oder lösche ihn unten.", "Whoever has the link can change things. Give it a password or an end date – or delete it below."),
-            link: ["#settings/security/shared", t("Zu den Links", "To the links")],
+            link: ["#settings/account/shared", t("Zu den Links", "To the links")],
           };
     case "notices":
       return c.state === "ok"
@@ -183,7 +183,7 @@ function checkText(c: SecurityCheck, t: T): { title: string; text: string; link?
               c.state === "todo"
                 ? t("Jemand probiert Passwörter für dein Konto. Ein zweiter Faktor oder Passkey hält ihn draußen.", "Someone is trying passwords for your account. A second factor or a passkey keeps them out.")
                 : t("Vermutlich ein Tippfehler – sieh unten nach, wann und woher.", "Probably a typo – see below when and from where."),
-            link: ["#settings/security/activity", t("Ansehen", "See")],
+            link: ["#settings/account/activity", t("Ansehen", "See")],
           };
   }
   return { title: c.id, text: "" };

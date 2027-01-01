@@ -10,12 +10,10 @@ import { idempotencyHeaders } from "@/lib/idempotency-key";
 import { serverMessage } from "@/lib/server-message";
 import { useT } from "../../i18n";
 import { Avatar } from "../../ui";
-import { DangerZone, SettingGroup, SettingRow, StatusBadge } from "../../settings-ui";
-import { EmailChangeRow, PasskeysRow, PasswordRow, ProfileNameRow } from "../../account-security";
+import { SettingGroup, SettingRow } from "../../settings-ui";
+import { PasswordRow, ProfileNameRow } from "../../account-security";
 import { TwoFactorSettings } from "../../two-factor";
-import { DeleteOwnAccount } from "../../delete-own-account";
 import { MySessions } from "../../my-sessions";
-import { SignInMethods } from "../../sign-in-methods";
 import { authRequest } from "../../auth-screen";
 import { copyRefusedText, copyToClipboard } from "../../clipboard-fallback";
 import { useUserSettings } from "../user-context";
@@ -112,66 +110,27 @@ export default function AccountSection() {
   const t = useT();
   const { boot, onRefresh, onError } = useUserSettings();
   const local = !!boot.localAccount;
-  // A local account whose password was removed (SSO only, #101) changes none.
   const password = local && boot.hasPassword !== false;
-  const demo = !!boot.user.demo;
-  // LDAP accounts sign in with a password: the authenticator app applies to them too.
-  const twoFactor = local || !!boot.ldapAccount;
   return (
     <>
-      <SettingGroup id="profile" title={t("Profil", "Profile")} description={t("So sehen dich andere in Kommentaren, Erwähnungen und der Mitgliederliste.", "How others see you in comments, mentions and the member list.")}>
+      <SettingGroup id="profile" title={t("Profil", "Profile")} description={t("Anzeigename und Profilbild für Notizen, Kommentare und öffentliche Seiten.", "Display name and profile picture for notes, comments and public pages.")}>
         <div className="setting-row account-identity">
           <Avatar name={boot.user.name} userId={boot.user.id} />
           <span className="account-identity-text">
             <strong>{boot.user.name}</strong>
             <small>{boot.user.email}</small>
-            {local ? (
-              <ProfilePictureActions hasPicture={!!boot.user.avatar} onChanged={onRefresh} onError={onError} />
-            ) : (
-              !boot.ldapAccount && (
-                <small className="account-picture-hint">
-                  {t("Dein Profilbild kommt von deinem Identitätsanbieter und wird bei jeder Anmeldung aktualisiert.", "Your profile picture comes from your identity provider and is updated at each sign-in.")}
-                </small>
-              )
-            )}
+            {local && <ProfilePictureActions hasPicture={!!boot.user.avatar} onChanged={onRefresh} onError={onError} />}
           </span>
-          <StatusBadge tone="info">{local ? (boot.ssoLinked ? t("E-Mail-Konto · SSO", "E-mail account · SSO") : t("E-Mail-Konto", "E-mail account")) : boot.ldapAccount ? "LDAP" : "SSO"}</StatusBadge>
         </div>
-        {local ? (
-          <>
-            <ProfileNameRow name={boot.user.name} onRenamed={onRefresh} />
-            {!demo && <EmailChangeRow />}
-          </>
-        ) : (
-          <SettingRow label={t("Name und E-Mail", "Name and e-mail")} description={t("Werden von deinem Identitätsanbieter übernommen und lassen sich nur dort ändern.", "Come from your identity provider and can only be changed there.")}>
-            {null}
-          </SettingRow>
-        )}
+        {local && <ProfileNameRow name={boot.user.name} onRenamed={onRefresh} />}
       </SettingGroup>
 
-      {!demo && <SignInMethods onChanged={onRefresh} />}
-
-      {(local || twoFactor || !demo) && (
-        <SettingGroup id="signin" title={t("Anmeldung & Sicherheit", "Sign-in & security")} description={t("Passwort, zweiter Faktor, Passkeys und die Geräte, auf denen du angemeldet bist.", "Password, second factor, passkeys and the devices you are signed in on.")}>
-          {password && <PasswordRow />}
-          {twoFactor && <TwoFactorSettings row />}
-          {local && <PasskeysRow />}
-          {local && !demo && <DesktopToken onError={onError} />}
-          {!demo && <MySessions onError={onError} />}
-        </SettingGroup>
-      )}
-
-      {!demo && (
-        <DangerZone id="danger" description={t("Was du hier tust, lässt sich nicht rückgängig machen.", "What you do here cannot be undone.")}>
-          <SettingRow
-            anchor="delete-account"
-            label={t("Konto löschen", "Delete account")}
-            description={t("Löscht dein Konto und deine persönlichen Daten. Vorher siehst du, was mit deinen Arbeitsbereichen passiert.", "Deletes your account and your personal data. You see first what happens to your workspaces.")}
-          >
-            <DeleteOwnAccount />
-          </SettingRow>
-        </DangerZone>
-      )}
+      <SettingGroup id="signin" title={t("Anmeldung & Sicherheit", "Sign-in & security")} description={t("Passwort, Zwei-Faktor-Anmeldung, Desktop-Token und aktive Sitzungen.", "Password, two-factor authentication, desktop token and active sessions.")}>
+        {password && <PasswordRow />}
+        {local && <TwoFactorSettings row />}
+        {local && <DesktopToken onError={onError} />}
+        <MySessions onError={onError} />
+      </SettingGroup>
     </>
   );
 }

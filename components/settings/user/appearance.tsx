@@ -18,7 +18,7 @@
 // profile, all devices, components/settings/user/feature-modules.tsx).
 import { useKeyboardHints } from "@/lib/keyboard-hints";
 import { useInFlowplanApp } from "@/lib/native-app";
-import { CircleHalf, Gift, Keyboard, Moon, Sun } from "@phosphor-icons/react";
+import { CircleHalf, Keyboard, Moon, Sun } from "@phosphor-icons/react";
 import { LANGUAGES, LOCALES, isLocale } from "@/lib/i18n";
 import { clearLocale, setLocale, useT } from "../../i18n";
 import { Select } from "../../select";
@@ -39,17 +39,14 @@ import type { FormattingToolbarPref } from "@/lib/toolbar-pref";
 import { formattingToolbar, setFormattingToolbarLocal, useFormattingToolbar } from "@/lib/toolbar-pref-client";
 import { ToolbarLayoutEditor } from "./toolbar-layout-editor";
 import { AppearancePreview } from "../previews";
-import { FeatureModulesSettings } from "./feature-modules";
 import { SidebarToolsSettings } from "./sidebar-tools-settings";
 import type { MotionPref } from "@/lib/motion-pref";
 import { motionPref, setMotionPrefLocal, useMotionPref } from "@/lib/motion-pref-client";
 import { fullWidthPages, setFullWidthPagesLocal, useFullWidthPages } from "@/lib/page-width-pref-client";
 import { commentMargin, setCommentMarginLocal, useCommentMargin } from "@/lib/comment-margin-pref-client";
 import { setStrikeDoneTasksLocal, strikeDoneTasks, useStrikeDoneTasks } from "@/lib/done-strike-pref-client";
-import type { UpdateNotesLevel } from "@/lib/update-notes-pref";
 import type { StartScreen } from "@/lib/start-screen";
 import { setStartScreenLocal, startScreen as startScreenNow, useStartScreen } from "@/lib/start-screen-client";
-import { openWhatsNew, setUpdateNotesLevelLocal, updateNotesLevel, useUpdateNotesLevel } from "@/lib/update-notes-client";
 import { PERSONAL_FONTS, personalFontOf } from "@/lib/personal-font";
 import { DEFAULT_FONTS, SYSTEM_FONT, bundledFont, bundledFontFaces, customFontId, fontStack } from "@/lib/theme-fonts";
 import type { Bootstrap } from "@/lib/types";
@@ -205,20 +202,6 @@ export default function AppearanceSection() {
         await mutate({ action: "profile.startScreen", startScreen: value });
       } catch (e) {
         setStartScreenLocal(before);
-        throw e;
-      }
-    });
-  };
-  const notesLevel = useUpdateNotesLevel();
-  const [notesStatus, runNotes] = useSaveState();
-  const chooseNotesLevel = (value: UpdateNotesLevel) => {
-    const before = updateNotesLevel();
-    setUpdateNotesLevelLocal(value);
-    void runNotes(async () => {
-      try {
-        await mutate({ action: "profile.updateNotes", level: value });
-      } catch (e) {
-        setUpdateNotesLevelLocal(before);
         throw e;
       }
     });
@@ -398,7 +381,6 @@ export default function AppearanceSection() {
         )}
       </SettingGroup>
       <SidebarToolsSettings />
-      <FeatureModulesSettings />
       <SettingGroup id="start" title={t("Beim Öffnen", "On opening")}>
         <SettingRow
           anchor="start-screen"
@@ -570,44 +552,6 @@ export default function AppearanceSection() {
           <button type="button" className="button" onClick={() => window.dispatchEvent(new Event("flowplan:shortcuts"))}>
             <Keyboard size={16} aria-hidden="true" />
             {t("Tastenkürzel anzeigen", "Show keyboard shortcuts")}
-          </button>
-        </SettingRow>
-        <SettingRow anchor="introduction" label={t("Einführung ansehen", "Show introduction")} description={t("Die kurze Tour durch Flowplan und die ersten Einstellungen, wie nach dem Anlegen des Kontos.", "The short tour of Flowplan and the first settings, as after creating your account.")}>
-          <button type="button" className="button" onClick={() => window.dispatchEvent(new Event("flowplan:onboarding"))}>
-            {t("Einführung starten", "Start introduction")}
-          </button>
-        </SettingRow>
-        <SettingRow
-          anchor="update-notes"
-          label={t("Neuigkeiten nach Updates", "What’s new after updates")}
-          description={t(
-            "Nach einem Update von Flowplan einmal zeigen, was sich geändert hat. Nur Breaking Changes: nur wenn sich etwas so ändert, dass du dich darauf einstellen musst. Gilt auf allen Geräten.",
-            "After Flowplan was updated, show once what changed. Only breaking changes: only when something changes in a way you need to adapt to. Applies on all devices.",
-          )}
-        >
-          <SaveState status={notesStatus} />
-          <div className="segmented" role="radiogroup" aria-label={t("Neuigkeiten nach Updates", "What’s new after updates")}>
-            {(
-              [
-                ["all", t("Alle anzeigen", "Show all")],
-                ["breaking", t("Nur Breaking Changes", "Only breaking changes")],
-                ["never", t("Nie", "Never")],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value} data-active={notesLevel === value}>
-                <input type="radio" name="update-notes" checked={notesLevel === value} onChange={() => chooseNotesLevel(value)} /> {label}
-              </label>
-            ))}
-          </div>
-        </SettingRow>
-        <SettingRow
-          anchor="whats-new"
-          label={t("Was ist neu", "What’s new")}
-          description={t("Die Versionshinweise der letzten Versionen, unabhängig von der Einstellung darüber.", "The release notes of the latest versions, whatever the setting above.")}
-        >
-          <button type="button" className="button" onClick={openWhatsNew}>
-            <Gift size={16} aria-hidden="true" />
-            {t("Was ist neu anzeigen", "Show what’s new")}
           </button>
         </SettingRow>
       </SettingGroup>

@@ -6426,7 +6426,7 @@ function DatabaseViewBody({
           <fieldset className="view-type-picker">
             <legend>{t("Darstellung", "Display")}</legend>
             <div role="radiogroup" aria-label={t("Darstellung", "Display")} className="view-type-grid">
-              {(Object.keys(viewIcons) as View["type"][]).filter((type) => moduleShownIn(hiddenModules, VIEW_MODULE[type])).map((type) => {
+              {(["table", "board", "calendar", "list", "gallery"] as View["type"][]).filter((type) => viewIcons[type] && moduleShownIn(hiddenModules, VIEW_MODULE[type])).map((type) => {
                 const Icon = viewIcons[type];
                 return (
                   <label key={type} className="view-type-card" data-active={viewType === type}>
