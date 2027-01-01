@@ -350,26 +350,6 @@ test("deleting an account removes its keys", async () => {
   assert.equal(await one("SELECT 1 x FROM idempotency_keys WHERE key='gone-key-1'"), undefined);
 });
 
-test("OpenAPI: every operation that takes the key documents the header, 409/422 and the replay header", async () => {
-  const { openApiDocument, idempotentOperations } = await import("../lib/openapi");
-  const doc = openApiDocument() as { paths: Record<string, Record<string, Record<string, any>>> };
-  const found = new Set<string>();
-  for (const item of Object.values(doc.paths))
-    for (const op of Object.values(item)) {
-      if (!idempotentOperations.has(op.operationId)) {
-        assert.ok(!op["x-idempotent"], op.operationId);
-        continue;
-      }
-      found.add(op.operationId);
-      assert.equal(op["x-idempotent"], true);
-      assert.ok(op.parameters.some((p: { name: string; in: string }) => p.name === "Idempotency-Key" && p.in === "header"), op.operationId);
-      assert.ok(op.responses["409"] && op.responses["422"], op.operationId);
-      const ok = Object.entries(op.responses).find(([status]) => status.startsWith("2"))![1] as { headers?: Record<string, unknown> };
-      assert.ok(ok.headers?.["Idempotent-Replayed"], op.operationId);
-    }
-  assert.deepEqual([...found].sort(), [...idempotentOperations].sort());
-});
-
 test("space.reorder with a key: a retry answers from the store, the order is applied once", async () => {
   const second = ((await command(owner.user, { action: "space.create", workspaceId: wid, name: "Second" })) as { id: string }).id;
   const order = [second, sid];

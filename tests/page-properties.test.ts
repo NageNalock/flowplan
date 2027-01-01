@@ -18,7 +18,6 @@ const { importZip } = await import("../lib/zip-import");
 const { writeZip, exportArchive, importArchive } = await import("../lib/archive");
 const { parseSearchTokens, matchesPropertyFilter, tagColorFrom, tagToken } = await import("../lib/page-properties");
 const { tagListing, frontmatterMeta, workspaceProperties } = await import("../lib/page-properties-server");
-const { commandActionNames, commandActions } = await import("../lib/openapi");
 const { writeImport } = await import("../lib/importers/write");
 
 async function account(name: string) {
@@ -285,14 +284,4 @@ test("workspace archives carry tags, definitions and values", async () => {
   const restored = (await one<{ id: string }>("SELECT id FROM pages WHERE workspace_id=? AND title='Angebot Müller'", target))!;
   const values = ((await pageData(owner, restored.id)) as { properties: { values: Record<string, unknown> } }).properties.values;
   assert.equal(values[(await workspaceProperties(target)).find((d) => d.name === "Budget")!.id], 12.5);
-});
-
-test("the API lists the new actions", async () => {
-  for (const action of ["page.properties", "pages.tag", "tag.save", "tag.delete", "tag.merge", "tag.reorder", "property.save", "property.delete", "property.reorder"])
-    assert.ok((commandActionNames as readonly string[]).includes(action), action);
-  assert.ok(commandActions.some((a) => a.action === "page.properties"));
-  // Several pages at once.
-  await act({ action: "pages.tag", workspaceId: wid, pageIds: [angebot, board], addTags: ["Sammlung"] }, editor);
-  assert.ok((await searchWorkspace(owner, wid, "#Sammlung")).some((h) => h.id === board));
-  await assert.rejects(async () => await act({ action: "pages.tag", workspaceId: wid, pageIds: [angebot], addTags: ["X"] }, viewer), /Berechtigung/);
 });

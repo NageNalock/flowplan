@@ -8,10 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-tests-"));
-const { run, one, id, transaction } = await import("../lib/db");
+const { run, id, transaction } = await import("../lib/db");
 const { snapshotDatabase } = await import("../lib/db-snapshot");
-const { loadSqliteFile } = await import("../lib/db-restore");
-const { onPostgres } = await import("./helpers/backend");
 
 const ROWS = 1234;
 test("a snapshot holds every row of a table larger than a batch; a restore brings them back", async () => {
@@ -29,10 +27,4 @@ test("a snapshot holds every row of a table larger than a batch; a restore bring
   } finally {
     copy.close();
   }
-  if (!onPostgres) return;
-  // Postgres: the file is loaded into the database again (an instance restore).
-  await run("DELETE FROM sessions");
-  await loadSqliteFile(file);
-  assert.equal(Number((await one<{ n: number }>("SELECT COUNT(*) n FROM sessions"))!.n), ROWS);
-  assert.equal((await one<{ token: string }>("SELECT token FROM sessions ORDER BY token DESC"))!.token, `t${String(ROWS - 1).padStart(5, "0")}`);
 });

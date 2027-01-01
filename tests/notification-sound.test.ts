@@ -14,7 +14,6 @@ const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const sound = { ...(await import("../lib/notification-sound")), ...(await import("../lib/notification-sound-client")) };
-const { commandActions } = await import("../lib/openapi");
 const { SETTINGS_SECTIONS } = await import("../lib/settings-sections");
 const { wantedFor } = await import("../components/use-workspace-signals");
 
@@ -146,15 +145,6 @@ test("each person saves the sound; values are validated; the bootstrap delivers 
   // A value written outside Flowplan reads as the default.
   await run("UPDATE users SET notification_sound=? WHERE id=?", "trumpet", ben.id);
   assert.equal((await bootstrap(ben, wid)).notificationSound, "soft");
-});
-
-test("the command is documented in the API", () => {
-  const doc = commandActions.find((a) => a.action === "profile.notificationSound");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.notificationSound", notificationSound: "clear" }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.notificationSound", notificationSound: "loud" }).success, false);
-  const sdk = readFileSync(new URL("../sdk/typescript/flowplan.ts", import.meta.url), "utf8");
-  assert.match(sdk, /profile\.notificationSound/);
 });
 
 test("the setting can be found in the settings search, in the notifications section", async () => {

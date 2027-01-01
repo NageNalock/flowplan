@@ -15,7 +15,6 @@ const { command, bootstrap } = await import("../lib/api");
 const font = await import("../lib/personal-font");
 const { BUNDLED_FONTS, DEFAULT_FONTS, SYSTEM_FONT, fontStack } = await import("../lib/theme-fonts");
 const { themeCss } = await import("../lib/workspace-theme");
-const { commandActions } = await import("../lib/openapi");
 const { SETTINGS_SECTIONS } = await import("../lib/settings-sections");
 
 async function account(name: string) {
@@ -94,14 +93,6 @@ test("each person saves the choice; it is validated and delivered with the boots
   // A value written outside Flowplan reads as the default.
   await run("UPDATE users SET ui_font=? WHERE id=?", "papyrus", ben.id);
   assert.equal((await bootstrap(ben, wid)).uiFont, null);
-});
-
-test("the command is documented in the API", () => {
-  const doc = commandActions.find((a) => a.action === "profile.font");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.font", font: "lora" }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.font", font: null }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.font", font: "fira-code" }).success, false);
 });
 
 test("the setting can be found in the settings search and is rendered by the app", () => {

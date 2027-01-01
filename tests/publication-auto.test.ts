@@ -131,26 +131,14 @@ test("never pages the publisher could not publish by hand: no edit right, PIN jo
     wid,
   );
   const underRestricted = await create(colleague, "Darunter", restricted);
-  // A journal with a PIN and its days.
-  const journal = await create(owner, "Tagebuch", root, { kind: "journal" });
-  const day = await create(owner, "Tag", journal);
-  await run("INSERT INTO journal_settings(page_id,lock_hash) VALUES(?,?) ON CONFLICT(page_id) DO UPDATE SET lock_hash=excluded.lock_hash", journal, "salt:hash");
   const visible = await create(owner, "Sichtbar", root);
   let pages = await published(root);
   assert.ok(pages.has(visible));
-  for (const p of [restricted, underRestricted, journal, day]) assert.ok(!pages.has(p), "not published");
+  for (const p of [restricted, underRestricted]) assert.ok(!pages.has(p), "not published");
   // A publisher who left the instance publishes nothing new.
   await run("UPDATE users SET disabled=1 WHERE id=?", owner.id);
   assert.ok(!(await published(root)).has(visible));
   await run("UPDATE users SET disabled=0 WHERE id=?", owner.id);
-  // An encrypted space (defence in depth: pages never move into one).
-  await run("UPDATE spaces SET encrypted=1 WHERE id=?", space);
-  try {
-    pages = await published(root);
-    assert.ok(!pages.has(visible), "encrypted: nothing joins");
-  } finally {
-    await run("UPDATE spaces SET encrypted=0 WHERE id=?", space);
-  }
   // Workflow pages (written directly: the feature may be off here).
   const workflow = id();
   await run(

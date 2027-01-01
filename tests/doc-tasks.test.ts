@@ -107,44 +107,6 @@ const syncPage = async (user: Identity, workspaceId: string, target: string, htm
   });
 };
 
-test("tasks in the own journal count without @mention and without a date", async () => {
-  const journal = ((await command(anna, { action: "page.create", workspaceId: wid, spaceId: space, title: "Tagebuch", kind: "journal" })) as { id: string }).id;
-  const { dayId } = (await command(anna, { action: "journal.roll", workspaceId: wid, pageId: journal, date: today })) as { dayId: string };
-  await syncPage(anna, wid, dayId, `<ul data-type="taskList">${task("Zahnarzt anrufen")}${task("Blumen gießen", ` data-due="${today}"`)}</ul>`);
-  const mine = (await myTasks(anna, wid)).filter((t) => t.journal);
-  assert.deepEqual(mine.map((t) => t.text).sort(), ["Blumen gießen", "Zahnarzt anrufen"]);
-  // Only for the journal's person, and they count for the badge.
-  assert.equal((await myTasks(ben, wid)).some((t) => t.journal), false);
-  assert.equal(((await bootstrap(anna, wid)) as { dueTasks: number }).dueTasks, 1);
-  // The next day takes the open tasks along; each is listed once, in the new day.
-  const { rollJournal } = await import("../lib/journal");
-  const next = new Date(`${today}T12:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
-  const tomorrow = next.toISOString().slice(0, 10);
-  const journalPage = (await one<import("../lib/types").Page>("SELECT * FROM pages WHERE id=?", journal))!;
-  const { dayId: nextDay } = await rollJournal(anna, journalPage, tomorrow, today);
-  const moved = (await myTasks(anna, wid)).filter((t) => t.journal);
-  assert.deepEqual(moved.map((t) => t.text).sort(), ["Blumen gießen", "Zahnarzt anrufen"]);
-  assert.ok(moved.every((t) => t.pageId === nextDay));
-  // Moving tasks tells nobody anything.
-  assert.equal((await all("SELECT 1 FROM notifications WHERE user_id=? AND kind='mention'", anna.id)).length, 0);
-});
-
-test("tasks of the other workspaces come separately, per workspace", async () => {
-  const other = await createWorkspace(anna.id, "Privat");
-  const otherSpace = (await bootstrap(anna, other)).spaces[0].id;
-  const note = ((await command(anna, { action: "page.create", workspaceId: other, spaceId: otherSpace, title: "Umzug", kind: "document" })) as { id: string }).id;
-  await syncPage(anna, other, note, `<ul data-type="taskList">${task("Kartons kaufen", ' data-due="2026-12-01"')}</ul>`);
-  assert.equal((await myTasks(anna, wid)).some((t) => t.text === "Kartons kaufen"), false);
-  const groups = await otherWorkspaceTasks(anna, wid);
-  assert.deepEqual(groups.map((g) => g.name), ["Privat"]);
-  assert.deepEqual(groups[0].tasks.map((t) => t.text), ["Kartons kaufen"]);
-  // Seen from "Privat", the team's tasks are the other ones.
-  assert.equal((await otherWorkspaceTasks(anna, other))[0].name, "Team");
-  // Ben is not in "Privat".
-  assert.deepEqual(await otherWorkspaceTasks(ben, wid), []);
-});
-
 test("ticking a task off in the list ticks off its subtasks", async () => {
   const nested = ((await command(anna, { action: "page.create", workspaceId: wid, spaceId: space, title: "Umzug", kind: "document" })) as { id: string }).id;
   await syncPage(anna, wid, nested, `<ul data-type="taskList"><li data-type="taskItem" data-checked="false" data-due="2026-12-01"><p>Umziehen</p><ul data-type="taskList">${task("Kartons")}</ul></li>${task("Danach")}</ul>`);

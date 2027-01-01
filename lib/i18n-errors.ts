@@ -1197,6 +1197,12 @@ const exact: Record<string, string> = {
   "Bitte zuerst Text auswählen.": "Please select some text first.",
   "Bitte beschreiben, was die KI tun soll.": "Please describe what the AI should do.",
   "Hier steht noch nichts, das sich zusammenfassen ließe.": "There is nothing here to summarise yet.",
+  "Verschlüsselte Bereiche sind deaktiviert.": "Encrypted spaces are disabled.",
+  "GoodNotes-Import ist nicht verfügbar.": "GoodNotes import is not available.",
+  "Nur für Instanz-Administratoren im Browser.": "Only for instance administrators in the browser.",
+  "Kalender-Ansicht fehlt.": "Calendar view is missing.",
+  "Timeline-Ansicht nicht unterstützt.": "Timeline view is not supported.",
+  "Ungültiges oder abgelaufenes Pulse-Token.": "Invalid or expired Pulse token.",
   // A journal's review summarised with AI (lib/ai/journal-summary.ts, #170).
   "Nur eine Woche oder ein ganzer Monat lässt sich zusammenfassen.": "Only a week or a whole month can be summarised.",
   "In diesem Zeitraum gibt es keine Einträge.": "There are no entries in this period.",

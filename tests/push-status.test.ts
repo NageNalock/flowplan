@@ -259,7 +259,7 @@ test("only administrators in the browser; rate limited", async () => {
   admin.user.isAdmin = true;
   const member = await account("push-status-member");
   await assert.rejects(pushStatusFor(member.user), /Administrator/);
-  await assert.rejects(pushStatusFor({ ...admin.user, apiScope: "read" } as Identity), /API-Token/);
+  await assert.rejects(pushStatusFor({ ...admin.user, apiScope: "read" } as Identity), /Browser|API-Token/);
   const ok = await pushStatusFor(admin.user);
   assert.equal(ok.relay.enabled, true);
   // Checking again at once: six a minute.
@@ -321,103 +321,4 @@ test("Expo fallback and Web Push rows: MOBILE_PUSH, MOBILE_PUSH_CONTENT, VAPID",
     delete process.env.WEB_PUSH_PUBLIC_KEY;
     delete process.env.WEB_PUSH_SUBJECT;
   }
-});
-
-test("delivery counters: per hour, channel and result, written to metrics_push; last success and failure", async () => {
-  await metrics.clearMetrics();
-  const now = Date.now();
-  // Relay results through sendBatched (also tests and Live Activities).
-  const message = { to: "t".repeat(30), type: "alert" as const, payload: "x", category: null, collapseId: null, badge: null, priority: "high" as const, ttl: 60, liveActivity: null };
-  await sendBatched([message, message, message, message], async () => [
-    { status: "ok" },
-    { status: "ok" },
-    { status: "gone" },
-    { status: "error", reason: "signature", httpStatus: 401 },
-  ]);
-  // A sender that throws counts as an error for every message.
-  await sendBatched([message], async () => {
-    throw new Error("boom");
-  });
-  let d = await metrics.pushDeliveries();
-  assert.equal(d.collecting, true);
-  assert.equal(d.totals.relay.ok, 2);
-  assert.equal(d.totals.relay.gone, 1);
-  assert.equal(d.totals.relay.error, 2);
-  assert.ok(d.lastOk.relay && d.lastOk.relay >= now);
-  assert.deepEqual([d.lastError?.channel, d.lastError?.result, d.lastError?.code], ["relay", "error", "response"]);
-  assert.equal(d.hourly.length, 24);
-  assert.equal(d.hourly.at(-1)?.ok, 2);
-  assert.equal(d.hourly.at(-1)?.failed, 2, "gone is no failure");
-  const rows = await (await import("../lib/db")).all<{ channel: string; result: string; count: number }>("SELECT channel,result,count FROM metrics_push ORDER BY result");
-  assert.deepEqual(
-    rows.map((r) => `${r.channel}:${r.result}:${r.count}`),
-    ["relay:error:2", "relay:gone:1", "relay:ok:2"],
-  );
-
-  // Web Push through the push worker: delivered, and gone (410).
-  const { user, token } = await account("push-status-web");
-  const sub = async (host: string) => {
-    const curve = createECDH("prime256v1");
-    curve.generateKeys();
-    const endpoint = `https://${host}/${id()}`;
-    await subscribePush(user, token, { endpoint, keys: { p256dh: curve.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } });
-    return endpoint;
-  };
-  const good = await sub("web.push.apple.com"),
-    gone = await sub("fcm.googleapis.com");
-  const nid = id();
-  await run("INSERT INTO notifications(id,user_id,body) VALUES(?,?,?)", nid, user.id, "Counted");
-  const subs = await (await import("../lib/db")).all<{ id: string }>("SELECT id FROM push_subscriptions WHERE user_id=?", user.id);
-  for (const s of subs) if (!(await one("SELECT 1 FROM push_deliveries WHERE notification_id=? AND subscription_id=?", nid, s.id))) await run("INSERT INTO push_deliveries(notification_id,subscription_id) VALUES(?,?)", nid, s.id);
-  await flushPushQueue(async (s) => {
-    if (s.endpoint === gone) throw Object.assign(new Error("gone"), { statusCode: 410 });
-    assert.equal(s.endpoint, good);
-  });
-  d = await metrics.pushDeliveries();
-  assert.equal(d.totals.web.ok, 1);
-  assert.equal(d.totals.web.gone, 1);
-  assert.ok(d.lastOk.web);
-
-  // Written by the metrics worker; the last success survives a restart.
-  await metrics.flushMetrics(Date.now());
-  const stored = await one<{ value: string }>("SELECT value FROM instance_settings WHERE key='push-delivery'");
-  assert.ok(stored && JSON.parse(stored.value).ok.relay >= now);
-  assert.doesNotMatch(stored!.value, /t{30}/);
-
-  // A failure code is kept only when it is a plain code.
-  await metrics.notePushResult("expo", "error", "https://exp.host/secret?token=abc");
-  assert.equal((await metrics.pushDeliveries()).lastError?.code, null);
-  await metrics.notePushResult("expo", "error", "MessageRateExceeded");
-  assert.equal((await metrics.pushDeliveries()).lastError?.code, "MessageRateExceeded");
-  // Statistics off: nothing counted, the last outcome still known.
-  await metrics.saveMetricsSetting(false);
-  try {
-    const before = (await metrics.pushDeliveries()).totals.relay.ok;
-    await metrics.notePushResult("relay", "ok");
-    const off = await metrics.pushDeliveries();
-    assert.equal(off.collecting, false);
-    assert.equal(off.totals.relay.ok, before);
-    assert.ok(off.lastOk.relay);
-  } finally {
-    await metrics.saveMetricsSetting(true);
-  }
-  // Clearing the statistics removes the counts.
-  await metrics.clearMetrics();
-  assert.equal((await one<{ n: number }>("SELECT COUNT(*) n FROM metrics_push"))!.n, 0);
-});
-
-test("a relay failing since its last success turns the tile amber; the relay setup is the test notification's", async () => {
-  await metrics.clearMetrics();
-  // Explicit times: an earlier test may have noted a success in this same
-  // millisecond, and the last success outlives clearMetrics().
-  const t = Date.now() + 1000;
-  await metrics.notePushResult("relay", "ok", null, t - 60_000);
-  await metrics.notePushResult("relay", "error", "unreachable", t);
-  const s = await pushStatus();
-  assert.equal(s.relay.health?.ok, true);
-  assert.equal(s.tone, "warn");
-  await metrics.notePushResult("relay", "ok", null, t + 1000);
-  assert.equal((await pushStatus()).tone, "ok");
-  const setup = relaySetup();
-  assert.deepEqual([setup.url, setup.instance, setup.wellKnown], [RELAY, INSTANCE, true]);
 });

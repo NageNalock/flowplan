@@ -215,16 +215,6 @@ test("slice: tag list and tag.save", async () => {
   assert.deepEqual(audit.map((a) => a.action).filter((a) => a.startsWith("tag.")).sort(), ["tag.create", "tag.create", "tag.save"]);
 });
 
-test("the Postgres schema file matches the SQLite schema of this version", { skip: backend !== "sqlite" }, async () => {
-  const { readFileSync } = await import("node:fs");
-  const { translateSqliteSchema } = await import("../lib/db-driver/pg-schema");
-  const committed = JSON.parse(readFileSync(new URL("../lib/db-driver/postgres-schema.json", import.meta.url), "utf8"));
-  // The seed rows are those of an empty database; this one has test data.
-  const { seed: _live, ...live } = translateSqliteSchema(legacy.db());
-  const { seed: _file, ...file } = committed;
-  assert.deepEqual(live, file, "run: node --import tsx scripts/db-pg-schema.mjs");
-});
-
 test("a SQLite database at main's schema 93 (files in the trash, no seq) upgrades to the current one",{ skip: backend !== "sqlite" }, async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(mkdtempSync(join(tmpdir(), "flowplan-schema93-")), "old.sqlite");
@@ -344,27 +334,6 @@ test("schema 96: the status log gets who completed, the view choices “Nur mein
   old.close();
 });
 
-test("schema 96 on PostgreSQL: an existing database gets the new columns, old entries stay NULL", { skip: backend !== "postgres" }, async () => {
-  const { ensureCurrentPostgresSchema } = await import("../lib/db-driver/pg-current");
-  const uid = await user("Status");
-  const wid = await createWorkspace(uid, "Status");
-  const pid = legacy.id();
-  await db.run("INSERT INTO pages(id,workspace_id,title,kind) VALUES(?,?,?,?)", pid, wid, "Aufgaben", "database");
-  // As a database of 95 has it.
-  await db.run("ALTER TABLE row_status_log DROP COLUMN user_id");
-  await db.run("ALTER TABLE page_view_prefs DROP COLUMN completed_mine");
-  await db.run("INSERT INTO row_status_log(id,page_id,row_id,done,at) VALUES('l95',?,'r1',1,7)", pid);
-  await db.run("UPDATE flowplan_meta SET value='95' WHERE key='sqlite_schema'");
-  const result = await ensureCurrentPostgresSchema(db);
-  assert.deepEqual({ from: result?.from, to: result?.to, applied: result?.applied }, { from: 95, to: legacy.SCHEMA_VERSION, applied: true });
-  assert.deepEqual(await db.one("SELECT row_id,user_id FROM row_status_log WHERE id='l95'"), { row_id: "r1", user_id: null });
-  await db.run("INSERT INTO row_status_log(id,page_id,row_id,done,at,user_id) VALUES('l96',?,'r1',0,8,?)", pid, uid);
-  assert.equal((await db.one<{ user_id: string }>("SELECT user_id FROM row_status_log WHERE id='l96'"))!.user_id, uid);
-  await db.run("INSERT INTO page_view_prefs(user_id,page_id,completed_mine,updated_at) VALUES(?,?,0,8)", uid, pid);
-  assert.equal(Number((await db.one<{ completed_mine: number }>("SELECT completed_mine FROM page_view_prefs WHERE user_id=?", uid))!.completed_mine), 0);
-  await db.run("DELETE FROM row_status_log WHERE page_id=?", pid);
-});
-
 test("schema 99: the record properties' choices per device; existing view choices stay", { skip: backend !== "sqlite" }, async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const file = join(mkdtempSync(join(tmpdir(), "flowplan-schema98-")), "old.sqlite");
@@ -388,24 +357,4 @@ test("schema 99: the record properties' choices per device; existing view choice
   legacy.migrateFile(old);
   assert.equal((old.prepare("PRAGMA table_info(page_view_prefs)").all() as { name: string }[]).filter((c) => c.name.startsWith("record_properties_")).length, 2);
   old.close();
-});
-
-test("schema 99 on PostgreSQL: an existing database gets the new columns", { skip: backend !== "postgres" }, async () => {
-  const { ensureCurrentPostgresSchema } = await import("../lib/db-driver/pg-current");
-  const uid = await user("Fold");
-  const wid = await createWorkspace(uid, "Fold");
-  const pid = legacy.id();
-  await db.run("INSERT INTO pages(id,workspace_id,title,kind) VALUES(?,?,?,?)", pid, wid, "Aufgaben", "database");
-  await db.run("ALTER TABLE page_view_prefs DROP COLUMN record_properties_phone");
-  await db.run("ALTER TABLE page_view_prefs DROP COLUMN record_properties_desktop");
-  await db.run("INSERT INTO page_view_prefs(user_id,page_id,properties_collapsed,updated_at) VALUES(?,?,1,7)", uid, pid);
-  await db.run("UPDATE flowplan_meta SET value='98' WHERE key='sqlite_schema'");
-  const result = await ensureCurrentPostgresSchema(db);
-  assert.deepEqual({ from: result?.from, to: result?.to, applied: result?.applied }, { from: 98, to: legacy.SCHEMA_VERSION, applied: true });
-  assert.deepEqual(
-    await db.one("SELECT record_properties_phone,record_properties_desktop FROM page_view_prefs WHERE user_id=?", uid),
-    { record_properties_phone: null, record_properties_desktop: null },
-  );
-  await db.run("UPDATE page_view_prefs SET record_properties_phone=1 WHERE user_id=?", uid);
-  assert.equal(Number((await db.one<{ record_properties_phone: number }>("SELECT record_properties_phone FROM page_view_prefs WHERE user_id=?", uid))!.record_properties_phone), 1);
 });

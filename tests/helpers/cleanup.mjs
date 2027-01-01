@@ -22,12 +22,6 @@ if (typeof globalThis.AsyncLocalStorage !== "function") globalThis.AsyncLocalSto
 // awaits ensureCatalog() first.
 if (isMainThread) await import("../../lib/i18n-catalogs-server.ts");
 
-// DATABASE_URL=postgres://…: this test file runs against PostgreSQL, in a
-// schema of its own (tests/helpers/postgres-backend.ts); else SQLite.
-const databaseUrl = process.env.DATABASE_URL || "";
-if (isMainThread && /^postgres(ql)?:\/\//i.test(databaseUrl))
-  await (await import("./postgres-backend.ts")).preparePostgres(databaseUrl);
-
 process.on("exit", () => {
   // Only the test's own process: a worker thread that ends (OCR,
   // lib/worker-pool.ts) shares the folder and leaves it alone.

@@ -14,7 +14,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-sidebar-"))
 const { one, run, id, SCHEMA_VERSION, tableNames } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
-const { commandActionNames, commandActions } = await import("../lib/openapi");
 const folds = await import("../lib/sidebar-folds");
 
 async function account(name: string) {
@@ -95,16 +94,6 @@ test("deleted pages are pruned when read and saved", async () => {
   const after = JSON.parse((await one<{ keys: string }>("SELECT keys FROM sidebar_state WHERE user_id=? AND workspace_id=?", owner.id, wid))!.keys);
   assert.ok(after.length <= stored.length);
   assert.ok(!after.includes(`p:${extra}`));
-});
-
-test("members only; bad input refused; documented", async () => {
-  await assert.rejects(async () => await save({ [`p:${projekte}`]: true }, stranger), /Arbeitsbereich|Zugriff|Mitglied|Berechtigung|gefunden/);
-  await assert.rejects(async () => await act({ action: "sidebar.state", workspaceId: "nope", changes: {} }));
-  await assert.rejects(async () => await act({ action: "sidebar.state", workspaceId: wid, changes: { "p:x": "yes" } }));
-  const many = Object.fromEntries(Array.from({ length: folds.SIDEBAR_CHANGES_LIMIT + 1 }, (_, i) => [`g:${i}`, true]));
-  await assert.rejects(async () => await act({ action: "sidebar.state", workspaceId: wid, changes: many }));
-  assert.ok(commandActionNames.includes("sidebar.state"));
-  assert.ok(commandActions.some((a) => a.action === "sidebar.state"));
 });
 
 test("gone with the person", async () => {

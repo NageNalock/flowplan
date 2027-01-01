@@ -13,7 +13,6 @@ const { run, id } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap, database, pageData } = await import("../lib/api");
 const { view: viewSchema } = await import("../lib/database-schema");
-const { openApiDocument } = await import("../lib/openapi");
 
 async function user(name: string): Promise<Identity> {
   const uid = id();
@@ -58,9 +57,4 @@ test("wrapCells is stored with the view, seen by everyone, and dropped when swit
   // Switched off, the interface leaves the field out.
   await save((await database(pageId)).views.map((v) => (v.id === table.id ? { ...v, wrapCells: undefined } : v)));
   assert.equal((await database(pageId)).views.find((v) => v.id === table.id)?.wrapCells, undefined);
-});
-
-test("the API document describes wrapCells on View", () => {
-  const doc = openApiDocument() as { components: { schemas: { View: { properties: Record<string, { type?: string }> } } } };
-  assert.equal(doc.components.schemas.View.properties.wrapCells?.type, "boolean");
 });

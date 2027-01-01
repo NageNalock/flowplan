@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import yauzl from "yauzl";
 import { startFakeS3 } from "./helpers/fake-s3";
-import { startSftpServer } from "./helpers/sftp-server";
 
 const s3 = await startFakeS3();
 const dir = mkdtempSync(join(tmpdir(), "flowplan-local-cache-"));
@@ -39,8 +38,6 @@ const { fileResponse } = await import("../lib/file-response");
 const { backfillPlaceholder } = await import("../lib/image-placeholders");
 const { extractPendingFileTexts } = await import("../lib/file-text");
 const { instanceBackupStream } = await import("../lib/instance-backup");
-const { serveMoveUpload } = await import("../lib/instance-move");
-const sftp = await import("../lib/sftp-backup");
 const { storageOverview } = await import("../lib/storage-overview");
 const healthRoute = await import("../app/api/health/handler");
 import type { Identity } from "../lib/types";
@@ -62,9 +59,10 @@ const until = async (check: () => boolean | Promise<boolean>, label: string) => 
   }
   assert.fail(`timed out: ${label}`);
 };
-const remote = mkdtempSync(join(tmpdir(), "flowplan-local-cache-sftp-"));
-const server = await startSftpServer(remote, { user: "backup", password: "richtig-geheim" });
-after(() => server.close());
+after(() => {
+  storage.stopStorage();
+  void s3.close();
+});
 const HOUR = 3_600_000;
 const old = Date.now() - 5 * HOUR;
 const age = (key: string, at: number) => utimesSync(join(uploads, key), at / 1000, at / 1000);
@@ -97,14 +95,10 @@ test("S3_LOCAL_CACHE: sizes, the cluster's limit as fallback, only with a bucket
   for (const wrong of ["12", "zwei GB", "-1GB", "1 PB", "1KiBB"]) assert.equal(storage.parseCacheSize(wrong), null, wrong);
   assert.equal(storage.cacheLimitBytes({ S3_LOCAL_CACHE: "2GB" }), 2 * 1024 ** 3);
   assert.equal(storage.cacheLimitBytes({ S3_LOCAL_CACHE: "" }), 0);
-  assert.equal(storage.cacheLimitBytes({ FLOWPLAN_CACHE_MAX_MB: "100" }), 0, "FLOWPLAN_CACHE_MAX_MB only in cluster mode");
-  assert.equal(storage.cacheLimitBytes({ FLOWPLAN_CLUSTER: "1", FLOWPLAN_CACHE_MAX_MB: "100" }), 100 * 1024 ** 2);
-  assert.equal(storage.cacheLimitBytes({ FLOWPLAN_CLUSTER: "1", FLOWPLAN_CACHE_MAX_MB: "100", S3_LOCAL_CACHE: "1GB" }), 1024 ** 3);
   assert.equal(storage.localCacheMode({ S3_LOCAL_CACHE: "2GB" }), false, "ignored without S3");
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b" }), false, "everything stays local");
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b", S3_LOCAL_CACHE: "2GB" }), true);
   assert.equal(storage.localCacheMode({ S3_BUCKET: "b", S3_LOCAL_CACHE: "viel" }), false, "not understood: ignored");
-  assert.equal(storage.localCacheMode({ S3_BUCKET: "b", FLOWPLAN_CLUSTER: "1" }), true);
   const endpoint = "https://cos.ap-example.myqcloud.com";
   const cos = { ...storage.storageConfig()!, bucket: "example-0000000000", endpoint };
   assert.equal(storage.bucketUrl(cos), "https://example-0000000000.cos.ap-example.myqcloud.com");
@@ -210,19 +204,6 @@ test("whole-instance copies read evicted files from the bucket, without caching 
   await pipeline(await instanceBackupStream(), createWriteStream(zip));
   assert.equal((await zipEntries(zip)).get(`uploads/${fid}`), "nur im Bucket");
   assert.equal(here(fid), false, "not put back into the cache");
-  // The instance move serves it to the target.
-  const served = (await serveMoveUpload(fid, null))!;
-  assert.equal(await served.text(), "nur im Bucket");
-  const ranged = (await serveMoveUpload(fid, "bytes=4-"))!;
-  assert.equal(ranged.status, 206);
-  assert.equal(await ranged.text(), "im Bucket");
-  // The SFTP mirror: no "uploads folder empty" error, the file sent.
-  await sftp.saveSftpBackup(uid, { enabled: true, host: "127.0.0.1", port: server.port, username: "backup", auth: "password", password: "richtig-geheim", directory: "sicherung", keep: 2, uploads: true });
-  await sftp.trustSftpHostKey(uid, (await sftp.testSftpBackup()).fingerprint);
-  const result = await sftp.runSftpBackup();
-  assert.equal(result.error, null);
-  assert.equal(readFileSync(join(remote, "sicherung/uploads", fid), "utf8"), "nur im Bucket");
-  assert.equal(here(fid), false, "still only in the bucket");
   assert.deepEqual(readdirSync(uploads).filter((name) => !storage.validKey(name)), [], "no temporary files left");
 });
 

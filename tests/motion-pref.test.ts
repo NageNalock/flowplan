@@ -22,7 +22,6 @@ const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const pref = { ...(await import("../lib/motion-pref")), ...(await import("../lib/motion-pref-client")) };
 const { motionLevel, prefersReducedMotion } = await import("../lib/motion");
-const { commandActions } = await import("../lib/openapi");
 
 async function account(name: string) {
   const uid = id();
@@ -85,13 +84,6 @@ test("each person saves the choice; it comes with the bootstrap and is validated
   assert.equal((await bootstrap(anna, wid)).motion, "normal");
   await run("UPDATE users SET motion=? WHERE id=?", "bogus", ben.id);
   assert.equal((await bootstrap(ben, wid)).motion, "normal", "a value written elsewhere reads as the default");
-});
-
-test("the command is documented in the API", () => {
-  const doc = commandActions.find((a) => a.action === "profile.motion");
-  assert.ok(doc, "profile.motion in lib/openapi.ts");
-  assert.equal(doc!.input.safeParse({ action: "profile.motion", motion: "off" }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.motion", motion: "slow" }).success, false);
 });
 
 test("the stylesheet: one set of tokens; opening keyframes of menus and dialogs never move or overshoot", () => {

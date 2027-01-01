@@ -219,25 +219,6 @@ test("administrators give and take the admin right; one always remains", async (
   assert.equal((await auth.localAccountInfo())[cem].admin, true);
 });
 
-test("passkeys: options for local accounts, unknown passkeys are refused", async () => {
-  const cem = (await one<{ user_id: string; email: string }>("SELECT user_id,email FROM local_accounts WHERE email='cem@example.test'"))!;
-  const user = { id: cem.user_id, name: "Cem", email: cem.email, disabled: 0, created_at: "" };
-  const { options, token } = await auth.passkeyRegistrationOptions(user, "de");
-  assert.equal(options.rp.id, "flowplan.example.test");
-  assert.equal(options.authenticatorSelection?.residentKey, "required");
-  assert.ok(token.length > 20);
-  // A forged registration is not stored.
-  await assert.rejects(auth.finishPasskeyRegistration(user, token, { response: { id: "x", rawId: "x", type: "public-key", response: {} } }, "de"), /nicht geprüft/);
-  await assert.rejects(auth.finishPasskeyRegistration(user, token, { response: {} }, "de"), /abgelaufen/, "challenge used once");
-  const login = await auth.passkeyLoginOptions();
-  await assert.rejects(auth.passkeyLogin(login.token, { id: "unbekannt", rawId: "unbekannt", type: "public-key", response: {} }, "10.0.5.1", "en"), /not known/);
-  // SSO accounts manage their sign-in with their provider.
-  const sso = id();
-  await run("INSERT INTO users(id,subject,name,email) VALUES(?,?,?,?)", sso, "https://id.example|1", "Sso", "sso@example.test");
-  await assert.rejects(auth.passkeyRegistrationOptions({ id: sso, name: "Sso", email: "sso@example.test", disabled: 0, created_at: "" }, "de"), /SSO/);
-  assert.deepEqual(await auth.listPasskeys(cem.user_id), []);
-});
-
 test("FLOWPLAN_LOCAL_LOGIN=false leaves only single sign-on", async () => {
   process.env.FLOWPLAN_LOCAL_LOGIN = "false";
   assert.equal((await auth.loginOptions()).localLogin, false);

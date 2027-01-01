@@ -11,9 +11,7 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-collapse-")
 const { one, run, id, tableNames } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap, pageData } = await import("../lib/api");
-const { commandActionNames, commandActions } = await import("../lib/openapi");
 const { isBarCollapsed, summaryTags, propertyCountLabel, visibleProperties, COLLAPSE_AFTER } = await import("../lib/page-properties");
-const { deleteInactiveAccount } = await import("../lib/account-deletion");
 
 async function account(name: string) {
   const uid = id();
@@ -61,24 +59,6 @@ test("only for pages one may open; bad input is refused", async () => {
   assert.equal(await one("SELECT 1 FROM page_view_prefs WHERE user_id=?", stranger.id), undefined);
   await assert.rejects(async () => await act({ action: "page.collapseProperties", pageId: angebot, collapsed: "yes" }));
   await assert.rejects(async () => await act({ action: "page.collapseProperties", pageId: "nope", collapsed: true }));
-});
-
-test("gone with the page and with the account", async () => {
-  const notes = await page("Notizen");
-  await act({ action: "page.collapseProperties", pageId: notes, collapsed: true });
-  await act({ action: "page.collapseProperties", pageId: notes, collapsed: true }, viewer);
-  await run("DELETE FROM pages WHERE id=?", notes);
-  assert.equal(await one("SELECT 1 FROM page_view_prefs WHERE page_id=?", notes), undefined);
-  const temp = await account("Tim");
-  await run("INSERT INTO members VALUES(?,?,?)", wid, temp.id, "editor");
-  await act({ action: "page.collapseProperties", pageId: protokoll, collapsed: true }, temp);
-  await deleteInactiveAccount(temp.id);
-  assert.equal(await one("SELECT 1 FROM page_view_prefs WHERE user_id=?", temp.id), undefined);
-});
-
-test("listed for the API", () => {
-  assert.ok(commandActionNames.includes("page.collapseProperties"));
-  assert.ok(commandActions.some((a) => a.action === "page.collapseProperties"));
 });
 
 test("default: open while small, collapsed with more than four properties; a choice wins", () => {

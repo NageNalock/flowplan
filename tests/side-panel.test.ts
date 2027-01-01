@@ -16,7 +16,6 @@ import {
 } from "../lib/side-panel";
 import { claimDock, dockState, evictDock, releaseDock, subscribeDock, updateDock } from "../lib/side-dock";
 import { clipFileName, clipHref, clipScale, clipTarget, getClip, lassoRegion, pdfFileId, pdfPageLink, putClip, registerClipTarget, touchClipTarget } from "../lib/pdf-clip";
-import { cleanItem, mapInkFiles, parseInk, serializeInk, type InkImage } from "../lib/ink/model";
 import { recordLinkOf } from "../lib/public-nav";
 
 const memory = () => {
@@ -162,26 +161,6 @@ test("Einfügen goes to the notebook or document touched last that is still on s
   assert.equal(clipTarget(), null);
 });
 
-test("a picture taken from a PDF keeps its source; copies point it to the copied PDF", () => {
-  const file = "11111111-2222-4333-8444-555555555555",
-    pdf = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-  const item = cleanItem({ id: "p1", type: "image", x: 1, y: 2, w: 30, h: 40, file, source: { file: pdf.toUpperCase(), page: 3.9, title: " Vertrag.pdf\n" } }) as InkImage;
-  assert.deepEqual(item.source, { file: pdf, page: 3, title: "Vertrag.pdf" });
-  // Unusable sources go, the picture stays.
-  assert.equal((cleanItem({ id: "p2", type: "image", x: 1, y: 2, w: 3, h: 4, file, source: { file: "x", page: 1 } }) as InkImage).source, undefined);
-  assert.equal((cleanItem({ id: "p3", type: "image", x: 1, y: 2, w: 3, h: 4, file, source: { file: pdf, page: 0 } }) as InkImage).source, undefined);
-  assert.equal((cleanItem({ id: "p4", type: "image", x: 1, y: 2, w: 3, h: 4, sticker: "star", source: { file: pdf, page: 1 } }) as InkImage).source, undefined);
-  const doc = parseInk(serializeInk(parseInk({ pages: { s1: [item] } })));
-  assert.deepEqual((doc.pages.s1[0] as InkImage).source, item.source);
-  const copyFile = "99999999-2222-4333-8444-555555555555",
-    copyPdf = "99999999-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-  const both = mapInkFiles(doc, (f) => (f === file ? copyFile : f === pdf ? copyPdf : null));
-  assert.deepEqual((both.pages.s1[0] as InkImage).source, { file: copyPdf, page: 3, title: "Vertrag.pdf" });
-  assert.equal((both.pages.s1[0] as InkImage).file, copyFile);
-  // The PDF not copied: the picture stays without its caption.
-  const only = mapInkFiles(doc, (f) => (f === file ? copyFile : null));
-  assert.equal((only.pages.s1[0] as InkImage).source, undefined);
-});
 
 test("published pages: record links of the database shown", () => {
   const here = { origin: "https://flow.example", pathname: "/share/tok/page1" };

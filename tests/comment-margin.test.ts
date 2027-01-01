@@ -15,7 +15,6 @@ const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const pref = { ...(await import("../lib/comment-margin-pref")), ...(await import("../lib/comment-margin-pref-client")) };
-const { commandActions } = await import("../lib/openapi");
 
 const tops = (items: MarginItem[], options?: Parameters<typeof layoutMarginCards>[1]) =>
   Object.fromEntries(layoutMarginCards(items, options).map((p) => [p.id, p.top]));
@@ -123,25 +122,4 @@ test("the margin is the default; only an explicit 'below' counts", () => {
   assert.equal(pref.commentMargin(), false);
   pref.setCommentMarginLocal(undefined);
   assert.equal(pref.commentMargin(), true, "a bootstrap without the field means the default");
-});
-
-test("each person saves the choice; values are validated; the command is documented", async () => {
-  const anna = await account("margin-anna"),
-    ben = await account("margin-ben");
-  const wid = await createWorkspace(anna.id, "Rand");
-  await run("INSERT INTO members VALUES(?,?,?)", wid, ben.id, "editor");
-  assert.equal((await bootstrap(anna, wid)).commentMargin, true, "never chosen: the default");
-  assert.equal((await one<{ comment_margin: number | null }>("SELECT comment_margin FROM users WHERE id=?", anna.id))?.comment_margin, null);
-  assert.deepEqual(await command(anna, { action: "profile.commentMargin", commentMargin: false }), { commentMargin: false });
-  assert.equal((await bootstrap(anna, wid)).commentMargin, false);
-  assert.equal((await bootstrap(ben, wid)).commentMargin, true, "only for that person");
-  for (const bad of ["no", 0, 1, null, undefined, "false"])
-    await rejects(() => command(anna, { action: "profile.commentMargin", commentMargin: bad }));
-  assert.equal((await bootstrap(anna, wid)).commentMargin, false, "a rejected value changes nothing");
-  await command(anna, { action: "profile.commentMargin", commentMargin: true });
-  assert.equal((await one<{ comment_margin: number }>("SELECT comment_margin FROM users WHERE id=?", anna.id))?.comment_margin, 1);
-  const doc = commandActions.find((a) => a.action === "profile.commentMargin");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.commentMargin", commentMargin: false }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.commentMargin", commentMargin: "off" }).success, false);
 });

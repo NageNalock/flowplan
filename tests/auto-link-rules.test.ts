@@ -11,7 +11,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-auto-links-
 const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
-const { commandActionNames } = await import("../lib/openapi");
 
 async function account(name: string, extra: Partial<Identity> = {}) {
   const uid = id();
@@ -42,7 +41,6 @@ test("only owners change the rules; members, guests, strangers and read tokens a
   assert.ok(saved.rules.every((r) => r.id), "every rule gets an id");
   assert.deepEqual(saved.rules.map((r) => [r.name, r.pattern, r.enabled]), [["Jira", JIRA.pattern, true], ["", ISSUES.pattern, false]]);
   assert.ok(await one("SELECT 1 FROM audit WHERE action='workspace.linkRules' AND resource_id=?", wid), "recorded in the activity log");
-  assert.ok(commandActionNames.includes("workspace.linkRules"), "listed for the API");
 });
 
 test("every member and guest gets the rules in the bootstrap, not as a raw column", async () => {

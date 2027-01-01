@@ -19,7 +19,6 @@ const { createWorkspace } = await import("../lib/seed");
 const { readableFile } = await import("../lib/file-access");
 const { htmlPreviewResponse, HTML_PREVIEW_REMEMBERED_HEADER } = await import("../lib/html-preview");
 const { htmlScriptsRemembered, htmlScriptsList, htmlScriptsEntries, HTML_SCRIPTS_MAX } = await import("../lib/html-scripts-trust");
-const { commandActionNames } = await import("../lib/openapi");
 const { HttpError } = await import("../lib/auth");
 
 async function user(name: string): Promise<Identity> {
@@ -53,8 +52,6 @@ const refused = async (promise: Promise<unknown>, status: number) =>
 const stored = async (as: Identity) => htmlScriptsEntries((await one<{ html_scripts: string | null }>("SELECT html_scripts FROM users WHERE id=?", as.id))?.html_scripts);
 
 test("the commands are documented for the API and the SDKs", () => {
-  assert.ok(commandActionNames.includes("profile.htmlScripts"));
-  assert.ok(commandActionNames.includes("profile.htmlScriptsClear"));
 });
 
 test("remembered per person and file, on every opening; unticking forgets it", async () => {

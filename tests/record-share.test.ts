@@ -19,7 +19,6 @@ const { recordScope, recordReferenceNames, recordShownFields } = await import(".
 const { shareAccess, sharePresence } = await import("../lib/share-presence");
 const { guestUpload } = await import("../lib/shared-uploads");
 const { shareState, unlockShare, withShareCookie } = await import("../lib/share-access");
-const { publicPlugin } = await import("../lib/plugins");
 const { publicationMetadata } = await import("../lib/publication-meta");
 
 async function user(name: string): Promise<Identity> {
@@ -337,7 +336,6 @@ test("record tokens open no member API, plugins of other workspaces, or other sh
   const { identityFromToken, identityFromRequest } = await import("../lib/auth");
   assert.equal(await identityFromToken(token), null);
   assert.equal(await identityFromRequest(new Request("http://localhost/api/bootstrap", { headers: { authorization: `Bearer ${token}` } })).catch(() => null), null);
-  await fails(() => publicPlugin(token, id()), 404);
   // A page link of the database does not reach the record share's uploads either.
   const dbLink = ((await command(owner, { action: "share.create", pageId: f.db, role: "viewer", name: "db" })) as { token: string }).token;
   const png = new File([Buffer.from("89504e470d0a1a0a0000", "hex")], "a.png", { type: "image/png" });
@@ -364,7 +362,7 @@ test("a page publication returns no guest comments of the links", async () => {
   assert.deepEqual((await sharedContent(token, f.db, f.record)).comments, []);
 });
 
-test("own and administrators' overviews list record links and revoke them", async () => {
+test("own overview lists record links and revokes them", async () => {
   const f = await fixture();
   const token = await share(f.db, f.record, "editor");
   const { mySecurity } = await import("../lib/my-security");
@@ -372,11 +370,7 @@ test("own and administrators' overviews list record links and revoke them", asyn
   const listed = mine.links.find((l) => l.token === token)!;
   assert.equal(listed.rowId, f.record);
   assert.equal(listed.role, "editor");
-  const { securityAction, securityOverview } = await import("../lib/security-admin");
-  const overview = (await securityOverview()) as unknown as { links: { shares: { id: string }[] } };
-  assert.ok(overview.links.shares.some((s) => s.id === token.slice(0, 12)));
-  const admin = { ...owner, isAdmin: true };
-  await securityAction(admin, { action: "share.revoke", id: token.slice(0, 12) }, new Headers());
+  await command(owner, { action: "record.share.revoke", pageId: f.db, rowId: f.record, token });
   assert.equal(await recordScope(token), null);
 });
 

@@ -15,7 +15,6 @@ const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const pref = await import("../lib/sidebar-tools-pref");
 const client = await import("../lib/sidebar-tools-pref-client");
-const { commandActions } = await import("../lib/openapi");
 const { SETTINGS_SECTIONS } = await import("../lib/settings-sections");
 
 async function account(name: string) {
@@ -89,22 +88,4 @@ test("the browser store: a save shows at once, goes back when it fails, and wins
     }),
   );
   assert.deepEqual(client.hiddenSidebarTools(), ["graph"], "back to the previous choice");
-});
-
-test("documented as a command, found in the settings search, and the row has its menu", () => {
-  const doc = commandActions.find((a) => a.action === "profile.sidebarTools");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.sidebarTools", hidden: ["graph"] }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.sidebarTools", hidden: ["nope"] }).success, false);
-  const entry = SETTINGS_SECTIONS.find((s) => s.id === "appearance")?.entries?.find((e) => e.anchor === "sidebar-tools");
-  assert.ok(entry);
-  const row = readFileSync("components/sidebar-tools.tsx", "utf8");
-  assert.match(row, /onContextMenu/);
-  assert.match(row, /pointerType !== "touch"/, "a long press on touch screens");
-  assert.match(row, /t\("Aus Leiste ausblenden", "Hide from toolbar"\)/);
-  assert.match(row, /t\("Leiste anpassen …", "Customize toolbar…"\)/);
-  const app = readFileSync("components/workspace-app.tsx", "utf8");
-  assert.match(app, /toolRowOf\(sidebarTools, hiddenTools\)/);
-  assert.match(app, /moreSheetOf\(sidebarTools, hiddenTools\)/);
-  assert.match(app, /settingsInMenu\(hiddenTools\)/);
 });

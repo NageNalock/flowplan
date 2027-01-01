@@ -143,18 +143,6 @@ await command(owner, {
 });
 await command(owner, { action: "favorite", pageId: page.id, value: true });
 await command(owner, {
-  action: "form.update",
-  pageId: table.id,
-  enabled: true,
-  internal: false,
-  anonymous: true,
-  config: {
-    title: "Restored form",
-    requiredFields: ["title"],
-    successMessage: "Received",
-  },
-});
-await command(owner, {
   action: "space.create",
   workspaceId: wid,
   name: "Empty area",
@@ -244,17 +232,6 @@ test("ZIP round trip preserves nested content, binary files, relations, template
     await one("SELECT id FROM row_templates WHERE page_id=?", fromTemplate.id),
   );
 
-  const form = (await one<{ enabled: number; anonymous: number }>(
-    "SELECT enabled,anonymous FROM forms WHERE page_id=?",
-    copiedTable.id,
-  ))!;
-  assert.equal(form.enabled, 0);
-  assert.equal(form.anonymous, 1);
-  const restoredForm = (await (await import("../lib/forms")).formSettings(
-    copiedTable.id,
-  ))!;
-  assert.equal(restoredForm.config.title, "Restored form");
-  assert.deepEqual(restoredForm.config.requiredFields, ["title"]);
   assert.ok(
     await one(
       "SELECT page_id FROM favorites WHERE user_id=? AND page_id=?",

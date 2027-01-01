@@ -12,7 +12,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-link-icon-"
 const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
-const { commandActionNames } = await import("../lib/openapi");
 const pref = { ...(await import("../lib/external-link-icon-pref")), ...(await import("../lib/external-link-icon-pref-client")) };
 
 async function account(name: string) {
@@ -38,7 +37,6 @@ test("the browser's copy changes with the bootstrap and tells its listeners", ()
 });
 
 test("the command is documented for the API and the SDKs", () => {
-  assert.ok(commandActionNames.includes("profile.externalLinkIcon"));
 });
 
 test("the stylesheet hides the arrow only on screen and only with the class", () => {

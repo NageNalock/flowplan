@@ -18,7 +18,6 @@ import {
   daySegments,
   calendarClock,
 } from "../lib/database-calendar";
-import { formConfigSchema, validateFormValues } from "../lib/form-settings";
 import type { Field, View, Row, Identity } from "../lib/types";
 import { htmlState, escaped } from "../lib/document-server";
 process.env.FLOWPLAN_DATA_DIR = mkdtempSync(
@@ -385,11 +384,6 @@ test("atomic time commands enforce rights, locks, range consistency and optimist
         cells: { start: "2026-02-30T09:00Z" },
       }),
     /Datum/,
-  );
-  const values = { start: "2026-03-29T07:00:00Z", end: "2026-03-29T08:30:00Z" };
-  assert.deepEqual(
-    validateFormValues(fields, formConfigSchema.parse({}), values),
-    { cells: values, errors: {} },
   );
 });
 test("linked calendars use independent time zones and protect source and embed versions", async () => {

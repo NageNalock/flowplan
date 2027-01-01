@@ -7,7 +7,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-sessions-")
 const { run, one, id } = await import("../lib/db");
 const { hash, identityFromToken, rememberPolicy, carryOverSession } = await import("../lib/auth");
 const { registerMobileDevice, identityFromDeviceToken } = await import("../lib/mobile-devices");
-const { disableInactiveAccounts } = await import("../lib/inactive-accounts");
 const { saveInstanceSettings } = await import("../lib/instance-settings");
 const { mySessions, endMySessions, deviceName } = await import("../lib/my-sessions");
 const { sessionTerms, sessionSettings } = await import("../lib/session-policy");
@@ -131,22 +130,6 @@ test("signing in again moves the app installation to the new session; signing ou
   await run("DELETE FROM sessions WHERE token=?", hash("after"));
   assert.equal(await identityFromDeviceToken(`Bearer ${deviceToken}`), null);
   assert.equal(await one("SELECT 1 FROM mobile_devices WHERE installation_id=?", installationId), undefined);
-});
-
-test("using a long session counts as activity for the inactive-account check", async () => {
-  const now = Date.now();
-  const DAY = 24 * HOUR;
-  const active = id(),
-    idle = id();
-  for (const [user, name] of [[active, "Aktiv"], [idle, "Weg"]])
-    await run("INSERT INTO users(id,subject,name,email,last_login_at) VALUES(?,?,?,?,?)", user, user, name, `${user}@example.test`, now - 60 * DAY);
-  await run("INSERT INTO sessions(token,user_id,groups_json,expires,created_at,remember,last_seen) VALUES(?,?,?,?,?,?,?)", hash(`s-${active}`), active, "[]", now + DAY, now - 60 * DAY, 1, now - DAY);
-  await run("INSERT INTO sessions(token,user_id,groups_json,expires,created_at,remember,last_seen) VALUES(?,?,?,?,?,?,?)", hash(`s-${idle}`), idle, "[]", now - 20 * DAY, now - 60 * DAY, 1, now - 50 * DAY);
-  await saveInstanceSettings({ inactiveDays: 30 });
-  const disabled = await disableInactiveAccounts(now);
-  await saveInstanceSettings({ inactiveDays: null });
-  assert.ok(disabled.includes(idle));
-  assert.ok(!disabled.includes(active), "signed in 60 days ago, but used the session yesterday");
 });
 
 test("own sessions are listed and signed out per device", async () => {

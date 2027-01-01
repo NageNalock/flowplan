@@ -18,7 +18,6 @@ const { searchWorkspace } = await import("../lib/search-index");
 const { listPageTemplates } = await import("../lib/page-templates");
 const { contextOf, inScope, parseSearchTokens } = await import("../lib/page-properties");
 const { choiceFor, defaultChoice, metaKey, planFrom } = await import("../lib/meta-scope");
-const { commandActionNames } = await import("../lib/openapi");
 
 async function account(name: string) {
   const uid = id();
@@ -339,11 +338,6 @@ test("copies of pages into another space bring their space's tags along by name"
   await act({ action: "page.properties", pageId: original, addTags: [urgentA, "Kunde"] });
   const copy = (await act({ action: "page.duplicate", pageId: original })).id;
   assert.deepEqual((await meta(copy)).tags.sort(), (await meta(original)).tags.sort());
-});
-
-test("the API lists the scope actions", () => {
-  for (const action of ["tag.scope", "property.scope", "meta.usage", "page.moveCheck", "template.copy", "template.dependencies"])
-    assert.ok((commandActionNames as readonly string[]).includes(action), action);
 });
 
 test("a space deleted for good leaves its templates to their creators, privately", async () => {

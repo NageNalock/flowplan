@@ -49,7 +49,7 @@ export async function setUserLimits(_userId: string, _input: unknown) {
   return { storageMb: null, workspaces: null, uploadMb: null };
 }
 export const userBytes = async (userId: string) =>
-  Number((await one<{ total: number }>("SELECT COALESCE(sum(size),0) total FROM files WHERE uploaded_by=?", userId))?.total || 0);
+  Number((await one<{ total: number }>("SELECT COALESCE(sum(size),0) total FROM files WHERE created_by=?", userId))?.total || 0);
 export const ownedWorkspaces = async (userId: string) =>
   Number((await one<{ n: number }>("SELECT count(*) n FROM members WHERE user_id=? AND role='owner'", userId))?.n || 0);
 export async function maxUploadMbFor(_user: Pick<Identity, "id" | "isAdmin">) {

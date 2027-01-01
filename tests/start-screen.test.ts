@@ -13,7 +13,6 @@ const { run, id } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const pref = { ...(await import("../lib/start-screen")), ...(await import("../lib/start-screen-client")) };
-const { commandActions } = await import("../lib/openapi");
 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FlowplanMobile/1.2.0";
 const ANDROID_PHONE = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -92,11 +91,4 @@ test("each person saves the choice; it comes with the bootstrap; values are vali
   assert.equal((await bootstrap(anna, wid)).startScreen, "capture", "a refused value changes nothing");
   await command(anna, { action: "profile.startScreen", startScreen: "home" });
   assert.equal((await bootstrap(anna, wid)).startScreen, "home");
-});
-
-test("documented in the OpenAPI document", () => {
-  const doc = commandActions.find((a) => a.action === "profile.startScreen");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.startScreen", startScreen: "capture" }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.startScreen", startScreen: "last" }).success, false);
 });

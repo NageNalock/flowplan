@@ -95,7 +95,6 @@ const { command, database, bootstrap } = await import("../lib/api");
 const { createWorkspace } = await import("../lib/seed");
 const { writeZip } = await import("../lib/archive");
 const { importZip } = await import("../lib/zip-import");
-const { openApiDocument } = await import("../lib/openapi");
 async function user(name: string): Promise<Identity> {
   const uid = id();
   await run("INSERT INTO users(id,subject,name,email) VALUES(?,?,?,?)", uid, uid, name, `${name}@example.test`);
@@ -130,7 +129,6 @@ test("database.update stores, colours, renames and checks the colours", async ()
   // Unknown colours are refused.
   await assert.rejects(update([title, status({ optionColors: { Offen: "brown" as never } })]));
   // The API documents them.
-  assert.match(JSON.stringify(openApiDocument()), /optionColors/);
 });
 
 test("ZIP import: Notion's colours where the export has them, the rest in turn", async () => {

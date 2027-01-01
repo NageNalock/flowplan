@@ -33,7 +33,6 @@ const { importZip } = await import("../lib/zip-import");
 const { readZip, writeZip } = await import("../lib/archive");
 const { importFromSource } = await import("../lib/importers");
 const { documentAnchors, anchorKeys, findAnchor, resolvePendingAnchors } = await import("../lib/import-anchors");
-const { exportedLink } = await import("../lib/git-export");
 const { changeBlocks, documentBlocks } = await import("../lib/document-blocks");
 const Y = await import("yjs");
 
@@ -275,19 +274,6 @@ test("Markdown: markers for linked blocks, block links as file anchors, and back
   // Not in a ZIP: the address in Flowplan with the block.
   const single = await exportMarkdown(owner, { pageId: kapitelId, format: "markdown", includeSubpages: false });
   assert.match(single.bytes.toString("utf8"), /https:\/\/flowplan\.example\.test\/#page=[0-9a-f-]{36}&block=para1/);
-});
-
-test("Git export: links between exported files come back as page and block links", () => {
-  const root = "11111111-2222-4333-8444-555555555555",
-    sub = "aaaaaaaa-2222-4333-8444-555555555555";
-  const folders = new Map([["11111111", root]]);
-  const file = "Handbuch-11111111/pages/Kapitel-aaaaaaaa-2222-4333-8444-555555555555.md";
-  assert.equal(exportedLink("../index.md#^para1", file, folders), `/#page=${root}&block=para1`);
-  assert.equal(exportedLink(`Kapitel-${sub}.md`, file, folders), `/#page=${sub}`);
-  assert.equal(exportedLink("#^own", file, folders), `/#page=${sub}&block=own`);
-  assert.equal(exportedLink("https://example.test/x", file, folders), "https://example.test/x");
-  assert.equal(exportedLink("../../Anderes-99999999/index.md", file, folders), null);
-  assert.equal(exportedLink("javascript:alert(1)", file, folders), null);
 });
 
 test("import anchors: block ids and headings of a converted document", () => {

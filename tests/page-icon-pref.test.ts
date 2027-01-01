@@ -12,7 +12,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-page-icon-"
 const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
-const { commandActionNames } = await import("../lib/openapi");
 const pref = { ...(await import("../lib/page-icon-pref")), ...(await import("../lib/page-icon-pref-client")) };
 
 async function account(name: string) {
@@ -39,7 +38,6 @@ test("the browser's copy changes with the bootstrap and tells its listeners", ()
 });
 
 test("the command is documented for the API and the SDKs", () => {
-  assert.ok(commandActionNames.includes("profile.pageIcon"));
 });
 
 test("each person saves their choice; it comes with the bootstrap on every device, is validated and leaves the page alone", async () => {

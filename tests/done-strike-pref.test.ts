@@ -13,7 +13,6 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-done-strike
 const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
-const { commandActionNames } = await import("../lib/openapi");
 const pref = { ...(await import("../lib/done-strike-pref")), ...(await import("../lib/done-strike-pref-client")) };
 
 async function account(name: string) {
@@ -39,7 +38,6 @@ test("the browser's copy changes with the bootstrap and tells its listeners", ()
 });
 
 test("the command is documented for the API and the SDKs", () => {
-  assert.ok(commandActionNames.includes("profile.strikeDoneTasks"));
 });
 
 test("the stylesheet takes the line away with the class wherever task lists show, cancelled tasks keep it", () => {

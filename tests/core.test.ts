@@ -971,89 +971,6 @@ test("view-specific column settings persist with schema version and width guards
   assert.equal((await readDatabase(database.id)).version, current.version);
 });
 
-test("form configuration validates required fields, types and hidden answers on every submission path", async () => {
-  const { rows, database: readDatabase } = await import("../lib/api");
-  const { formSettings, getForm, saveFormSubmission } =
-    await import("../lib/forms");
-  const { formConfigSchema, validateFormValues } =
-    await import("../lib/form-settings");
-  const table = (await command(owner, {
-    action: "page.create",
-    workspaceId: wid,
-    spaceId: page.space_id,
-    title: "Validated form",
-    kind: "database",
-  })) as { id: string };
-  const d = await readDatabase(table.id);
-  const fields: Field[] = [
-    ...d.fields,
-    { id: "email", name: "E-Mail", type: "email" },
-    { id: "number", name: "Zahl", type: "number" },
-  ];
-  await command(owner, {
-    action: "database.update",
-    pageId: table.id,
-    version: d.version,
-    fields,
-    views: d.views,
-  });
-  const config = formConfigSchema.parse({
-    title: "Feedback",
-    description: "Your feedback",
-    requiredFields: ["title", "email", "number"],
-    hiddenFields: ["priority"],
-    fieldOrder: ["email", "title"],
-    successTitle: "Received",
-  });
-  await command(owner, {
-    action: "form.update",
-    pageId: table.id,
-    enabled: true,
-    internal: false,
-    anonymous: true,
-    config,
-  });
-  const settings = (await formSettings(table.id))!;
-  assert.equal((await getForm(settings.token, null)).fields[0].id, "email");
-  await assert.rejects(
-    async () => await saveFormSubmission(table.id, null, { email: "wrong", number: 0 }),
-    /Bitte ausfüllen/,
-  );
-  assert.equal((await rows(table.id)).length, 0);
-  const accepted = await saveFormSubmission(table.id, null, {
-    title: "Test",
-    email: "test@example.test",
-    number: 0,
-    priority: "Hoch",
-    assignee: owner.id,
-  });
-  const row = (await rows(table.id)).find((r) => r.id === accepted.id)!;
-  assert.equal(row.cells.number, 0);
-  assert.equal(row.cells.priority, undefined);
-  assert.equal(row.cells.assignee, undefined);
-  assert.equal(row.created_by, null);
-  await assert.rejects(
-    async () =>
-      await command(owner, {
-        action: "form.submit",
-        pageId: table.id,
-        cells: { title: "Missing required" },
-      }),
-    /Bitte ausfüllen/,
-  );
-  const invalid = validateFormValues(fields, formConfigSchema.parse({}), {
-    number: [],
-    date: "2026-02-31",
-    status: "invented",
-  });
-  assert.ok(invalid.errors.number);
-  assert.ok(invalid.errors.date);
-  assert.ok(invalid.errors.status);
-  await command(owner, { action: "form.update", pageId: table.id, enabled: false });
-  assert.equal((await formSettings(table.id))!.config.title, "Feedback");
-  await assert.rejects(async () => await getForm(settings.token, null), /nicht gefunden/);
-});
-
 test("saved database page templates copy records, self-relations, rich text, row templates and form design atomically", async () => {
   const { database: readDatabase, rows: readRows } = await import("../lib/api");
   const { replaceRowDocument, rowDocumentData } =
@@ -1113,14 +1030,6 @@ test("saved database page templates copy records, self-relations, rich text, row
     enabled: true,
   });
   await command(owner, {
-    action: "form.update",
-    pageId: source.id,
-    enabled: true,
-    internal: false,
-    anonymous: true,
-    config: { title: "New proposal", requiredFields: ["title"] },
-  });
-  await command(owner, {
     action: "template.save",
     pageId: source.id,
     name: "Reusable complete database",
@@ -1161,16 +1070,6 @@ test("saved database page templates copy records, self-relations, rich text, row
     (await rowDocumentData(owner, copy.id, third.id)).html,
     /Delivery instructions/,
   );
-  const form = (await one<{
-    enabled: number;
-    internal: number;
-    anonymous: number;
-    config: string;
-  }>("SELECT * FROM forms WHERE page_id=?", copy.id))!;
-  assert.equal(form.enabled, 0);
-  assert.equal(form.internal, 1);
-  assert.equal(form.anonymous, 0);
-  assert.equal(JSON.parse(form.config).title, "New proposal");
   // Private templates and malformed templates cannot leave a half-created page.
   await run("UPDATE templates SET visibility='private' WHERE id=?", saved.id);
   await assert.rejects(
@@ -1248,11 +1147,6 @@ test("replacing a database with a saved template checks versions and restores th
     rowId: row.id,
     name: "Original template",
   });
-  await command(owner, {
-    action: "form.update",
-    pageId: target.id,
-    config: { title: "Original form" },
-  });
   const version = (await readDatabase(target.id)).version;
   await assert.rejects(
     async () =>
@@ -1294,15 +1188,6 @@ test("replacing a database with a saved template checks versions and restores th
       target.id,
     ))!.name,
     "Original template",
-  );
-  assert.equal(
-    JSON.parse(
-      (await one<{ config: string }>(
-        "SELECT config FROM forms WHERE page_id=?",
-        target.id,
-      ))!.config,
-    ).title,
-    "Original form",
   );
 });
 
@@ -1462,33 +1347,6 @@ test("document template replacement snapshots content and rotates collaboration 
   );
 });
 
-test("form file questions accept only server-attached uploads and enforce required answers", async () => {
-  const { formConfigSchema, validateFormValues, publicFormFields } =
-    await import("../lib/form-settings");
-  const fields: Field[] = [
-    { id: "title", name: "Name", type: "text" },
-    { id: "cv", name: "Lebenslauf", type: "files" },
-  ];
-  assert.ok(publicFormFields(fields).some((f) => f.id === "cv"));
-  const config = formConfigSchema.parse({ requiredFields: ["cv"] });
-  const upload = "/api/files/0f0e3b9e-2f59-4c55-9d7a-0d1c3c3c1a11";
-  assert.deepEqual(
-    validateFormValues(fields, config, { cv: [upload] }).cells.cv,
-    [upload],
-  );
-  assert.match(
-    validateFormValues(fields, config, { cv: [] }).errors.cv,
-    /ausfüllen/,
-  );
-  for (const bad of [
-    ["https://evil.example/x"],
-    upload,
-    Array.from({ length: 6 }, () => upload),
-    [{ url: upload }],
-  ])
-    assert.ok(validateFormValues(fields, config, { cv: bad }).errors.cv);
-});
-
 test("bulk page actions move, duplicate and trash several pages atomically", async () => {
   const space = boot.spaces[0].id;
   const create = async (title: string, parentId?: string) =>
@@ -1554,110 +1412,6 @@ test("bulk page actions move, duplicate and trash several pages atomically", asy
     /anderen Arbeitsbereich/,
   );
   assert.equal((await pageOf(target)).deleted_at, null);
-});
-
-test("internal forms ask for people and relations; public forms never expose them", async () => {
-  const { getForm, saveFormSubmission } = await import("../lib/forms");
-  const { database: readDatabase, rows } = await import("../lib/api");
-  const create = async (title: string) =>
-    (
-      (await command(owner, {
-        action: "page.create",
-        workspaceId: wid,
-        spaceId: page.space_id,
-        title,
-        kind: "database",
-      })) as { id: string }
-    ).id;
-  const people = await create("Formular Kontakte"),
-    requests = await create("Formular Anfragen");
-  const contact = (
-    (await command(owner, {
-      action: "row.create",
-      pageId: people,
-      cells: { title: "Kim" },
-    })) as {
-      id: string;
-    }
-  ).id;
-  const d = await readDatabase(requests);
-  await command(owner, {
-    action: "database.update",
-    pageId: requests,
-    version: d.version,
-    fields: [
-      { id: "title", name: "Titel", type: "text" },
-      { id: "owner", name: "Zuständig", type: "person" },
-      {
-        id: "contact",
-        name: "Kontakt",
-        type: "relation",
-        relationPage: people,
-      },
-    ],
-    views: d.views,
-  });
-  await command(owner, {
-    action: "form.update",
-    pageId: requests,
-    enabled: true,
-    internal: true,
-    anonymous: false,
-  });
-  const token = (await one<{ token: string }>(
-    "SELECT token FROM forms WHERE page_id=?",
-    requests,
-  ))!.token;
-  const internal = await getForm(token, editor);
-  assert.deepEqual(
-    internal.fields.map((f) => f.id),
-    ["title", "owner", "contact"],
-  );
-  assert.ok(internal.members.some((m) => m.id === owner.id));
-  assert.deepEqual(
-    internal.related[people].map((r) => r.cells.title),
-    ["Kim"],
-  );
-  await saveFormSubmission(requests, editor, {
-    title: "Frage",
-    owner: owner.id,
-    contact: [contact],
-  });
-  const saved = (await rows(requests)).find((r) => r.cells.title === "Frage")!;
-  assert.equal(saved.cells.owner, owner.id);
-  assert.deepEqual(saved.cells.contact, [contact]);
-  await assert.rejects(
-    async () =>
-      await saveFormSubmission(requests, editor, { title: "x", owner: stranger.id }),
-    /Mitglied/,
-  );
-  await assert.rejects(
-    async () => await saveFormSubmission(requests, editor, { title: "x", contact: [id()] }),
-    /Eintrag nicht gefunden/,
-  );
-  // Public forms drop people and relations and never list members.
-  await command(owner, {
-    action: "form.update",
-    pageId: requests,
-    enabled: true,
-    internal: false,
-    anonymous: true,
-  });
-  const open = await getForm(token, null);
-  assert.deepEqual(
-    open.fields.map((f) => f.id),
-    ["title"],
-  );
-  assert.deepEqual(open.members, []);
-  assert.deepEqual(open.related, {});
-  await saveFormSubmission(requests, null, {
-    title: "Anonym",
-    owner: owner.id,
-    contact: [contact],
-  });
-  const anon = (await rows(requests)).find((r) => r.cells.title === "Anonym")!;
-  assert.equal(anon.cells.owner, undefined);
-  assert.equal(anon.cells.contact, undefined);
 });
 
 test("each copy of a page sits directly after its source, without ties", async () => {

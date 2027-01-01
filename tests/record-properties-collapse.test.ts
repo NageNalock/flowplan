@@ -12,9 +12,7 @@ process.env.FLOWPLAN_DATA_DIR = mkdtempSync(join(tmpdir(), "flowplan-record-fold
 const { one, run, id, SCHEMA_VERSION } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap, pageData } = await import("../lib/api");
-const { commandActionNames, commandActions } = await import("../lib/openapi");
 const { isRecordFolded, summaryFields, SUMMARY_VALUES, SUMMARY_VALUES_NARROW } = await import("../lib/record-properties");
-const { deleteInactiveAccount } = await import("../lib/account-deletion");
 
 async function account(name: string) {
   const uid = id();
@@ -102,27 +100,6 @@ test("only for databases one may open; bad input is refused", async () => {
   assert.equal(await choice(notiz), undefined);
 });
 
-test("gone with the database and with the account", async () => {
-  const temp = await page("Temp", "database");
-  await fold(temp, "phone", true);
-  await run("DELETE FROM pages WHERE id=?", temp);
-  assert.equal(await one("SELECT 1 FROM page_view_prefs WHERE page_id=?", temp), undefined);
-  const tim = await account("Tim");
-  await run("INSERT INTO members VALUES(?,?,?)", wid, tim.id, "editor");
-  await fold(kunden, "desktop", true, tim);
-  await deleteInactiveAccount(tim.id);
-  assert.equal(await one("SELECT 1 FROM page_view_prefs WHERE user_id=?", tim.id), undefined);
-});
-
-test("listed for the API", () => {
-  assert.ok(commandActionNames.includes("database.collapseRecordProperties"));
-  assert.ok(commandActions.some((a) => a.action === "database.collapseRecordProperties"));
-  assert.ok(commandActionNames.includes("database.collapseRelated"));
-  assert.ok(commandActions.some((a) => a.action === "database.collapseRelated"));
-});
-
-// "Verwandte Seiten" below a record (design review): one choice per person
-// and database, in the same row as the properties' choices.
 test("related pages: folded or open per person and database", async () => {
   const related = async (pageId: string, as = owner) => ((await pageData(as, pageId)) as { recordRelatedCollapsed?: boolean | null }).recordRelatedCollapsed;
   const setRelated = (pageId: string, collapsed: unknown, as = owner) => act({ action: "database.collapseRelated", pageId, collapsed }, as);

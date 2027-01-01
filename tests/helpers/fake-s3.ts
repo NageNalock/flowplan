@@ -156,6 +156,6 @@ export async function startFakeS3(): Promise<FakeS3> {
     noBatchDelete,
     multipart,
     largestBody,
-    close: () => new Promise<void>((done) => server.close(() => done())),
+    close: () => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }),
   };
 }

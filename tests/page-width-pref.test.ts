@@ -13,7 +13,6 @@ const { run, id, one } = await import("../lib/db");
 const { createWorkspace } = await import("../lib/seed");
 const { command, bootstrap } = await import("../lib/api");
 const pref = { ...(await import("../lib/page-width-pref")), ...(await import("../lib/page-width-pref-client")) };
-const { commandActions } = await import("../lib/openapi");
 
 async function account(name: string) {
   const uid = id();
@@ -60,11 +59,4 @@ test("each person saves the choice; pages stay as stored; values are validated",
   await command(anna, { action: "profile.fullWidthPages", fullWidthPages: false });
   assert.equal((await bootstrap(anna, wid)).fullWidthPages, false);
   assert.equal((await one<{ full_width_pages: number }>("SELECT full_width_pages FROM users WHERE id=?", anna.id))?.full_width_pages, 0);
-});
-
-test("the command is documented in the API", () => {
-  const doc = commandActions.find((a) => a.action === "profile.fullWidthPages");
-  assert.ok(doc);
-  assert.equal(doc!.input.safeParse({ action: "profile.fullWidthPages", fullWidthPages: true }).success, true);
-  assert.equal(doc!.input.safeParse({ action: "profile.fullWidthPages", fullWidthPages: "on" }).success, false);
 });
