@@ -6,7 +6,7 @@ import { serverT } from "@/lib/i18n-server";
 
 export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
-  return { title: (await serverT())("In Flowplan speichern", "Save to Flowplan") };
+  return { title: (await serverT())("In NekoDeck speichern", "Save to NekoDeck") };
 }
 
 // Target of "Teilen" on phones (manifest share_target). Only shows what

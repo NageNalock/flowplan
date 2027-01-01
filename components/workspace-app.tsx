@@ -4035,7 +4035,7 @@ export default function WorkspaceApp({
             }}
           >
             <BrandMark size={28} />
-            <span>flowplan</span>
+            <span>NekoDeck</span>
             {boot.instance?.name && (
               <small className="instance-name">{boot.instance.name}</small>
             )}

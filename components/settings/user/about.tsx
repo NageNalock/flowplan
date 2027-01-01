@@ -37,7 +37,7 @@ export default function AboutSection() {
           description={about?.builtAt ? t(`Gebaut am ${new Date(about.builtAt).toLocaleString(LOCALE_TAG)}`, `Built on ${new Date(about.builtAt).toLocaleString(LOCALE_TAG)}`) : undefined}
         >
           <span className="about-version">
-            <strong>{about?.version ? `Flowplan ${about.version}` : t("Version unbekannt", "Version unknown")}</strong>
+            <strong>{about?.version ? `NekoDeck ${about.version}` : t("Version unbekannt", "Version unknown")}</strong>
             {channel && (
               <StatusBadge tone={about?.channel === "beta" ? "warn" : "ok"} title={about?.channel === "beta" ? t("Vorabversion", "Pre-release") : t("Veröffentlichte Version", "Published release")}>
                 {channel}
@@ -60,7 +60,7 @@ export default function AboutSection() {
             "Lean single-owner instance for personal notes, Cloud Drive, Pulse and Remote Agents on SQLite.",
           )}
         >
-          <StatusBadge tone="ok">{t("Persönlicher Fork", "Personal fork")}</StatusBadge>
+          <StatusBadge tone="ok">{t("NekoDeck · Persönlicher Fork", "NekoDeck · Personal fork")}</StatusBadge>
         </SettingRow>
         <DiagnosticsCopy anchor="bug-report" backend={about?.diagnostics} />
       </SettingGroup>

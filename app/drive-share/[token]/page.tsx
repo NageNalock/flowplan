@@ -3,7 +3,7 @@ import { DriveSharePage } from "@/components/drive/drive-share-page";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Flowplan Drive",
+  title: "NekoDeck Drive",
   robots: { index: false, follow: false },
 };
 

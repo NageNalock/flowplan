@@ -46,26 +46,26 @@ import { contentLabelsCss } from "@/lib/content-labels";
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await requestLocale();
   const say = translate(locale);
-  const title = say("Flowplan — Dein Raum für Ideen", "Flowplan — Room for your ideas");
-  const description = say("Flowplan: Dokumente, Datenbanken, Whiteboards und Journal in einem Arbeitsbereich. Open Source, ohne Tracking.", "Flowplan: documents, databases, whiteboards and a journal in one workspace. Open source, without tracking.");
+  const title = say("NekoDeck — Notizen & Control Center", "NekoDeck — Notes & control center");
+  const description = say("NekoDeck: Persönliche Notizen, Datenbanken, Cloud Drive, Pulse und Remote Agents auf SQLite.", "NekoDeck: personal notes, databases, Cloud Drive, Pulse and Remote Agents on SQLite.");
   return {
   metadataBase: new URL(siteUrl()),
   title,
   description,
-  applicationName: "Flowplan",
+  applicationName: "NekoDeck",
   // Workspaces are private; the public pages switch indexing on.
   robots: { index: false, follow: false },
   openGraph: {
     type: "website",
-    siteName: "Flowplan",
+    siteName: "NekoDeck",
     title,
     description,
     locale: localeTag(locale).replace("-", "_"),
-    images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "Flowplan" }],
+    images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: "NekoDeck" }],
   },
   twitter: { card: "summary_large_image", title, description, images: ["/opengraph-image"] },
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Flowplan", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "NekoDeck", statusBarStyle: "default" },
   other: { "apple-mobile-web-app-capable": "yes" },
   icons: {
     icon: [

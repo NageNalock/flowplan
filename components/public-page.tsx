@@ -103,7 +103,7 @@ export async function PublishedPage(props: PublishedPageProps) {
     return (
       <main className="public-page share-gate">
         <a href="/" className="public-brand">
-          flowplan <span className="muted">/ {t("Geteilte Seite", "Shared page")}</span>
+          NekoDeck <span className="muted">/ {t("Geteilte Seite", "Shared page")}</span>
         </a>
         <section className="share-gate-card">
           {state === "expired" ? (
@@ -168,7 +168,7 @@ async function renderPublishedPage({
     return (
       <main className="public-page">
         <a className="public-brand" href="/">
-          flowplan
+          NekoDeck
         </a>
         <h1>{page.title || t("Ohne Titel", "Untitled")}</h1>
         <p>{t("Diese Seite ist nicht verfügbar: Seiten dieser Art sind auf dieser Instanz ausgeschaltet.", "This page is not available: pages of this kind are switched off on this instance.")}</p>
@@ -312,7 +312,7 @@ async function renderPublishedPage({
           </a>
         ) : (
           <a href="/" className="public-brand">
-            {customHost ? root.title : "flowplan"}{" "}
+            {customHost ? root.title : "NekoDeck"}{" "}
             {!customHost && <span className="muted">/ {t("Geteilte Seite", "Shared page")}</span>}
           </a>
         )}
@@ -629,7 +629,7 @@ async function renderPublishedPage({
       />
       {theme?.footer && <footer className="public-theme-footer">{theme.footer}</footer>}
       {!theme?.hideBranding && (
-        <footer className="home-footnote">{t("Mit Flowplan veröffentlicht", "Published with Flowplan")}</footer>
+        <footer className="home-footnote">{t("Mit NekoDeck veröffentlicht", "Published with NekoDeck")}</footer>
       )}
     </main>
   );

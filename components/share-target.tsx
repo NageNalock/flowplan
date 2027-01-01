@@ -75,10 +75,10 @@ export function ShareTarget({ title, text, url }: { title: string; text: string;
     <main className="share-target">
       <header>
         <BrandMark size={28} />
-        <h1>{t("In Flowplan speichern", "Save to Flowplan")}</h1>
+        <h1>{t("In NekoDeck speichern", "Save to NekoDeck")}</h1>
       </header>
       {nothing ? (
-        <p className="muted">{t("Es wurde nichts geteilt. Teile einen Text oder Link aus einer anderen App an Flowplan.", "Nothing was shared. Share a text or link from another app to Flowplan.")}</p>
+        <p className="muted">{t("Es wurde nichts geteilt. Teile einen Text oder Link aus einer anderen App an NekoDeck.", "Nothing was shared. Share a text or link from another app to NekoDeck.")}</p>
       ) : (
         <form
           onSubmit={async (e) => {

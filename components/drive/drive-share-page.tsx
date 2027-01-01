@@ -154,7 +154,7 @@ export function DriveSharePage({ token }: { token: string }) {
           <span className="drive-pub-logo">
             <Cloud size={18} weight="duotone" />
           </span>
-          <span>Flowplan Drive</span>
+          <span>NekoDeck Drive</span>
         </header>
 
         {loading ? (

@@ -177,7 +177,7 @@ export function PrivacyUnlockDialog({
         </div>
 
         <p className="privacy-modal-desc">
-          请输入 Flowplan 登录密码解锁隐私能力。解锁仅在当前页面内存生效，关闭开关或刷新页面后自动隐藏锁定。
+          请输入 NekoDeck 登录密码解锁隐私能力。解锁仅在当前页面内存生效，关闭开关或刷新页面后自动隐藏锁定。
         </p>
 
         <div className="privacy-input-wrap">

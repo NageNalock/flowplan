@@ -193,7 +193,7 @@ export function PublicationDomain({
           </div>
           <div className="sh-opt">
             <span className="sh-opt-label" id={`${id}-branding`}>
-              {t("„Mit Flowplan veröffentlicht“ ausblenden", "Hide “Published with Flowplan”")}
+              {t("„Mit NekoDeck veröffentlicht“ ausblenden", "Hide “Published with NekoDeck”")}
             </span>
             <button
               type="button"

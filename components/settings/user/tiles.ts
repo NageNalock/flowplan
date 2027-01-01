@@ -47,7 +47,7 @@ export function userTiles(boot: Bootstrap, theme: ThemeChoice, t: T): Record<str
     },
     about: {
       line: [
-        boot.instance?.about?.version ? `Flowplan ${boot.instance.about.version}` : "",
+        boot.instance?.about?.version ? `NekoDeck ${boot.instance.about.version}` : "NekoDeck",
         boot.instance?.about?.commit ? boot.instance.about.commit.slice(0, 7) : "",
         t("Persönlicher Fork", "Personal fork"),
       ].filter(Boolean).join(" · "),

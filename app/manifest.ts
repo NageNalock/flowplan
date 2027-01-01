@@ -11,9 +11,9 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
   const t = translate(locale);
   const icon = [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }];
   return {
-    name: "Flowplan",
-    short_name: "Flowplan",
-    description: t("Dein Arbeitsbereich für Notizen und Projekte", "Your workspace for notes and projects"),
+    name: "NekoDeck",
+    short_name: "NekoDeck",
+    description: t("Persönliche Notizen und Control Center", "Personal notes and control center"),
     start_url: "/",
     display: "standalone",
     background_color: "#fcfbf8",

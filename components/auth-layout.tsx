@@ -27,13 +27,13 @@ export function AuthLayout({
       <div className="auth-panel">
         <div className="auth-panel-brand">
           <BrandMark size={34} />
-          flowplan
+          NekoDeck
           {instanceName && <span className="auth-panel-instance"> · {instanceName}</span>}
         </div>
         <p className="auth-panel-line">
-          {t("Raum für deine", "Room for your")}
+          {t("Persönliche Notizen &", "Personal notes &")}
           <br />
-          {t("nächste große Idee.", "next big idea.")}
+          {t("dein Control Center.", "your control center.")}
         </p>
       </div>
       <div className="auth-side">{children}</div>

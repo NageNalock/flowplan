@@ -219,7 +219,7 @@ export function TwoFactorSettings({
               }}
             >
               {enforced
-                ? t("Weiter zu Flowplan", "Continue to Flowplan")
+                ? t("Weiter zu NekoDeck", "Continue to NekoDeck")
                 : t("Gespeichert", "Saved")}
             </button>
           </div>
@@ -376,8 +376,8 @@ export function TwoFactorSettings({
                   "Two-factor sign-in is required on this instance.",
                 )
               : t(
-                  "Nach dem Passwort fragt Flowplan nach einem Code aus einer Authenticator-App.",
-                  "After the password, Flowplan asks for a code from an authenticator app.",
+                  "Nach dem Passwort fragt NekoDeck nach einem Code aus einer Authenticator-App.",
+                  "After the password, NekoDeck asks for a code from an authenticator app.",
                 )}
           </p>
           <button

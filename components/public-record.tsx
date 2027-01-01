@@ -109,7 +109,7 @@ export async function renderPublicRecord(scope: RecordScope) {
       <PersonalFontStyle font={look.font} />
       <header className="public-header">
         <a href="/" className="public-brand">
-          flowplan{" "}
+          NekoDeck{" "}
           <span className="muted">
             / {scope.publication ? t("Veröffentlichter Eintrag", "Published record") : t("Geteilter Eintrag", "Shared record")}
           </span>
@@ -185,7 +185,7 @@ export async function renderPublicRecord(scope: RecordScope) {
       {subPagesPlace === "bottom" && subPages}
       {/* A publication only reads: no permission line, no guest comments. */}
       {!scope.publication && <SharedInteractions key={row.id} token={token} initial={await sharedContent(token, page.id, row.id)} />}
-      <footer className="home-footnote">{t("Mit Flowplan geteilt", "Shared with Flowplan")}</footer>
+      <footer className="home-footnote">{t("Mit NekoDeck geteilt", "Shared with NekoDeck")}</footer>
     </main>
   );
 }

@@ -8,7 +8,7 @@ import { HistoryBackLink } from "@/components/history-back-link";
 // published page that is no longer public.
 export async function generateMetadata(): Promise<Metadata> {
   return {
-    title: (await serverT())("Seite nicht gefunden · Flowplan", "Page not found · Flowplan"),
+    title: (await serverT())("Seite nicht gefunden · NekoDeck", "Page not found · NekoDeck"),
     robots: { index: false, follow: false },
   };
 }
@@ -29,7 +29,7 @@ export default async function NotFound() {
   return (
     <main className="not-found">
       <a className="not-found-brand" href="/">
-        <BrandMark size={22} /> flowplan
+        <BrandMark size={22} /> NekoDeck
       </a>
       <section className="not-found-body" aria-labelledby="not-found-title">
         <p className="not-found-code" aria-hidden="true">

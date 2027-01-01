@@ -785,7 +785,7 @@ export function AgentsWorkspace({
           <Robot size={22} weight="duotone" />
           <div>
             <h1>{t("Remote Agents", "Remote Agents")}</h1>
-            <p>{t("Steuere lokale KI-Agenten (Codex, Hakimi, DSH) direkt über Flowplan.", "Dispatch tasks to local desktop AI agents (Codex, Hakimi, DSH) from anywhere.")}</p>
+            <p>{t("Steuere lokale KI-Agenten (Codex, Hakimi, DSH) direkt über NekoDeck.", "Dispatch tasks to local desktop AI agents (Codex, Hakimi, DSH) from anywhere.")}</p>
           </div>
         </div>
 
@@ -807,8 +807,8 @@ export function AgentsWorkspace({
             <Desktop size={16} />
             <span>
               {t(
-                "Noch kein Desktop-Runner verbunden. Aktiviere ihn in Flowplan Desktop unter Einstellungen → Remote Agent Runner. Du kannst Aufgaben trotzdem schon einreihen.",
-                "No desktop runner connected yet. Enable Remote Agent Runner in Flowplan Desktop → Settings. You can still queue tasks now — they will run once your machine is online.",
+                "Noch kein Desktop-Runner verbunden. Aktiviere ihn in NekoDeck Desktop unter Einstellungen → Remote Agent Runner. Du kannst Aufgaben trotzdem schon einreihen.",
+                "No desktop runner connected yet. Enable Remote Agent Runner in NekoDeck Desktop → Settings. You can still queue tasks now — they will run once your machine is online.",
               )}
             </span>
           </div>
