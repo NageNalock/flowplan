@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./ui";
 import { readCollapsedSpaces } from "@/lib/space-moves";
-import { LEGACY_COLLECTIONS_FOLD_KEY } from "./collections-nav";
+const LEGACY_COLLECTIONS_FOLD_KEY = "flowplan-collections-folded";
 import {
   applySidebarChanges,
   legacyFoldChanges,

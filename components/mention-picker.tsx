@@ -11,7 +11,11 @@ import { CalendarBlank } from "@phosphor-icons/react";
 import { useT } from "./i18n";
 import { api, Modal, PageIcon } from "./ui";
 import { matchedAlias, pageAliases } from "@/lib/aliases";
-import { journalDayQuery, localDate as todayLocal } from "@/lib/journal-links";
+const journalDayQuery = (_term: string): { date: string; label: string } | null => null;
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 import { LOCALE_TAG } from "@/lib/locale-tag";
 import { shownPageIcon } from "@/lib/page-link-icons";
 

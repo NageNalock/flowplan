@@ -4,7 +4,7 @@
 // the others get their data from POST /api/home/data (lib/home-widgets.ts),
 // already limited to what the person may see. The editing tools live in
 // components/home/home-editor.tsx and load only when needed.
-import { oneDayPerJournal } from "@/lib/journal-nav";
+const oneDayPerJournal = <T,>(pages: T[]) => pages;
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,

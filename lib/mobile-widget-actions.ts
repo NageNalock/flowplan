@@ -19,7 +19,6 @@ import { rewriteDocument, rewriteSchema } from "./document-rewrite";
 import { indexPageTasks, syncDocTasks } from "./doc-tasks";
 import { enforceQuota } from "./instance-ops";
 import { pageModule, requireModule } from "./instance-modules";
-import { dayTitle } from "./journal";
 import { recordPageEdit } from "./page-activity";
 import { requirePage } from "./permissions";
 import { requireRow } from "./row-documents";
@@ -332,7 +331,7 @@ async function checkHabit(user: Identity, input: z.infer<(typeof actionSchemas)[
     await command(writer, { action: "row.update", pageId: page.id, rowId: row.id, version, cells: { [field.id]: input.done } });
     return { rowId: row.id, done: input.done };
   }
-  const title = fields[0] && fields[0].type === "text" ? { [fields[0].id]: dayTitle(input.today) } : {};
+  const title = fields[0] && fields[0].type === "text" ? { [fields[0].id]: input.today } : {};
   const created = (await command(writer, { action: "row.create", pageId: page.id, cells: { ...title, [dateField.id]: input.today, [field.id]: input.done } })) as { id: string };
   return { rowId: created.id, done: input.done };
 }

@@ -21,7 +21,6 @@ import type { AiStatus } from "@/lib/ai/features";
 import type { Page, Role, User } from "@/lib/types";
 
 const DatabaseView = dynamic(() => loadView(() => import("./database-view")), { ssr: false });
-const JournalLockScreen = dynamic(() => import("./journal-parts").then((m) => m.JournalLockScreen), { ssr: false });
 
 export type RelatedTarget = { pageId: string; rowId: string };
 type Open = RelatedTarget & { token: string };
@@ -172,8 +171,6 @@ export function RelatedRecord({
     <Modal open onClose={onClose} title={t("Eintrag", "Record")} wide sheet className="record-dialog related-record-pending">
       {!data && !failed ? (
         <ViewSkeleton />
-      ) : data?.locked ? (
-        <JournalLockScreen journalId={data.locked.journalId} canReset={!!data.locked.canReset} onUnlocked={reload} />
       ) : (
         <p className="muted">
           {data?.database || failed

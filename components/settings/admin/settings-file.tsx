@@ -36,12 +36,6 @@ function secretText(t: T, path: SecretPath): string {
   switch (path) {
     case "ai.apiKey":
       return t("API-Schlüssel des KI-Anbieters (Einstellungen → Instanz → KI)", "API key of the AI provider (Settings → Instance → AI)");
-    case "instance.sftpBackup.password":
-      return t("Passwort des SFTP-Ziels (Speicher & Sicherung)", "Password of the SFTP target (Storage & backup)");
-    case "instance.sftpBackup.privateKey":
-      return t("Privater Schlüssel des SFTP-Ziels (Speicher & Sicherung)", "Private key of the SFTP target (Storage & backup)");
-    case "instance.sftpBackup.passphrase":
-      return t("Passphrase des SFTP-Schlüssels (Speicher & Sicherung)", "Passphrase of the SFTP key (Storage & backup)");
   }
 }
 export function settingsIssueText(t: T, e: SettingsIssue): string {

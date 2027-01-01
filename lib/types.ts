@@ -265,10 +265,10 @@ export type View = {
     | "study";
   study?: Record<string, unknown>;
   gallery?: import("./database-gallery").GalleryConfig;
-  feed?: import("./database-feed").FeedConfig;
-  timeline?: import("./database-timeline").TimelineConfig;
+  feed?: Record<string, unknown>;
+  timeline?: Record<string, unknown>;
   calendar?: import("./database-calendar").CalendarConfig;
-  chart?: import("./database-chart").ChartConfig;
+  chart?: Record<string, unknown>;
   filters: Filter[];
   filterGroup?: FilterGroup;
   sorts: { field: string; direction: "asc" | "desc" }[];
@@ -410,19 +410,14 @@ export type Bootstrap = {
   // Journaltage"), in the workspace and per space; days behind a journal
   // PIN not entered yet are not counted.
   pageCounts?: PageCounts;
-  // Journals whose days show differently in the page tree (lib/journal-nav.ts).
-  journalSidebar?: Record<string, import("./journal-nav").SidebarMode>;
-  // Journals whose new days get another title than the long one, and the
-  // custom patterns of journals (#560, #571, lib/journal-title.ts).
-  journalDayTitle?: Record<string, import("./journal-title").DayTitleFormat>;
+  journalSidebar?: Record<string, string>;
+  journalDayTitle?: Record<string, string>;
   journalDayTitleCustom?: Record<string, string>;
   favorites: string[];
-  // Journals whose "Heute" link is a favourite (#537, lib/today-favorites.ts).
   todayFavorites?: string[];
   favoriteRows?: { pageId: string; rowId: string; title: string; icon?: string }[];
-  // Records that readable pages sit under (#231, lib/record-pages.ts).
   recordParents?: { pageId: string; rowId: string; title: string; icon: string }[];
-  collections?: import("./collections").CollectionInfo[];
+  collections?: { id: string; name: string; icon?: string; shared?: boolean; query?: string }[];
   // Tags and property definitions of pages, the tags of the pages shown
   // (lib/page-properties-server.ts workspaceTaxonomy).
   taxonomy?: import("./page-properties").WorkspaceTaxonomy;
@@ -465,15 +460,12 @@ export type Bootstrap = {
   pendingDeletion?: { due: number } | null;
   // New account: show the introduction (components/onboarding.tsx).
   onboarding?: boolean;
-  // The checklist "Erste Schritte" (lib/getting-started.ts); null: none.
-  gettingStarted?: import("./getting-started-items").ChecklistView | null;
-  // The person's "Beispielbereich" here (lib/sample-space.ts); null: none.
+  gettingStarted?: unknown | null;
   sampleSpace?: { spaceId: string; name: string; pages: number; trashed: boolean; createdAt: number } | null;
   instance?: {
     name: string;
     announcement: string;
-    // Banners to click away once (lib/instance-banners.ts).
-    banners?: import("./instance-banners").Banner[];
+    banners?: { id: string; title?: string; body: string; tone?: string }[];
     allowWorkspaceCreation: boolean;
     // Voice notes can be turned into text (WHISPER_URL is set).
     transcription?: boolean;

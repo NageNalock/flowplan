@@ -17,7 +17,6 @@ import { useAdminData } from "../admin-context";
 import { AdminLoading } from "../shell";
 import { AdminStatus, FixLink, InstanceSelect, InstanceSwitch, InstanceText, useDocs } from "./parts";
 import { InstanceToolbarLayout } from "./toolbar-layout-default";
-import { StarterContent } from "./starter-content";
 import { InstanceModules, InstanceModulesOff } from "./modules-default";
 import { SettingsFile } from "./settings-file";
 import { DiagnosticsCopy } from "../diagnostics-copy";
@@ -163,8 +162,6 @@ export default function GeneralSection() {
       <SettingGroup id="editor" title={t("Editor", "Editor")}>
         <InstanceToolbarLayout />
       </SettingGroup>
-      {/* What new personal workspaces start with (#381). */}
-      <StarterContent />
       {/* Features switched off for the instance (#386), then the features
           new accounts see (#378). */}
       <InstanceModulesOff />

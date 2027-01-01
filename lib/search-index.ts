@@ -15,8 +15,6 @@ import { matchedAlias, pageAliases, recordAliases } from "./aliases";
 import { filteredPageIds, pageMetaSearchText, visibleScopes, workspaceProperties, workspaceTags } from "./page-properties-server";
 import { parseSearchTokens, tagFilterIds } from "./page-properties";
 import { taggedRecords } from "./tag-fields";
-import { isClassicQuery, parseQuery, type ItemType } from "./collection-query";
-import { evaluateQuery } from "./collections";
 import { isShortTerm } from "./ai/chunks";
 import { inArea, shiftArea } from "./server-metrics";
 import { leaderDuty } from "./cluster/leader";
@@ -366,16 +364,6 @@ export async function searchWorkspace(
   // Keep the index current for this request; a large backlog is also
   // drained by the background worker.
   if (options.refresh !== false) await refreshSearchIndex();
-  // OR, NOT, parentheses, created_by:, created:, type:, in:, title: (#86,
-  // lib/collection-query.ts): the pages and records that match, as a
-  // collection finds them, latest change first. Queries the search knew
-  // before keep their ranking and snippets below.
-  const parsed = parseQuery(rawQuery.slice(0, 1000));
-  if (!isClassicQuery(parsed.node)) {
-    const among = options.spaceIds && new Set(options.spaceIds);
-    const results = await queryResults(user, workspaceId, parsed.node, among?.size === 1 ? { ...options, spaceId: options.spaceIds![0] } : options);
-    return among ? results.filter((r) => among.has(r.space_id)) : results;
-  }
   // `#tag`, `-#tag` and `name:value` keep the pages with these tags and
   // values (lib/page-properties.ts); the rest is searched as text.
   // A #name names the tags of that name the person may know, one per
@@ -747,35 +735,6 @@ export async function recentlyVisited(
     });
   }
   return out;
-}
-
-async function queryResults(
-  user: Identity,
-  workspaceId: string,
-  node: Awaited<ReturnType<typeof parseQuery>>["node"],
-  options: { kind?: SearchKind; spaceId?: string; excludeDays?: boolean; timeZone?: string },
-): Promise<SearchResult[]> {
-  const kind = options.kind || "all";
-  if (kind === "comment" || kind === "file") return [];
-  const types: ItemType[] | undefined = kind === "all" ? undefined : [kind === "row" ? "record" : kind];
-  const { items } = await evaluateQuery(user, workspaceId, node, {
-    types,
-    spaceId: options.spaceId,
-    timeZone: options.timeZone,
-    excludeDays: options.excludeDays,
-    limit: SEARCH_LIMIT,
-  });
-  return items.map((item) => ({
-    id: item.pageId,
-    ...(item.rowId ? { rowId: item.rowId, pageTitle: item.database ?? "" } : {}),
-    title: item.title,
-    icon: item.icon,
-    space_id: item.spaceId,
-    kind: item.type === "record" ? "row" : item.type === "database" || item.type === "whiteboard" ? item.type : "document",
-    snippet: "",
-    ...(item.journalDate ? { journalDate: item.journalDate } : {}),
-    ...(isoTime(item.updatedAt) ? { updatedAt: isoTime(item.updatedAt) } : {}),
-  }));
 }
 
 const runtime = globalThis as typeof globalThis & {

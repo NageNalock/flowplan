@@ -19,7 +19,6 @@ import {
   MAX_CELL_FILES,
 } from "@/lib/file-cells";
 import type { Field, Row, User } from "@/lib/types";
-import { useSprints } from "./sprint-context";
 import { aliasList } from "@/lib/aliases";
 import { isLinkField } from "@/lib/cell-links";
 import { LinkInput } from "./link-cell";
@@ -158,7 +157,6 @@ function CellInputBody({
   onChange: (v: unknown) => void | Promise<unknown>;
 }) {
   const t = useT();
-  const sprints = useSprints();
   const inCell = useInlineCell();
   const rich = useRichTextEditor(f.type === "text" && !!formatted);
   const [draft, setDraft] = useState(cellText(value));
@@ -270,20 +268,7 @@ function CellInputBody({
       />
     );
   }
-  if (f.type === "sprint")
-    return (
-      <Select aria-label={f.name} disabled={disabled} autoFocus={!!editing} value={cellText(value)} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{t("Backlog (kein Sprint)", "Backlog (no sprint)")}</option>
-        {sprints
-          .filter((s) => s.state !== "closed" || s.id === value)
-          .map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-              {s.state === "active" ? t(" (läuft)", " (active)") : ""}
-            </option>
-          ))}
-      </Select>
-    );
+  if (f.type === "sprint") return <span className="muted">{cellText(value)}</span>;
   // "Mehrere Personen" (#535): the members as chips with ✕ and a search.
   if (isMultiPerson(f))
     return (

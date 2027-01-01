@@ -5,9 +5,7 @@ import { exportLook, FONT_LIMITS, importLook, storedTheme } from "./workspace-fo
 import { importLinkRules, workspaceLinkRules } from "./auto-link-rules";
 import { importPrintPresets, workspacePrintPresets } from "./print-settings";
 import { reconcileTagFields } from "./tag-fields";
-import { copyDashboard, dashboardTiles } from "./dashboard";
 import { aliasList, pageAliases, storedAliases } from "./aliases";
-import { MAX_TILES, parseTiles } from "./dashboard-schema";
 import { parseRecordLayout, recordLayoutSchema } from "./record-layout";
 import { hiddenRowIds, visibleRows } from "./row-access";
 import { visibleFields } from "./field-access";
@@ -342,7 +340,7 @@ export const archiveSchema = z.object({
           .optional(),
         database: databaseSchema.optional(),
         // Dashboards: their tiles (checked again on import).
-        dashboard: z.array(z.unknown()).max(MAX_TILES).optional(),
+        dashboard: z.array(z.unknown()).max(50).optional(),
         notebook: z.unknown().optional(),
         // Handwriting of drawing blocks in documents: block id → stored ink.
         inkBlocks: z.record(z.string().regex(/^[\w-]{1,40}$/), z.object({ ink: z.string().max(6_500_000), recognized: z.string().max(10000).optional() })).optional(),
@@ -683,7 +681,6 @@ async function snapshotFor(user: Identity, wid: string) {
               html:
                 (await one("SELECT html FROM documents WHERE page_id=?", p.id))?.html ||
                 "",
-              ...(p.kind === "dashboard" ? { dashboard: await dashboardTiles(p.id) } : {}),
               ...(p.kind === "document" || p.kind === "journal" ? (await inkBlocksArchive(p.id)) : {}),
             }),
         // Versions of a database hold all its records: only for those who
@@ -1597,8 +1594,6 @@ async function importEntries(
           );
           // Tasks in the text show up in "My tasks" right away.
           if ((p.kind === "document" || p.kind === "journal") && !p.deleted_at && html.includes('data-type="taskItem"')) await indexPageTasks(pid, false);
-          if (p.kind === "dashboard")
-            await copyDashboard(parseTiles(JSON.stringify(p.dashboard || [])), pid, pageMap);
         }
         await importPageExtras(pid, p, rewriteHtml);
         // Attachments refer to the imported files (#450); others are left out.

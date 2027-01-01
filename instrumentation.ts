@@ -1,7 +1,5 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    // Before anything reads it: Node.js's localStorage without a file
-    // (lib/node-web-storage.ts, #194).
     const { quietUnconfiguredLocalStorage } = await import("./lib/node-web-storage");
     quietUnconfiguredLocalStorage();
   }
@@ -9,57 +7,13 @@ export async function register() {
     process.env.NEXT_RUNTIME === "nodejs" &&
     process.env.NEXT_PHASE !== "phase-production-build"
   ) {
-    // The server log on disk and the heartbeat for the restart history
-    // (Administration → Überwachung → Neustarts): before the first line, so
-    // the copy has it; what the previous run left is taken over here, before
-    // this run writes anything (lib/restarts/tracker.ts).
-    const { installLogCapture } = await import("./lib/restarts/log-file");
-    installLogCapture();
-    // Several processes on this host (FLOWPLAN_PROCESSES, scripts/processes.mjs):
-    // process 1 runs what must run once per host – the restart history, the
-    // setup checks and every timed job below; the others only answer
-    // requests (lib/cluster/processes.ts, docs/architecture/multi-process.md).
-    const { primaryProcess, announceReady } = await import("./lib/cluster/processes");
-    const primary = primaryProcess();
     const { buildInfo, versionLine } = await import("./lib/build-info");
-    const { startRestartTracker, setTrackerInstance } = await import("./lib/restarts/tracker");
-    if (primary) startRestartTracker({ version: buildInfo().version || null });
-    // What is running, as the first line Flowplan writes (#194).
     console.log(versionLine());
-    // Cluster mode (FLOWPLAN_CLUSTER=1): PostgreSQL, Redis and S3 are
-    // checked first – the process exits naming what is missing – then the
-    // bus, the leader election and the heartbeat start (lib/cluster). Both
-    // modes: a graceful shutdown on SIGTERM/SIGINT.
     const { startInstance } = await import("./lib/cluster/runtime");
-    const { poolStats } = await import("./lib/db-driver");
-    await startInstance({ pool: poolStats, version: buildInfo().version || null });
-    // Event-loop delay and SQLite time for load tests (FLOWPLAN_METRICS_LOOP=1).
-    const { startRuntimeMetrics } = await import("./lib/runtime-metrics");
-    startRuntimeMetrics();
-    // Catalogues of further languages for server-side texts: loaded on first
-    // use, not here (lib/i18n-catalogs-server.ts); this only sets up the
-    // loader, so a text that comes before its catalogue logs once.
+    await startInstance({ version: buildInfo().version || null });
     await import("./lib/i18n-catalogs-server");
-    if (!primary) {
-      // Requests per minute and this process's CPU and memory (lib/metrics.ts).
-      const { startMetricsWorker } = await import("./lib/metrics-worker");
-      startMetricsWorker();
-      return;
-    }
-    // The database opened (and migrated) before the other processes of the
-    // host start (they wait for this; nothing waits outside a group).
     const { startOpening } = await import("./lib/db-driver");
     await startOpening();
-    announceReady();
-    // The previous run's end into the restart history, then every five
-    // minutes runs of other containers on this data folder that went stale.
-    const { instanceId } = await import("./lib/cluster/config");
-    setTrackerInstance(instanceId());
-    const { startRestartWorker } = await import("./lib/restarts/history");
-    await startRestartWorker().catch((e) => console.error("Restart history failed:", (e as Error)?.message));
-    // A new instance on a public address without FLOWPLAN_SETUP_TOKEN: the
-    // first visitor could create the administrator (lib/local-auth.ts).
-    // With the token: where the first account is created (without the token).
     try {
       const { setupHint, setupWarning } = await import("./lib/local-auth");
       const warning = await setupWarning();
@@ -69,7 +23,6 @@ export async function register() {
     } catch (e) {
       console.error("Setup check failed:", (e as Error)?.message);
     }
-    // SMTP/LDAP certificates not verified on purpose (#286): never silent.
     const { warnUnverifiedTlsOnce } = await import("./lib/tls-trust");
     warnUnverifiedTlsOnce();
     const { startPushWorker, dispatchPush } = await import("./lib/push");
@@ -88,44 +41,16 @@ export async function register() {
     startMailWorker();
     const { startBackupWorker } = await import("./lib/scheduled-backup");
     startBackupWorker();
-    // SQLite with Litestream: a stuck replica in the bucket, every 15 minutes,
-    // and Litestream's memory, every minute (lib/litestream-health.ts).
-    const { startLitestreamWorker } = await import("./lib/litestream-health");
-    startLitestreamWorker();
-    // AI properties (automatic updates, queued values) and the semantic index.
     const { startAiWorker } = await import("./lib/ai/database");
     startAiWorker();
-    // Operations dashboard: refusal counters, daily sweep and health alerts.
-    const { startOpsWorker } = await import("./lib/admin-ops");
-    startOpsWorker();
-    // The weekly error digest for the administrators (lib/error-digest.ts).
-    const { startErrorDigestWorker } = await import("./lib/error-digest");
-    startErrorDigestWorker();
     // Home Pulse Strip server-side pull scheduler (lib/pulse-pull.ts).
     const { startPulseWorker } = await import("./lib/pulse-pull");
     startPulseWorker();
-    // Usage statistics: requests per minute, active people, storage per day
-    // (lib/metrics.ts; FLOWPLAN_METRICS=off switches them off).
-    const { startMetricsWorker } = await import("./lib/metrics-worker");
-    startMetricsWorker();
   }
 }
 
-// An error Next.js caught itself (a route handler or server rendering that
-// threw, a server action): the request it belongs to keeps it for the error
-// details of the monitoring (lib/error-details.ts) – the 5xx answer that
-// follows is captured with it. Synchronous and without I/O.
-export async function onRequestError(error: unknown, request: { path: string; method: string }, context: { routePath?: string; routeType?: string }) {
+export async function onRequestError(error: unknown) {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { noteRequestError, requestContext } = await import("./lib/request-context");
-  if (requestContext()) {
-    noteRequestError(error);
-    return;
-  }
-  // No request context (should not happen): kept on its own, with the
-  // route file Next.js names – never the path as typed.
-  const { captureError } = await import("./lib/error-details");
-  const { routeKey } = await import("./lib/metrics");
-  const route = String(request?.path || "").startsWith("/api/") ? routeKey(request.method, request.path) : `${/^[A-Z]{3,7}$/.test(request?.method || "") ? request.method : "GET"} (pages)`;
-  captureError({ method: request?.method, route: context?.routePath ? `${route} [${String(context.routePath).slice(0, 80)}]` : route, status: 500, error });
+  if (requestContext()) noteRequestError(error);
 }

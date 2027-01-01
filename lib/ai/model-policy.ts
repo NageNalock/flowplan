@@ -49,8 +49,7 @@
 // most capable allowed model, whatever the default (modelPolicyFor's
 // `workflow`) – as before the default was configurable.
 import { all, one } from "../db";
-import { costOf } from "../ai-statistics";
-import { instanceAiSettings, userAiSettings, type AiPrice } from "./settings";
+import { costOf, instanceAiSettings, userAiSettings, type AiPrice } from "./settings";
 import { hasLimit, instanceModelOptions, personalLimits, quotaPerson, quotaRules, quotaSettings, type QuotaPerson } from "./quota";
 import { MODEL_RULE_SCOPES, type ModelPolicy, type ModelRule, type ModelTier, type QuotaRole } from "./quota-shared";
 import type { Identity } from "../types";

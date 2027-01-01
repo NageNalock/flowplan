@@ -8,7 +8,6 @@
 // there (lib/settings-sections.ts). docs/settings-architecture.md
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
-import type { AdminSummary } from "@/lib/admin-summary";
 import { settingsHash, type GroupMeta, type Text } from "@/lib/settings-sections";
 import { sectionVisible } from "@/lib/settings-level";
 import { setOwnSettingsLevel, useSettingsLevel } from "@/lib/settings-level-client";
@@ -53,24 +52,8 @@ export default function Settings(props: UserSettingsProps) {
 // The instance's facts (/api/admin/summary) for the start page and the
 // sidebar's lines; admins only. Loaded again whenever the start page shows
 // (after changes in a section) and with "Aktualisieren".
-function useAdminSummary(enabled: boolean, onHome: boolean, onError: (message: string) => void) {
-  const [summary, setSummary] = useState<AdminSummary | null>(null);
-  const errorRef = useRef(onError);
-  errorRef.current = onError;
-  const load = useCallback(async () => {
-    try {
-      setSummary(await api<AdminSummary>("/api/admin/summary"));
-    } catch (e) {
-      errorRef.current((e as Error).message);
-    }
-  }, []);
-  const loaded = summary !== null;
-  useEffect(() => {
-    if (enabled && (onHome || !loaded)) void load();
-    // Only a change of page loads again, not the answer itself.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, onHome, load]);
-  return { summary, load };
+function useAdminSummary(_enabled: boolean, _onHome: boolean, _onError: (message: string) => void) {
+  return { summary: null, load: async () => {} };
 }
 
 // "Aktualisieren" in the header of an instance section: the section's data

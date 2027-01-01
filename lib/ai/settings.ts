@@ -44,6 +44,12 @@ export const aiPriceSchema = z.object({
   output: z.number().min(0).max(100_000),
 });
 export type AiPrice = z.infer<typeof aiPriceSchema>;
+export const priceKey = (model: string) => model.trim().toLowerCase().replace(/^models\//, "");
+export function costOf(prices: AiPrice[], model: string, tokensIn: number, tokensOut: number): number | null {
+  const key = priceKey(model);
+  const price = key ? prices.find((p) => priceKey(p.model) === key) : undefined;
+  return price ? (tokensIn / 1e6) * price.input + (tokensOut / 1e6) * price.output : null;
+}
 export const aiFeatureFlags = z.object(Object.fromEntries(AI_FEATURE_IDS.map((id) => [id, z.boolean().optional()])) as Record<AiFeature, z.ZodOptional<z.ZodBoolean>>);
 // Also the shape of the instance settings file's "ai" section (lib/settings-file.ts).
 export const aiInstanceSchema = z.object({

@@ -122,8 +122,6 @@ const config: NextConfig = {
   serverExternalPackages: [
     "node:sqlite",
     "pdfjs-dist",
-    "ssh2",
-    "pg",
     "yjs",
     "pdf-lib",
     "happy-dom",
@@ -138,10 +136,6 @@ const config: NextConfig = {
       "./node_modules/pdfjs-dist/cmaps/*",
       "./node_modules/pdfjs-dist/standard_fonts/*",
       "./node_modules/pdfjs-dist/wasm/*",
-      // The PostgreSQL schema, read from its file (lib/db-driver/pg-schema-file.ts).
-      "./lib/db-driver/postgres-schema.json",
-      // The curated release notes for "Neu in Flowplan" (#223, lib/release-notes.ts).
-      "./release-notes/*.json",
     ],
   },
   // What the tracing finds but the server never loads: sharp for Next.js's
@@ -216,9 +210,7 @@ const config: NextConfig = {
       ...[
         "/api/live",
         "/api/documents/live",
-        "/api/whiteboards/:id/cursors",
         "/api/share/:token/live",
-        "/api/share/:token/board",
       ].map((source) => ({
         source,
         headers: [{ key: "Cache-Control", value: "private, no-store, no-transform" }],

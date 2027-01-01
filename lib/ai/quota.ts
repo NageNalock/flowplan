@@ -53,8 +53,7 @@ import type { Identity } from "../types";
 import { Temporal, validZone } from "../date-values";
 import { contentLocale, ct } from "../content-locale";
 import { localeTag } from "../i18n";
-import { costOf } from "../ai-statistics";
-import { instanceAiSettings, type AiPrice } from "./settings";
+import { costOf, instanceAiSettings, type AiPrice } from "./settings";
 import { allGroupKeys, groupChoices, personGroupKeys, validGroupKey } from "../person-groups";
 import {
   QUOTA_PERIODS,

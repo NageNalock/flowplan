@@ -41,12 +41,9 @@ import {
 } from "@/lib/page-location";
 import { SpaceAppearance, SpaceIcon } from "./space-appearance";
 import { SpaceExportDialog } from "./space-export";
-import type { OnboardingStep } from "./onboarding";
 import { FindInPage } from "./find-in-page";
-import { InstanceBanners } from "./instance-banners";
-import { MaintenanceBanner } from "./maintenance-banner";
-import type { MaintenanceNotice } from "@/lib/admin-ops";
 import { LimitsNotice } from "./limits-notice";
+type MaintenanceNotice = unknown;
 import { AppPromo } from "./app-promo";
 import { actionLabel, KeyboardShortcuts } from "./keyboard-shortcuts";
 import { SplitDivider, SplitPane, SplitUnsupported, clampSplit } from "./split-pane";
@@ -62,16 +59,10 @@ import { OVERLAY_MAX, OVERLAY_MIN, readOverlayWidth, writeOverlayWidth } from "@
 import { useKeyboardHints } from "@/lib/keyboard-hints";
 import { activeKeymap, matchAction, shortcutLetter, preferredCombo, setKeymapOverrides, shortcutHint, subscribeKeymap, type KeymapOverrides, type ShortcutAction } from "@/lib/keymap";
 import { TagView } from "./tag-view";
-import { CollectionView } from "./collection-view";
-import { BookNav, BookNext } from "./book-nav";
-// Built on the device for pages made offline (#370): in the shell, since the
-// connection is gone when such a page opens.
 import { localPageData as buildLocalPage } from "./offline-local-data";
-import { LIBRARY_HOME, libraryHash, overviewHash, parseLibraryHash } from "@/lib/library";
-import { CollectionsNav } from "./collections-nav";
-import type { CollectionDraft } from "./collection-editor";
-import type { CollectionInfo } from "@/lib/collections";
 import { TagOptionsContext } from "./tag-options-context";
+type CollectionInfo = NonNullable<Bootstrap["collections"]>[number];
+type CollectionDraft = CollectionInfo | null;
 import { DatabaseLabelsContext } from "./database-picker";
 import { contextOf } from "@/lib/page-properties";
 import { Tag as TagIcon, type Icon } from "@phosphor-icons/react";
@@ -107,18 +98,6 @@ import { useAppOfflineOffer } from "./app-offline-offer";
 import { appCopyUnreachable, offlineStore } from "@/lib/offline-store";
 import { pageUrl } from "@/lib/offline-plan";
 import { needsServer } from "@/lib/offline-actions";
-import {
-  offlineEntryById,
-  offlineEntryCommand,
-  offlineEntryFor,
-  offlineEntryHasText,
-  offlineJournalKey,
-  parseOfflineJournal,
-  withOfflineEntry,
-  withoutOfflineEntry,
-  type OfflineJournalEntry,
-} from "@/lib/journal-offline";
-import { dayTitle as journalDayTitle } from "@/lib/journal-title";
 import { TemplateDraftBar, type TemplateDraftInfo } from "./template-draft-bar";
 import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Toaster, showToast, showUndo, toastSerial, undoShownSince } from "./toast";
@@ -275,20 +254,14 @@ import type { DatabaseData } from "./database-view";
 import { MovePageDialog } from "./move-page-dialog";
 import { MetaResolveDialog, moveIntro, ScopeChoice } from "./meta-scope";
 import type { ForeignMeta, MetaPlan } from "@/lib/meta-scope";
-import { JournalView, localDay, localZone, type JournalDay } from "./journal-view";
-import { JournalDayNav, JournalTreeItem, monthLabel } from "./journal-nav";
 import { RecordTreeItem } from "./record-tree-item";
 import { PageTreeRow, treeDropStore, treeHaptic, useStableActions, type PageTreeRowActions } from "./page-tree-row";
-import {
-  allDaysKey,
-  DEFAULT_SIDEBAR_MODE,
-  isFolderKey,
-  journalSidebar,
-  shownTreeIds,
-  todayKey,
-  type SidebarEntry,
-} from "@/lib/journal-nav";
 import HomeScreen from "./home/home";
+const localDay = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 import { relativeTime } from "./home/format";
 import TrashView from "./trash-view";
 import { FocusBar } from "./focus-bar";
@@ -315,19 +288,9 @@ import {
   type Reader,
   type SinceVisit,
 } from "./page-activity";
-import {
-  JournalDayBar,
-  JournalLockScreen,
-  type DayEntry,
-  type JournalSettings,
-} from "./journal-parts";
-import { JournalCompleted } from "./journal-completed";
 import type { ShareLink } from "@/lib/share-links";
 import { catalogFor } from "@/lib/template-catalogs";
 import { templateCategories } from "@/lib/template-categories";
-import { E2eeSetupDialog, E2eeUnlockDialog, EncryptedPage, EncryptedSpaceMembers, EncryptedTitleInput, useDecryptedTitles } from "./e2ee";
-import { createEncryptedSpace, encryptTitle, loadIdentity, openSpace, useE2ee } from "./e2ee-store";
-import { ENCRYPTED_TITLE } from "@/lib/e2ee";
 import { Books, ChartLineUp, Cloud, CloudCheck, Compass, Lightning, ListChecks, LockKey, Robot, Storefront } from "@phosphor-icons/react";
 import { parseDriveHash, type DriveViewMode } from "@/lib/drive-shared";
 import { agentsHashUrl, parseAgentsHash, type AgentsPlace } from "@/lib/agents-shared";
@@ -365,7 +328,6 @@ import { openWhatsNew, setUpdateNotesLevelLocal } from "@/lib/update-notes-clien
 import { visiblePoll } from "@/lib/visible-poll";
 import { LIVE_REFRESH_MS, POLL_REFRESH_MS, PRESENCE_REFRESH_MS, useWorkspaceSignals } from "./use-workspace-signals";
 import { useNotificationSoundAlerts } from "./use-notification-sound-alerts";
-import { WhatsNew } from "./whats-new";
 // Shown while the parts load (they use the reader's language).
 function Loading({ what }: { what: "document" | "whiteboard" }) {
   const t = useT();
@@ -390,18 +352,6 @@ const DocumentEditor = dynamic(() => loadView(loadEditor), {
 // first database (started together with the page's data, below, and on
 // hover by the prefetch), not with every page.
 const DatabaseView = dynamic(() => loadView(loadDatabaseView), { ssr: false, loading: () => <ViewSkeleton /> });
-// The collection editor with its filter builder (#86): loaded when opened.
-const CollectionEditor = dynamic(() => loadView(() => import("./collection-editor")), { ssr: false });
-const DashboardView = dynamic(() => loadView(() => import("./dashboard-view")), { ssr: false });
-// A space as a library (#329): loaded when a library opens.
-const LibraryView = dynamic(() => loadView(() => import("./library-view")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
-// The workspace's library with all shelves and its search (#library).
-const LibraryHome = dynamic(() => loadView(() => import("./library-home")), { ssr: false, loading: () => <ListSkeleton rows={4} /> });
-// The introduction (with its import and admin steps) and the checklist
-// "Erste Schritte": loaded only for the people who see them.
-const Onboarding = dynamic(() => import("./onboarding").then((m) => m.Onboarding), { ssr: false });
-const GettingStarted = dynamic(() => import("./getting-started"), { ssr: false });
-// Offline use offered once on a further device (#295, lib/offline-offer.ts).
 const OfflineOfferPrompt = dynamic(() => import("./offline-offer"), { ssr: false });
 // The settings with the instance's sections (#532; each section loads with
 // its page, components/settings/registry.tsx): loaded when opened.
@@ -420,24 +370,21 @@ const AiSummaryPanel = dynamic(() => loadView(() => import("./ai-summary").then(
 const SpaceManager = dynamic(() => loadView(() => import("./space-manager").then((m) => ({ default: m.SpaceManager }))), { ssr: false });
 // Mounted with its first opening and kept (closing animation).
 const ShareDialog = dynamic(() => loadView(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog }))), { ssr: false });
-// "Meine Aufgaben" brings the task status commands (Yjs): loaded when opened.
-const MyTasks = dynamic(() => loadView(() => import("./my-tasks").then((m) => ({ default: m.MyTasks }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const DriveWorkspace = dynamic(() => loadView(() => import("./drive/drive-workspace").then((m) => ({ default: m.DriveWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const AgentsWorkspace = dynamic(() => loadView(() => import("./agents/agents-workspace").then((m) => ({ default: m.AgentsWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").then((m) => ({ default: m.IcWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
 type PageData = DatabaseData & {
-  dashboard?: import("./dashboard-view").DashboardPayload;
-  journal?: { days: JournalDay[]; settings?: JournalSettings };
+  dashboard?: unknown;
+  journal?: { days: unknown[]; settings?: unknown };
   journalDay?: {
     journalId: string;
     date: string;
-    trackers: JournalSettings["trackers"];
+    trackers: unknown[];
     options?: { place: boolean; events: boolean; completed?: boolean };
-    entry: DayEntry;
+    entry: unknown;
   };
-  // Behind a journal PIN that was not entered yet.
   locked?: { journalId: string; canReset?: boolean };
   // Today's journal day before it exists (lib/journal-days.ts): created by
   // the first change, until then nothing is stored.
@@ -646,8 +593,6 @@ export default function WorkspaceApp({
     // The page shown as Markdown ("Als Markdown bearbeiten").
     [sourcePage, setSourcePage] = useState<string | null>(null),
     [spaceExport, setSpaceExport] = useState<string | null>(null),
-    [onboarding, setOnboarding] = useState(!!initial.onboarding),
-    [onboardingStep, setOnboardingStep] = useState<OnboardingStep | undefined>(undefined),
     [find, setFind] = useState({ open: false, key: 0 }),
     [spaceManager, setSpaceManager] = useState<{
       space: Space;
@@ -676,15 +621,9 @@ export default function WorkspaceApp({
     [spaceIcon, setSpaceIcon] = useState("folder"),
     [spaceColor, setSpaceColor] = useState("none"),
     [privateSpace, setPrivateSpace] = useState(false),
-    // "Verschlüsselter Bereich": end-to-end encrypted, optionally with titles.
-    [encryptedSpace, setEncryptedSpace] = useState(false),
-    [encryptTitles, setEncryptTitles] = useState(false),
     [e2eeDialog, setE2eeDialog] = useState<"setup" | "unlock" | null>(null),
     [spaceKeys, setSpaceKeys] = useState<string | null>(null),
     [epoch, setEpoch] = useState(0),
-    // "Alle Tage …" in the tree: the journal to show at its list of days.
-    [revealJournalDays, setRevealJournalDays] = useState<string | null>(null),
-    // Quick filter above the page tree.
     [treeFilter, setTreeFilter] = useState(""),
     [online, setOnline] = useState(true),
     [move, setMove] = useState(false),
@@ -1068,9 +1007,6 @@ export default function WorkspaceApp({
   // Collections (#86): the one shown and the editor's draft.
   const [collectionId, setCollectionId] = useState<string | null>(null),
     [collectionDraft, setCollectionDraft] = useState<CollectionDraft | null>(null);
-  // The library shown (#329): its space and the book opened, if any; null
-  // on the library's start (#library).
-  const [libraryPlace, setLibraryPlace] = useState<ReturnType<typeof parseLibraryHash>>(null);
   const mainRef = useRef<HTMLElement>(null);
   // The quick search and command palette (components/command-palette.tsx):
   // its state is its own, so opening it and typing in it never re-render
@@ -1301,13 +1237,11 @@ export default function WorkspaceApp({
       // The code of the view loads ahead too (the chunks next/dynamic loads).
       preload: (kind) => {
         const load =
-          kind === "dashboard"
-            ? () => import("./dashboard-view")
-            : kind === "document"
-              ? loadEditor
-              : kind === "database"
-                ? loadDatabaseView
-                : null;
+          kind === "document"
+            ? loadEditor
+            : kind === "database"
+              ? loadDatabaseView
+              : null;
         void load?.().catch(() => {});
       },
     });
@@ -1430,14 +1364,10 @@ export default function WorkspaceApp({
       if (!active || active === document.body || sidebar?.contains(active)) mainRef.current?.focus({ preventScroll: true });
     };
   }, [mobile]);
-  // Settings → Konto opens the introduction and the shortcut overlay again.
   useEffect(() => {
-    const open = () => setOnboarding(true);
     const keys = () => setShortcuts(true);
-    window.addEventListener("flowplan:onboarding", open);
     window.addEventListener("flowplan:shortcuts", keys);
     return () => {
-      window.removeEventListener("flowplan:onboarding", open);
       window.removeEventListener("flowplan:shortcuts", keys);
     };
   }, []);
@@ -1522,251 +1452,8 @@ export default function WorkspaceApp({
     },
     [refresh, offlineQueue],
   );
-  // "Erste Schritte" (lib/getting-started.ts): the browser reports what the
-  // server cannot see – the quick search opened, the app in use (installed
-  // web app, desktop or phone app). Once each.
-  const checklist = boot.gettingStarted;
-  const checklistOpen = !!checklist && !checklist.hidden;
-  const searchTicked = !!checklist?.items.some((i) => i.id === "search" && i.done);
-  const appTicked = !!checklist?.items.some((i) => i.id === "app" && i.done);
-  const ticking = useRef(new Set<string>());
-  const tick = useCallback(
-    (item: "search" | "app") => {
-      if (ticking.current.has(item)) return;
-      ticking.current.add(item);
-      void mutate({ action: "gettingStarted.mark", workspaceId: boot.workspace.id, item, done: true }).catch(() => ticking.current.delete(item));
-    },
-    [mutate, boot.workspace.id],
-  );
-  // Called by the palette each time it opens.
-  const onPaletteOpened = () => {
-    if (checklistOpen && !searchTicked) tick("search");
-  };
-  useEffect(() => {
-    if (!checklistOpen || appTicked) return;
-    let standalone = false;
-    try {
-      standalone = matchMedia("(display-mode: standalone)").matches || !!nativeApp() || inDesktopApp();
-    } catch {}
-    if (standalone) tick("app");
-  }, [checklistOpen, appTicked, tick]);
-  // Journals get a page for the new day while one of their pages is open:
-  // when it opens, comes back to the foreground and at local midnight (the
-  // journal page rolls its own journal as well). Other pages do not ask.
-  const openedPage = screen === "page" && pageId ? indexById(boot.pages).get(pageId) : undefined;
-  // Once per change of the page list, not per render (#610): the palette's
-  // "Ohne Journaltage" asks too.
-  const workspaceHasJournal = useMemo(() => boot.pages.some((page) => page.kind === "journal" && !page.deleted_at), [boot.pages]);
-  const hasJournal = !!openedPage && (openedPage.kind === "journal" || !!openedPage.journal_date) && workspaceHasJournal;
-  const rollJournal = useCallback(
-    async (pageId: string | null, date: string, recreate = false) => {
-      const result = await api<{ changed?: boolean }>("/api/command", {
-        action: "journal.roll",
-        workspaceId: boot.workspace.id,
-        ...(pageId ? { pageId } : {}),
-        date,
-        zone: localZone(),
-        ...(recreate ? { recreate: true } : {}),
-      });
-      if (result?.changed) await refresh();
-      return result;
-    },
-    [boot.workspace.id, refresh],
-  );
-  // The first change in a draft day creates it (journal.roll with write).
-  // The same id and generation: the editor goes on as if nothing happened;
-  // otherwise the day was created differently meanwhile (another device,
-  // other carried tasks) and opens as it is stored.
-  const draftCreations = useRef(new Map<string, Promise<boolean>>());
-  const ensureDraftDay = useCallback(
-    (draftData: PageData) => {
-      const key = draftData.page.id;
-      const known = draftCreations.current.get(key);
-      if (known) return known;
-      const promise = (async () => {
-        const result = await api<{ dayId: string; generation?: string }>("/api/command", {
-          action: "journal.roll",
-          workspaceId: boot.workspace.id,
-          pageId: draftData.draft!.journalId,
-          date: draftData.draft!.date,
-          zone: localZone(),
-          write: true,
-        });
-        const same = result.dayId === draftData.page.id && result.generation === draftData.generation;
-        if (!same) {
-          notify(t("Die Seite für heute wurde inzwischen angelegt und wird geöffnet.", "Today's page was created meanwhile and opens now."));
-          void openPageRef.current(result.dayId);
-        } else void refresh();
-        return same;
-      })();
-      draftCreations.current.set(key, promise);
-      promise.catch(() => draftCreations.current.delete(key));
-      return promise;
-    },
-    [boot.workspace.id, refresh, notify, t],
-  );
-  // Today's journal entry without a connection (#333, lib/journal-offline.ts):
-  // a page on this device only, whose text is appended to the day once the
-  // connection is back. The list lives in localStorage (per person).
-  const offlineJournalStore = offlineJournalKey(boot.user.id);
-  const readOfflineJournal = useCallback(() => {
-    try {
-      return parseOfflineJournal(localStorage.getItem(offlineJournalStore));
-    } catch {
-      return [];
-    }
-  }, [offlineJournalStore]);
-  const writeOfflineJournal = useCallback(
-    (list: OfflineJournalEntry[]) => {
-      try {
-        if (list.length) localStorage.setItem(offlineJournalStore, JSON.stringify(list));
-        else localStorage.removeItem(offlineJournalStore);
-      } catch {}
-    },
-    [offlineJournalStore],
-  );
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
-  // The local page as the editor opens it: no stored state, the text kept
-  // in IndexedDB (under its own id and generation) and in the list.
-  const offlineDayData = useCallback((entry: OfflineJournalEntry): PageData => {
-    const b = bootRef.current;
-    const journal = b.pages.find((p) => p.id === entry.journalId);
-    const page: Page = {
-      id: entry.id,
-      workspace_id: b.workspace.id,
-      space_id: journal?.space_id || "",
-      parent_id: entry.journalId,
-      title: journalDayTitle(entry.date, localeRef.current, b.journalDayTitle?.[entry.journalId], b.journalDayTitleCustom?.[entry.journalId]),
-      icon: "day",
-      cover: "",
-      kind: "document",
-      position: -Number(entry.date.replaceAll("-", "")),
-      deleted_at: null,
-      created_by: b.user.id,
-      updated_at: new Date(entry.at).toISOString(),
-      locked: 0,
-      public_token: null,
-      full_width: journal?.full_width || 0,
-      font: journal?.font || "sans",
-      journal_date: entry.date,
-      synced: 0,
-    };
-    return {
-      page,
-      role: "editor",
-      comments: [],
-      snapshots: [],
-      present: [],
-      backlinks: [],
-      images: [],
-      shareLinks: [],
-      draft: { journalId: entry.journalId, date: entry.date, local: true },
-      state: null,
-      html: entry.html,
-      generation: "offline",
-    } as unknown as PageData;
-  }, []);
-  // The editor's text, kept with every change; new text gets a new key.
-  const keepOfflineText = useCallback(
-    (id: string, text: string) => {
-      const list = readOfflineJournal();
-      const entry = offlineEntryById(list, id);
-      if (!entry || entry.html === text) return;
-      writeOfflineJournal(withOfflineEntry(list, { ...entry, html: text, key: crypto.randomUUID(), at: Date.now() }));
-    },
-    [readOfflineJournal, writeOfflineJournal],
-  );
-  // Once online: the day is created (or found) and gets the text; an open
-  // local page gives way to it. One attempt per entry at a time; a refusal
-  // (not a missing connection) is shown once per visit, the text stays.
-  const offlineFlushes = useRef(new Map<string, Promise<string | null>>());
-  const offlineRefused = useRef(new Set<string>());
-  const flushOfflineDay = useCallback(
-    (id: string) => {
-      const known = offlineFlushes.current.get(id);
-      if (known) return known;
-      // Refused in this visit: the text stays, the next visit asks again.
-      if (offlineRefused.current.has(id)) return Promise.resolve(null);
-      const promise = (async () => {
-        const isOpen = () => currentId.current === id && dataRef.current?.page.id === id;
-        // An open entry: its editor hands on the text at most once a second.
-        if (isOpen()) await new Promise((done) => setTimeout(done, 1200));
-        const open = isOpen();
-        if (open) keepOfflineText(id, html.current);
-        const entry = offlineEntryById(readOfflineJournal(), id);
-        if (!entry) return null;
-        if (!offlineEntryHasText(entry.html)) {
-          // Nothing written: nothing to create (an open one stays for writing).
-          if (!open) writeOfflineJournal(withoutOfflineEntry(readOfflineJournal(), id));
-          return null;
-        }
-        let result: { dayId?: string; trashed?: boolean };
-        try {
-          result = await api<{ dayId?: string; trashed?: boolean }>(
-            "/api/command",
-            keyed({ workspaceId: bootRef.current.workspace.id, ...offlineEntryCommand(entry, localDay()), zone: localZone() }, entry.key),
-          );
-        } catch (error) {
-          if (!deviceOffline() && !isTransient(error) && !offlineRefused.current.has(id)) {
-            offlineRefused.current.add(id);
-            reportError(error);
-          }
-          return null;
-        }
-        // Text typed while the request ran stays for the next attempt.
-        const now = offlineEntryById(readOfflineJournal(), id);
-        if (now && now.key === entry.key) writeOfflineJournal(withoutOfflineEntry(readOfflineJournal(), id));
-        try {
-          indexedDB.deleteDatabase(`flowplan:${bootRef.current.user.id}:${id}:page:offline`);
-        } catch {}
-        void refresh().catch(() => {});
-        if (result.dayId && currentId.current === id && screenRef.current === "page") {
-          notify(t("Dein offline geschriebener Text steht jetzt in der Seite des Tages.", "What you wrote offline is now on the day's page."));
-          void openPageRef.current(result.dayId);
-        }
-        return result.dayId || null;
-      })();
-      offlineFlushes.current.set(id, promise);
-      void promise.finally(() => offlineFlushes.current.delete(id));
-      return promise;
-    },
-    [readOfflineJournal, writeOfflineJournal, keepOfflineText, refresh, notify, t],
-  );
-  const flushOfflineDayRef = useRef(flushOfflineDay);
-  flushOfflineDayRef.current = flushOfflineDay;
-  // Every entry written offline, as soon as there is a connection again.
-  useEffect(() => {
-    const flushAll = () => {
-      if (deviceOffline()) return;
-      for (const entry of readOfflineJournal()) void flushOfflineDay(entry.id);
-    };
-    flushAll();
-    window.addEventListener("online", flushAll);
-    return () => window.removeEventListener("online", flushAll);
-  }, [readOfflineJournal, flushOfflineDay]);
-  useEffect(() => {
-    if (!hasJournal) return;
-    let rolled = "";
-    const check = () => {
-      if (document.visibilityState === "hidden" || !navigator.onLine) return;
-      const today = localDay();
-      if (today === rolled) return;
-      rolled = today;
-      rollJournal(null, today).catch(() => {
-        rolled = "";
-      });
-    };
-    check();
-    const timer = setInterval(check, 60_000);
-    document.addEventListener("visibilitychange", check);
-    window.addEventListener("focus", check);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", check);
-      window.removeEventListener("focus", check);
-    };
-  }, [hasJournal, rollJournal]);
+  const onPaletteOpened = () => {};
+  const workspaceHasJournal = false;
   const act = useCallback(
     async (b: Record<string, unknown>, retry?: () => void) => {
       try {
@@ -1782,7 +1469,7 @@ export default function WorkspaceApp({
   const openCollection = (id: string) => {
     location.hash = `collection/${id}`;
   };
-  const newCollection = (query = "") => setCollectionDraft({ name: "", icon: "", query, shared: false });
+  const newCollection = (_query = "") => {};
   const duplicateCollection = async (c: CollectionInfo) => {
     const result = (await act({ action: "collection.duplicate", collectionId: c.id })) as { id: string } | null;
     if (result?.id) openCollection(result.id);
@@ -1860,41 +1547,10 @@ export default function WorkspaceApp({
   const openPageRef = useRef<(id: string, target?: PageLocation) => Promise<void>>(async () => {});
   const openPage = useCallback(
     async (id: string, target?: PageLocation, keepNav = false) => {
-      // A book or chapter of a library opens as its overview (#329); its
-      // own text in the editor with "&edit=1" or a link into it.
-      const overview = !target || Object.keys(target).length === 1 ? overviewHash(bootRef.current.pages, bootRef.current.spaces, id) : null;
-      if (overview) {
-        // Come by its address: that entry gives way, Back skips it.
-        if (location.hash === pageLocationHash({ pageId: id })) location.replace(`#${overview}`);
-        else location.hash = overview;
-        return;
-      }
       const version = ++navigationVersion.current;
       navigationPending.current = true;
       screenRef.current = "page";
       currentId.current = id;
-      // Today's journal entry written offline (#333): it exists only on this
-      // device; online it gives way to the day it creates.
-      const localEntry = offlineEntryById(readOfflineJournal(), id);
-      if (localEntry) {
-        const local = offlineDayData(localEntry);
-        if (!keepNav) setMobile(false);
-        setScreen("page");
-        setPageId(id);
-        setComments(false);
-        setAiSummary(null);
-        setData(local);
-        html.current = local.html || "";
-        setStatus("Gespeichert");
-        setBusy(false);
-        setRevalidating(false);
-        navigationPending.current = false;
-        const hash = pageLocationHash({ pageId: id });
-        if (location.hash !== hash) location.hash = hash;
-        if (!deviceOffline()) void flushOfflineDayRef.current(id);
-        return;
-      }
-      // A page made offline (#370): built here until the queue created it.
       const localNew = localWaiting(id);
       if (localNew) {
         const local = await localPageData(localNew.change, localNew.state);
@@ -2030,7 +1686,7 @@ export default function WorkspaceApp({
         }
       }
     },
-    [notifyError, readOfflineJournal, offlineDayData, localWaiting, localPageData],
+    [notifyError, localWaiting, localPageData],
   );
   openPageRef.current = openPage;
   // A page in the other frame (the split view, #279): "In geteilter Ansicht
@@ -2061,11 +1717,6 @@ export default function WorkspaceApp({
     );
     if (keepNav && location.hash !== `#${s}`) keepNavOnce.current = true;
     location.hash = s;
-  }
-  // The library's start with all shelves (#library).
-  function openLibraryHome() {
-    setLibraryPlace(null);
-    go("library");
   }
   // The browser's bars in the background of the workspace's look (#691).
   const shownLook = boot.plainLook ? null : boot.look;
@@ -2112,18 +1763,6 @@ export default function WorkspaceApp({
             },
           });
         }
-      } else if (fragment === LIBRARY_HOME || parseLibraryHash(fragment)) {
-        setLibraryPlace(parseLibraryHash(fragment));
-        if (screenRef.current !== "library") {
-          screenRef.current = "library";
-          transitionView(
-            () => {
-              setScreen("library");
-              if (!keepNav) setMobile(false);
-            },
-            { kind: "page" },
-          );
-        } else if (!keepNav) setMobile(false);
       } else if (parseAgentsHash(fragment)) {
         const parsedAgents = parseAgentsHash(fragment)!;
         setAgentsPlace(parsedAgents);
@@ -2623,14 +2262,6 @@ export default function WorkspaceApp({
     if (parseAgentsHash(hash)) return screenLook(t("Remote Agents", "Remote Agents"), Robot);
     if (parseDriveHash(hash)) return screenLook(t("Cloud Drive", "Drive"), Cloud);
     const [base, id] = hash.split("/");
-    if (hash === LIBRARY_HOME) return screenLook(t("Bibliothek", "Library"), Books);
-    const library = parseLibraryHash(hash);
-    if (library) {
-      const space = boot.spaces.find((sp) => sp.id === library.spaceId);
-      const book = library.bookId ? titledPages.find((p) => p.id === (library.chapterId || library.bookId)) : undefined;
-      const name = book ? book.title || t("Ohne Titel", "Untitled") : space?.name;
-      return { title: name || kept?.title || t("Bibliothek", "Library"), detail: book ? space?.name : undefined, icon: <Books size={16} />, remember: name ? { title: name } : undefined };
-    }
     if (base === "collection") {
       const name = boot.collections?.find((c) => c.id === id)?.name;
       return { title: name || kept?.title || t("Sammlung", "Collection"), icon: <FolderSimple size={16} />, remember: name ? { title: name } : undefined };
@@ -2720,26 +2351,12 @@ export default function WorkspaceApp({
       ? data
         ? `page:${data.page.id}`
         : null
-      : screen === "library"
-        ? `library:${libraryPlace?.spaceId ?? ""}:${libraryPlace?.bookId ?? ""}:${libraryPlace?.chapterId ?? ""}`
-        : `${screen}:${collectionId ?? ""}`;
+      : `${screen}:${collectionId ?? ""}`;
   usePaneScroll(mainScroll, shownPlace, tabs.on ? tabs.entryKey : undefined);
-  // Encrypted titles are decrypted here, in the browser, once unlocked.
-  const titledPages = useDecryptedTitles(boot.pages, boot.spaces);
-  // The record open in the database page (components/database-view.tsx,
-  // #231): the breadcrumb's last segment; "full": shown as a page of its
-  // own, in place of the database's title and actions.
+  const titledPages = boot.pages;
   const [recordView, setRecordView] = useState<{ rowId: string; title: string; icon: string; full: boolean } | null>(null);
   const recordFull = screen === "page" && data?.page.kind === "database" && !!recordView?.full;
-  const e2eeState = useE2ee();
-  // The library shown (#329) and the library the open page belongs to (its
-  // book navigation): only spaces switched to "Als Bibliothek anzeigen".
-  const librarySpace = screen === "library" && libraryPlace ? boot.spaces.find((sp) => sp.id === libraryPlace.spaceId && !sp.deleted_at) : undefined;
-  // "Bibliothek" in the main navigation: once a space one sees is a library.
-  const hasLibrary = boot.spaces.some((sp) => sp.library && !sp.deleted_at);
-  // Shelves whose access the person may change ("Wer sieht dieses Regal?").
   const manageableSpaces = useMemo(() => new Set((boot.managedSpaces || []).map((sp) => sp.id)), [boot.managedSpaces]);
-  const pageLibrary = screen === "page" && data && !data.journalDay ? boot.spaces.find((sp) => sp.id === data.page.space_id && sp.library) : undefined;
   // Drafts of saved templates (#461) are opened from the templates only:
   // not in the tree, the pickers or the lists.
   const activePages = useMemo(() => titledPages.filter((p) => !p.deleted_at && !p.template_draft), [titledPages]),
@@ -3103,28 +2720,6 @@ export default function WorkspaceApp({
   // A book, chapter or page from a library's own small dialog (#329,
   // components/library-view.tsx): a document with the given name; the
   // library then shows where it goes. Titles of an encrypted space are
-  // encrypted here as in "Neue Seite"; offline it needs the connection.
-  async function createLibraryPage(sid: string, parentId: string | null, title: string): Promise<string | null> {
-    if (deviceOffline()) {
-      showNotice(offlineNoteText());
-      return null;
-    }
-    const encrypted = !!(boot.spaces.find((s) => s.id === sid) as { encrypt_titles?: number } | undefined)?.encrypt_titles;
-    if (encrypted && !e2eeState.unlocked) {
-      setE2eeDialog("unlock");
-      return null;
-    }
-    const result = await act({ action: "page.create", workspaceId: boot.workspace.id, spaceId: sid, parentId, title: encrypted ? ENCRYPTED_TITLE : title, kind: "document" });
-    const id = result?.id ? String(result.id) : null;
-    if (id && encrypted)
-      try {
-        await openSpace(sid);
-        await act({ action: "e2ee.title", pageId: id, cipher: await encryptTitle(sid, id, title) });
-      } catch (error) {
-        notifyError(error);
-      }
-    return id;
-  }
   // "/Seite" in the editor (#444, components/sub-page-create.ts): an empty
   // sub-page of the page (of a record: below the record, #231) – offline
   // made on this device as from "Neue Seite" (#370; a record's sub-page
@@ -3161,29 +2756,17 @@ export default function WorkspaceApp({
         );
         return { id, title };
       }
-      const encrypted = !!space?.encrypt_titles;
-      if (encrypted && !e2eeState.unlocked) {
-        setE2eeDialog("unlock");
-        return null;
-      }
       const result = await act({
         action: "page.create",
         workspaceId: host.workspace_id,
         spaceId: host.space_id,
         parentId: host.id,
         ...(rowId ? { parentRowId: rowId } : {}),
-        title: encrypted ? ENCRYPTED_TITLE : title,
+        title,
         kind: "document",
       });
       const id = result?.id ? String(result.id) : null;
       if (!id) return null;
-      if (encrypted)
-        try {
-          await openSpace(host.space_id);
-          await act({ action: "e2ee.title", pageId: id, cipher: await encryptTitle(host.space_id, id, title) });
-        } catch (error) {
-          notifyError(error);
-        }
       window.dispatchEvent(new Event("flowplan:pages-changed"));
       return { id, title };
     },
@@ -3852,35 +3435,6 @@ export default function WorkspaceApp({
       (p) => p.space_id === sid && (!filterMatches || filterMatches.has(p.id)),
     );
   // Below a journal the days do not all show (#49): today, the last days and
-  // folders per year and month, as the journal's setting says
-  // (lib/journal-nav.ts). Computed once per journal and render; hidden days
-  // are never rendered. While filtering, matching days show as they are.
-  const journalTrees = new Map<string, { entries: SidebarEntry<Page>[]; others: Page[]; shown: Set<string> }>();
-  const journalTree = (journal: Page) => {
-    let found = journalTrees.get(journal.id);
-    if (!found) {
-      const kids = treeIndex.get(journal.id) || [];
-      const entries = journalSidebar(
-        kids.filter((x) => x.journal_date),
-        {
-          journalId: journal.id,
-          mode: boot.journalSidebar?.[journal.id] || DEFAULT_SIDEBAR_MODE,
-          today: localDay(),
-          openId: screen === "page" ? pageId : null,
-          expanded: journalFolders.open,
-          collapsed: journalFolders.closed,
-        },
-      );
-      found = { entries, others: kids.filter((x) => !x.journal_date), shown: shownTreeIds(entries, journal.id) };
-      journalTrees.set(journal.id, found);
-    }
-    return found;
-  };
-  const toggleJournalFolder = (key: string, open: boolean) =>
-    folds.change({ [journalFoldKey(key, open)]: true, [journalFoldKey(key, !open)]: false });
-  // Each space's tree has one Tab stop: the item focused last, else the open
-  // page, else the first page – as long as it is shown (parents unfolded).
-  // With a focused branch (#318) only its pages, the root always unfolded.
   function treeStop(sid: string, root?: string): string | null {
     const byId = new Map(activePages.map((p) => [p.id, p]));
     const shownPage = (page: Page | undefined): boolean => {
@@ -3888,19 +3442,10 @@ export default function WorkspaceApp({
       if (root && !branchPath(activePages, page.id).includes(root)) return false;
       for (let child = page, parent = page.parent_id ? byId.get(page.parent_id) : undefined; parent && child.id !== root; child = parent, parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
         if (!filterMatches && parent.id !== root && !pageOpen(parent.id)) return false;
-        // A day of a journal: only while the journal shows it.
-        if (!filterMatches && parent.kind === "journal" && child.journal_date && !journalTree(parent).shown.has(child.id)) return false;
       }
       return true;
     };
-    const shown = (id: string | null) => {
-      if (id && isFolderKey(id)) {
-        // A virtual item of a journal (today, a folder, "Alle Tage").
-        const journal = byId.get(id.split(":")[1]);
-        return !filterMatches && !!journal && shownPage(journal) && (journal.id === root || pageOpen(journal.id)) && journalTree(journal).shown.has(id);
-      }
-      return shownPage(id ? byId.get(id) : undefined);
-    };
+    const shown = (id: string | null) => shownPage(id ? byId.get(id) : undefined);
     if (shown(treeFocus)) return treeFocus;
     if (screen === "page" && shown(pageId)) return pageId;
     return root ?? treeLevel(null, sid)[0]?.id ?? null;
@@ -3967,93 +3512,8 @@ export default function WorkspaceApp({
     if (level > 20) return null;
     return treeLevel(parentId, sid).map((p) => treeRow(p, sid, level, stop));
   }
-  // The entries below a journal: its days as page rows (dragging, menus and
-  // keys as everywhere) and virtual items – "Heute" while today has no page,
-  // folders per year and month, "Alle Tage …" – then its other sub pages.
   function journalBranch(journal: Page, sid: string, level: number, stop: string | null): React.ReactNode {
-    if (level > 20) return null;
-    const { entries, others } = journalTree(journal);
-    const dayRow = (day: Page, at: number, parentTree: string, today = false) => treeRow(day, sid, at, stop, { parentTree, today });
-    return (
-      <>
-        {entries.map((entry) => {
-          if (entry.kind === "today")
-            return entry.day ? (
-              dayRow(entry.day, level, journal.id, true)
-            ) : (
-              <JournalTreeItem
-                key={todayKey(journal.id)}
-                id={todayKey(journal.id)}
-                parentTree={journal.id}
-                level={level}
-                stop={stop}
-                icon={<CalendarCheck size={17} />}
-                label={t("Heute", "Today")}
-                onFocus={setTreeFocus}
-                onKey={treeNavKey}
-                onActivate={() => void openJournalToday(journal.id)}
-              />
-            );
-          if (entry.kind === "day") return dayRow(entry.day, level, journal.id);
-          if (entry.kind === "all")
-            return (
-              <JournalTreeItem
-                key={allDaysKey(journal.id)}
-                id={allDaysKey(journal.id)}
-                parentTree={journal.id}
-                level={level}
-                stop={stop}
-                icon={<CalendarDots size={17} />}
-                label={t("Alle Tage …", "All days …")}
-                count={entry.count}
-                muted
-                onFocus={setTreeFocus}
-                onKey={treeNavKey}
-                onActivate={() => {
-                  setRevealJournalDays(journal.id);
-                  void openPage(journal.id);
-                }}
-              />
-            );
-          return (
-            <JournalTreeItem
-              key={entry.key}
-              id={entry.key}
-              parentTree={journal.id}
-              level={level}
-              stop={stop}
-              icon={<FolderSimple size={17} />}
-              label={entry.year}
-              count={entry.count}
-              open={entry.open}
-              onToggle={(open) => toggleJournalFolder(entry.key, open)}
-              onFocus={setTreeFocus}
-              onKey={treeNavKey}
-            >
-              {entry.months.map((month) => (
-                <JournalTreeItem
-                  key={month.key}
-                  id={month.key}
-                  parentTree={entry.key}
-                  level={level + 1}
-                  stop={stop}
-                  icon={<CalendarBlank size={17} />}
-                  label={monthLabel.format(new Date(`${month.month}-01T00:00:00Z`))}
-                  count={month.count}
-                  open={month.open}
-                  onToggle={(open) => toggleJournalFolder(month.key, open)}
-                  onFocus={setTreeFocus}
-                  onKey={treeNavKey}
-                >
-                  {month.days.map((day) => dayRow(day, level + 2, month.key))}
-                </JournalTreeItem>
-              ))}
-            </JournalTreeItem>
-          );
-        })}
-        {others.filter((x) => x.space_id === sid).map((p) => treeRow(p, sid, level, stop))}
-      </>
-    );
+    return tree(journal.id, sid, level, stop);
   }
   // The records of a database shown in the tree (#231): those with
   // sub-pages in this space (while filtering, with a match below).
@@ -4114,11 +3574,8 @@ export default function WorkspaceApp({
     // root: the page of a focused branch (#318), always unfolded.
     place: { parentTree?: string; today?: boolean; root?: boolean } = {},
   ): React.ReactNode {
-        const journal = p.kind === "journal" && !filterMatches ? journalTree(p) : null;
         const records = p.kind === "database" ? recordsShown(p.id, sid) : [];
-        const children = journal
-            ? journal.entries.length > 0 || journal.others.some((x) => x.space_id === sid)
-            : records.length > 0 || (treeIndex.get(p.id) || []).some((x) => !filterMatches || filterMatches.has(x.id)),
+        const children = records.length > 0 || (treeIndex.get(p.id) || []).some((x) => !filterMatches || filterMatches.has(x.id)),
           // While filtering, the way to every match stays open.
           closed = !place.root && !filterMatches && !pageOpen(p.id);
         // A record opened as a page whose row shows below its database
@@ -4150,14 +3607,8 @@ export default function WorkspaceApp({
             <Collapse open={children && !closed} className="nav-children">
               {children && !closed ? (
                 <div role="group" id={`tree-group-${p.id}`}>
-                  {journal ? (
-                    journalBranch(p, sid, level + 1, stop)
-                  ) : (
-                    <>
-                      {records.map((r) => recordRow(p, r, sid, level + 1, stop))}
-                      {tree(p.id, sid, level + 1, stop)}
-                    </>
-                  )}
+                  {records.map((r) => recordRow(p, r, sid, level + 1, stop))}
+                  {tree(p.id, sid, level + 1, stop)}
                 </div>
               ) : null}
             </Collapse>
@@ -4241,73 +3692,20 @@ export default function WorkspaceApp({
     const journals = activePages.filter((p) => p.kind === "journal");
     return [...journals.filter((p) => p.id === last), ...journals.filter((p) => p.id !== last)];
   };
-  // Today's day of a journal, through the journal's own way of making the
-  // day (journal.roll, as the journal page does): opens the day when there is
-  // one, else the journal itself (no page yet, read-only, today in the trash).
-  // Offline (#333) the day's stored page when the offline copy has it, else
-  // the entry written on this device (lib/journal-offline.ts).
   async function openJournalToday(journalId: string) {
-    const today = localDay();
-    const day = activePages.find((p) => p.parent_id === journalId && p.journal_date === today);
-    const journal = activePages.find((p) => p.id === journalId);
-    const writable = !!journal && canCreate && !journal.locked;
-    if (day && (!writable || !deviceOffline() || (await keptOffline(day.id)))) return openPage(day.id);
-    if (writable && deviceOffline()) return openOfflineDay(journalId, today);
-    if (writable) {
-      try {
-        const result = (await rollJournal(journalId, today)) as { dayId?: string; trashed?: boolean } | null;
-        if (result?.dayId && !result.trashed) return openPage(result.dayId);
-      } catch (error) {
-        // The connection went while asking.
-        if (deviceOffline() || isTransient(error)) return openOfflineDay(journalId, today);
-      }
-    }
     return openPage(journalId);
   }
-  // A journal's "Heute" favourite (#537): its name in the favourites, whether
-  // today's day of the journal is the open page, and switching it.
   function todayFavoriteLabel(journal: Page) {
     const name = journal.title || t("Ohne Titel", "Untitled");
     return t(`${name} – Heute`, `${name} – Today`);
   }
-  function todayOpen(journalId: string) {
-    const today = localDay();
-    return (data?.journalDay?.journalId === journalId && data.journalDay.date === today) || (data?.draft?.journalId === journalId && data.draft.date === today);
+  function todayOpen(_journalId: string) {
+    return false;
   }
   function toggleTodayFavorite(journalId: string) {
     return act({ action: "favorite.today", pageId: journalId, value: !boot.todayFavorites?.includes(journalId) });
   }
-  // Whether the offline copy holds a page (the service worker's or the app's).
-  async function keptOffline(id: string) {
-    try {
-      const store = offlineStore();
-      return !!store && !!(await store.match(pageUrl(id)));
-    } catch {
-      return false;
-    }
-  }
-  // The day's entry on this device: the one begun before, else a new one.
-  function openOfflineDay(journalId: string, date: string) {
-    const list = readOfflineJournal();
-    let entry = offlineEntryFor(list, journalId, date);
-    if (!entry) {
-      entry = { id: crypto.randomUUID(), journalId, date, html: "", key: crypto.randomUUID(), at: Date.now() };
-      writeOfflineJournal(withOfflineEntry(list, entry));
-    }
-    return openPage(entry.id);
-  }
-  // A past day chosen in the day picker (#288): its page, created without
-  // carried tasks when the journal has none for that date yet.
-  async function openJournalDate(journalId: string, date: string) {
-    if (deviceOffline()) return openOfflineDay(journalId, date);
-    const result = (await act({ action: "journal.roll", workspaceId: boot.workspace.id, pageId: journalId, date: localDay(), zone: localZone(), day: date })) as { dayId?: string } | null;
-    if (result?.dayId) return openPage(result.dayId);
-  }
-  function openLastJournalToday() {
-    const journal = journalsByUse()[0];
-    if (journal) void openJournalToday(journal.id);
-    else notify(t("Es gibt noch kein Journal.", "There is no journal yet."));
-  }
+  function openLastJournalToday() {}
   // The command switches to the other look and keeps it.
   function toggleTheme() {
     chooseTheme(dark ? "light" : "dark");
@@ -4344,18 +3742,7 @@ export default function WorkspaceApp({
         module: "journal" as const,
         place: "journal" as const,
       })),
-      { label: t("Neues Notizbuch", "New notebook"), keywords: t("handschrift stift zeichnen heft goodnotes pdf", "handschrift stift zeichnen heft goodnotes pdf handwriting pencil notebook sketch"), icon: NotePencil, run: () => addPage("notebook"), module: PAGE_KIND_MODULE.notebook },
-      { label: t("Neues Dashboard", "New dashboard"), keywords: t("übersicht kennzahlen kacheln", "übersicht kennzahlen kacheln overview metrics tiles dashboard"), icon: Gauge, run: () => addPage("dashboard"), module: PAGE_KIND_MODULE.dashboard },
       { label: t("Auf der Seite suchen", "Find on page"), keywords: t("finden text treffer strg f", "finden text treffer strg f find text match ctrl f"), icon: MagnifyingGlass, run: () => setFind((f) => ({ open: true, key: f.key + 1 })) },
-      { label: t("Einführung ansehen", "Show introduction"), keywords: t("onboarding tour hilfe willkommen", "onboarding tour hilfe willkommen help welcome"), icon: Compass, run: () => { setOnboardingStep(undefined); setOnboarding(true); } },
-      // The checklist after the introduction, hidden earlier (lib/getting-started.ts).
-      ...(boot.gettingStarted?.hidden
-        ? [{ label: t("Erste Schritte anzeigen", "Show getting started"), keywords: t("checkliste einstieg start", "checkliste einstieg start checklist onboarding getting started"), icon: CheckSquare, run: () => void mutate({ action: "gettingStarted.hide", workspaceId: boot.workspace.id, hidden: false }) }]
-        : []),
-      // Administrators: the introduction's traffic lights for the instance.
-      ...(boot.user.isAdmin
-        ? [{ label: t("Instanz einrichten", "Set up the instance"), keywords: t("admin status ampel mail sso sicherung backup ki https", "admin status ampel mail sso sicherung backup ki https traffic light setup backup ai"), icon: Compass, run: () => { setOnboardingStep("setup"); setOnboarding(true); } }]
-        : []),
       { label: t("Vorlagen öffnen", "Open templates"), keywords: "template galerie", icon: SquaresFour, run: () => setTemplates(true) },
       { label: t("Zur Startseite", "Go to home"), keywords: "home start", icon: House, run: () => go("home") },
       {
@@ -4374,14 +3761,12 @@ export default function WorkspaceApp({
       { label: t("Investment-Desk", "Investment Desk"), keywords: t("ic aktien portfolio trading 投委会 实盘 持仓 股票 新闻", "ic stock portfolio trading desk news 投委会 实盘 持仓 股票 新闻"), icon: ChartLineUp, run: () => go("ic") },
       { label: t("Schwab Live", "Schwab Live"), keywords: t("schwab spy 0dte optionen live v7218 嘉信 期权 实盘 策略 止损", "schwab spy 0dte options live v7218 嘉信 期权 实盘 策略 止损"), icon: Lightning, run: () => go("schwab") },
       { label: t("Tags", "Tags"), keywords: t("tags schlagwörter eigenschaften", "tags labels properties schlagwörter"), icon: TagIcon, run: () => go("tags") },
-      ...(hasLibrary ? [{ label: t("Bibliothek öffnen", "Open library"), keywords: t("bibliothek regale bücher wissen", "bibliothek regale bücher library shelves books knowledge"), icon: Books, run: openLibraryHome }] : []),
       { label: t("Medien", "Media"), keywords: t("bilder dateien", "bilder dateien images files media"), icon: ImageSquare, run: () => go("media") },
       { label: t("Graph der Verlinkungen", "Graph of links"), keywords: "graph netz verbindungen links karte", icon: Graph, run: () => go("graph"), place: "graph" },
       { label: t("Papierkorb", "Trash"), keywords: t("trash gelöscht wiederherstellen", "trash gelöscht wiederherstellen papierkorb deleted restore"), icon: Trash, run: () => go("trash") },
       { label: t("Einstellungen", "Settings"), keywords: t("settings konto mitglieder profil sprache", "settings konto mitglieder preferences account members profile language"), icon: GearSix, run: () => go("settings") },
       { label: t("Tastenkürzel", "Keyboard shortcuts"), keywords: t("shortcuts tasten hilfe tastatur", "shortcuts tasten hilfe keyboard keys help hotkeys"), icon: Keyboard, run: () => setShortcuts(true) },
       { label: t("Über Flowplan", "About Flowplan"), keywords: t("über info version lizenz quellcode hilfe", "über info about version licence license source code help"), icon: InfoIcon, run: () => void (toPlace("settings/about") || (location.hash = "settings/about")) },
-      { label: t("Was ist neu", "What’s new"), keywords: t("neu neuigkeiten update version änderungen changelog versionshinweise", "neu neuigkeiten new news update version changes changelog release notes"), icon: Gift, run: openWhatsNew },
       // The instance's part of the settings (#532; formerly "Administration").
       ...(boot.user.isAdmin
         ? [{ label: t("Einstellungen: Instanz", "Settings: instance"), keywords: t("admin administration instanz betrieb", "admin administration instanz betrieb instance operations"), icon: ShieldCheck, run: () => void (toPlace(settingsHash({ area: "admin" }).slice(1)) || (location.hash = settingsHash({ area: "admin" }))) }]
@@ -4560,7 +3945,6 @@ export default function WorkspaceApp({
   const accountItems: AccountItem[] = [
     { id: "theme", label: dark ? t("Helles Design", "Light theme") : t("Dunkles Design", "Dark theme"), icon: dark ? Sun : Moon, onSelect: toggleTheme },
     { id: "about", label: t("Über Flowplan", "About Flowplan"), icon: InfoIcon, href: "#settings/about" },
-    { id: "whats-new", label: t("Was ist neu", "What’s new"), icon: Gift, onSelect: openWhatsNew },
     ...(legal?.imprint ? [{ id: "imprint", label: t("Impressum", "Legal notice"), icon: Scales, href: legal.imprint, external: true }] : []),
     ...(legal?.privacy ? [{ id: "privacy", label: t("Datenschutz", "Privacy"), icon: ShieldCheck, href: legal.privacy, external: true }] : []),
   ];
@@ -4600,30 +3984,7 @@ export default function WorkspaceApp({
   // "Erste Schritte" after the introduction (lib/getting-started.ts) and
   // "Mehr", the phone's sheet of the less used places: below the list, on a
   // phone in the hand its last entries (#629).
-  const gettingStarted = boot.gettingStarted && !boot.gettingStarted.hidden ? (
-    <GettingStarted
-      state={boot.gettingStarted}
-      sample={boot.sampleSpace && !boot.sampleSpace.trashed ? boot.sampleSpace : null}
-      mutate={(b) => mutate({ workspaceId: boot.workspace.id, ...b })}
-      onAction={(item) => {
-        if (item === "page") {
-          const first = boot.spaces.find((sp) => !sp.deleted_at);
-          if (first) addPage("document", null, first.id);
-        } else if (item === "task") go("tasks");
-        else if (item === "search") openSearch();
-        // The deck of the template "Flowplan-Tastenkürzel".
-        else if (item === "shortcuts") {
-          const first = boot.spaces.find((sp) => !sp.deleted_at);
-          const name = catalogFor(LOCALE_TAG === "de-DE" ? "de" : "en").shortcuts?.name ?? "";
-          if (first) newPageFromTemplate({ starter: "shortcuts", name, kind: "database" }, first.id, null, false);
-        }
-        else
-          location.hash = settingsHash(
-            item === "invite" ? { area: "settings", section: "members" } : item === "app" ? { area: "settings", section: "devices" } : { area: "settings", section: "data", anchor: "import" },
-          );
-      }}
-    />
-  ) : null;
+  const gettingStarted = null;
   // Phones rarely have a keyboard: no "Tastenkürzel" in the sheet (#620;
   // iPad and wider windows keep it in the row). The sheet follows the row's
   // choice but always keeps Settings (#589).
@@ -4826,19 +4187,6 @@ export default function WorkspaceApp({
               <House size={19} />
               <span className="main-nav-label">{t("Startseite", "Home")}</span>
             </button>
-            {/* The library (#329): only with a space shown as a library. */}
-            {hasLibrary && (
-              <button title={navCompact ? t("Bibliothek", "Library") : undefined}
-                className={screen === "library" && !libraryPlace ? "selected" : ""}
-                data-open-place=""
-                aria-current={screen === "library" && !libraryPlace ? "page" : undefined}
-                onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace(LIBRARY_HOME, openModeOf(e))) && openLibraryHome()}
-                onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace(LIBRARY_HOME, openModeOf(e))}
-              >
-                <Books size={19} />
-                <span className="main-nav-label">{t("Bibliothek", "Library")}</span>
-              </button>
-            )}
             <button title={navCompact ? t("Posteingang", "Inbox") : undefined}
               className={screen === "inbox" ? "selected" : ""}
               data-open-place=""
@@ -5036,20 +4384,6 @@ export default function WorkspaceApp({
               ) : null}
               </Collapse>
             </section>
-          )}
-          {!filterMatches && !branchPage && (
-            <CollectionsNav
-              collections={boot.collections ?? []}
-              current={screen === "collection" ? collectionId : null}
-              onOpen={openCollection}
-              onNew={() => newCollection()}
-              onEdit={(c) => setCollectionDraft(c)}
-              onDuplicate={(c) => void duplicateCollection(c)}
-              onDelete={(c) => void deleteCollection(c)}
-              onReorder={(order) => reorderCollections(order)}
-              folded={groupFolded("collections")}
-              onFold={(fold) => foldGroup("collections", fold)}
-            />
           )}
           {(selecting || selectedPages.length > 0) && (
             <div
@@ -5344,17 +4678,6 @@ export default function WorkspaceApp({
                   )}
                 </span>
               </div>
-              {library && !filterMatches && (
-                <a
-                  className={`favorite-nav library-nav${screen === "library" && libraryPlace?.spaceId === space.id ? " selected" : ""}`}
-                  href={`#${libraryHash(space.id)}`}
-                  aria-current={screen === "library" && libraryPlace?.spaceId === space.id && !libraryPlace.bookId ? "page" : undefined}
-                  onClick={() => setMobile(false)}
-                >
-                  <Books size={16} aria-hidden />
-                  <span>{t("Bibliothek öffnen", "Open library")}</span>
-                </a>
-              )}
               {/* Folding keeps the tree mounted only while open. */}
               <Collapse open={!spaceClosed} className="space-tree">
                 {!spaceClosed ? (
@@ -5481,8 +4804,6 @@ export default function WorkspaceApp({
             {boot.instance.announcement}
           </div>
         )}
-        <MaintenanceBanner initial={maintenance} />
-        <InstanceBanners initial={boot.instance?.banners || []} />
         {/* Storage or the AI quota at 80 % / 100 % (Speicher & KI). */}
         <LimitsNotice boot={boot} />
         {offlineNotice}
@@ -5531,28 +4852,6 @@ export default function WorkspaceApp({
                 )}
                 room={phone ? 2 : 4}
               />
-            ) : screen === "library" && librarySpace ? (
-              <span className="library-crumbs">
-                <a href={`#${LIBRARY_HOME}`}>{t("Bibliothek", "Library")}</a>
-                <span className="breadcrumb-divider">/</span>
-                {libraryPlace?.bookId ? (
-                  <>
-                    <a href={`#${libraryHash(librarySpace.id)}`}>{librarySpace.name}</a>
-                    <span className="breadcrumb-divider">/</span>
-                    {libraryPlace.chapterId ? (
-                      <>
-                        <a href={`#${libraryHash(librarySpace.id, libraryPlace.bookId)}`}>{titledPages.find((p) => p.id === libraryPlace.bookId)?.title || t("Buch", "Book")}</a>
-                        <span className="breadcrumb-divider">/</span>
-                        <span>{titledPages.find((p) => p.id === libraryPlace.chapterId)?.title || t("Kapitel", "Chapter")}</span>
-                      </>
-                    ) : (
-                      <span>{titledPages.find((p) => p.id === libraryPlace.bookId)?.title || t("Buch", "Book")}</span>
-                    )}
-                  </>
-                ) : (
-                  <span>{librarySpace.name}</span>
-                )}
-              </span>
             ) : (
               <span className={screen === "home" ? "breadcrumb-home" : undefined}>
                 {
@@ -6180,21 +5479,6 @@ export default function WorkspaceApp({
                     />
                   )}
                   <PageCover page={data.page} onChange={editable ? () => setCoverPicker(true) : undefined} />
-                  {/* A page of a library (#329): its book and the next page to read. */}
-                  {pageLibrary && <BookNav space={pageLibrary} pages={activePages} pageId={data.page.id} />}
-                  {data.journalDay && !data.locked && (
-                    // A day page: previous and next entry, today, a month picker (#49).
-                    <JournalDayNav
-                      date={data.journalDay.date}
-                      today={localDay()}
-                      days={(treeIndex.get(data.journalDay.journalId) || []).filter((p) => p.journal_date)}
-                      onOpen={(id) => void openPage(id)}
-                      onToday={() => void openJournalToday(data.journalDay!.journalId)}
-                      onCreate={editable && canCreate ? (date) => void openJournalDate(data.journalDay!.journalId, date) : undefined}
-                    />
-                  )}
-                  {/* "Seitensymbol" (#214, app/page-icon-inline.css): the large
-                      icon above the title, or small on the title's first line. */}
                   <PageHeader
                     page={data.page}
                     readOnly={!editable || !!data.draft}
@@ -6202,17 +5486,6 @@ export default function WorkspaceApp({
                     onIcon={editable && !data.draft ? () => setIconPicker(true) : undefined}
                     onAddCover={editable && !data.encrypted && !data.draft && !data.offlineNew ? () => setCoverPicker(true) : undefined}
                     onTitle={(title) => void act({ action: "page.update", pageId, patch: { title } })}
-                    title={
-                      data.encrypted?.encryptTitles ? (
-                        <EncryptedTitleInput
-                          page={data.page}
-                          title={titledPages.find((p) => p.id === data.page.id)?.title ?? ""}
-                          editable={editable}
-                          onSave={(cipher) => act({ action: "e2ee.title", pageId: data.page.id, cipher })}
-                          onError={(message) => notifyError(new Error(message))}
-                        />
-                      ) : undefined
-                    }
                   />
                   {data.offlineNew ? (
                     localOpen && (
@@ -6299,65 +5572,12 @@ export default function WorkspaceApp({
                         onRecordView={setRecordView}
                       />
                     </>
-                  ) : data.locked ? (
-                    <JournalLockScreen
-                      journalId={data.locked.journalId}
-                      canReset={!!data.locked.canReset}
-                      onUnlocked={refresh}
-                    />
-                  ) : data.page.kind === "journal" && data.journal ? (
-                    <JournalView
-                      pageId={data.page.id}
-                      workspaceId={data.page.workspace_id}
-                      spaceId={data.page.space_id}
-                      days={data.journal.days}
-                      settings={data.journal.settings}
-                      editable={editable}
-                      onOpen={(id) => void openPage(id)}
-                      onCreateDay={canCreate ? (date) => void openJournalDate(data.page.id, date) : undefined}
-                      onRoll={rollJournal}
-                      onToday={() => void openJournalToday(data.page.id)}
-                      revealDays={revealJournalDays === data.page.id}
-                      onRevealed={() => setRevealJournalDays(null)}
-                      onChanged={refresh}
-                      onError={notifyError}
-                    />
-                  ) : data.page.kind === "dashboard" && data.dashboard ? (
-                    <DashboardView key={data.page.id} pageId={data.page.id} dashboard={data.dashboard} editable={editable} userId={boot.user.id} members={boot.members} pages={activePages} onRefresh={refresh} onError={notifyError} />
                   ) : (
-                    <>
-                    {data.journalDay && (
-                      <JournalDayBar
-                        key={data.page.id}
-                        pageId={data.page.id}
-                        ensure={data.draft ? () => ensureDraftDay(data) : undefined}
-                        trackers={data.journalDay.trackers}
-                        entry={data.journalDay.entry}
-                        options={data.journalDay.options}
-                        editable={editable}
-                        onError={notifyError}
-                      />
-                    )}
-                    {data.encrypted ? (
-                      <EncryptedPage
-                        key={data.page.id}
-                        userId={boot.user.id}
-                        page={data.page}
-                        spaceId={data.encrypted.spaceId}
-                        title={titledPages.find((p) => p.id === data.page.id)?.title ?? data.page.title}
-                        editable={editable}
-                        onStatus={setStatus}
-                        onError={(message) => notifyError(new Error(message))}
-                      />
-                    ) : (
                     <DocumentEditor
                       key={`${data.page.id}-${data.generation}-${epoch}`}
                       draft={
                         openedLocal.current.has(data.page.id)
                           ? {
-                              // Made offline (#370): created by the offline
-                              // queue; until then the editor keeps the text
-                              // here as for a server away.
                               ensure: async () => {
                                 if (isPendingPage(data.page.id)) {
                                   sendPendingNow();
@@ -6366,19 +5586,7 @@ export default function WorkspaceApp({
                                 return true;
                               },
                             }
-                          : data.draft?.local
-                          ? {
-                              // The day opens in its place once created; until
-                              // then the editor waits as for a server away.
-                              ensure: async () => {
-                                if (await flushOfflineDay(data.page.id)) return false;
-                                throw new TypeError("Offline draft not created yet");
-                              },
-                              journal: true,
-                            }
-                          : data.draft
-                            ? { ensure: () => ensureDraftDay(data), journal: true }
-                            : undefined
+                          : undefined
                       }
                       generation={data.generation}
                       pageId={data.page.id}
@@ -6391,14 +5599,7 @@ export default function WorkspaceApp({
                       editable={editable}
                       onStatus={setStatus}
                       onError={notifyError}
-                      onHtml={
-                        data.draft?.local
-                          ? (value: string) => {
-                              setHtml(value);
-                              keepOfflineText(data.page.id, value);
-                            }
-                          : setHtml
-                      }
+                      onHtml={setHtml}
                       transcription={!!boot.instance?.transcription}
                       source={sourceOpen}
                       sourceNotice={
@@ -6417,14 +5618,8 @@ export default function WorkspaceApp({
                             : undefined
                       }
                     />
-                    )}
-                    {data.journalDay && data.journalDay.options?.completed !== false && (
-                      <JournalCompleted key={`completed-${data.page.id}`} pageId={data.page.id} journalId={data.journalDay.journalId} />
-                    )}
-                    </>
                   )}
                   </ViewBoundary>
-                  {pageLibrary && !data.draft && !recordFull && <BookNext space={pageLibrary} pages={activePages} pageId={data.page.id} />}
                   {!data.draft && !recordFull && (<>
                   {/* While a record of this database is open its own panels show; the page's wait until it closes (no requests for what the dialog covers). */}
                   {!recordView && !data.offlineNew && !(data.page.kind === "database" && typeof location !== "undefined" && parsePageLocation(location.hash)?.rowId) && (
@@ -6515,54 +5710,6 @@ export default function WorkspaceApp({
               onUpload={canCreate ? () => setFileUploadDialog(true) : undefined}
             />
           )}
-          {screen === "library" && !libraryPlace && (
-            <LibraryHome
-              spaces={boot.spaces}
-              pages={activePages}
-              userId={boot.user.id}
-              workspaceId={boot.workspace.id}
-              visits={boot.recentVisits || []}
-              clock={clock}
-              manageable={manageableSpaces}
-              workspaceOwner={boot.workspace.role === "owner"}
-              onManageShelf={(space) => setSpaceManager({ space })}
-            />
-          )}
-          {screen === "library" &&
-            libraryPlace &&
-            (librarySpace ? (
-              <LibraryView
-                space={librarySpace}
-                pages={activePages}
-                bookId={libraryPlace?.bookId ?? null}
-                chapterId={libraryPlace?.chapterId ?? null}
-                workspaceId={boot.workspace.id}
-                visits={boot.recentVisits || []}
-                clock={clock}
-                canEdit={canCreate}
-                onCreate={(parentId, title) => createLibraryPage(librarySpace.id, parentId, title)}
-                onRename={(pageId, title) => act({ action: "page.update", pageId, patch: { title } })}
-                userId={boot.user.id}
-                manage={manageableSpaces.has(librarySpace.id)}
-                workspaceOwner={boot.workspace.role === "owner"}
-                onManageShelf={() => setSpaceManager({ space: librarySpace })}
-                onShareBook={(id) =>
-                  void openPage(id, { pageId: id, edit: true }).then(() => setShare(true), () => {})
-                }
-              />
-            ) : (
-              <div className="loading-content">{t("Bibliothek nicht verfügbar.", "Library not available.")}</div>
-            ))}
-          {screen === "collection" && collectionId && (
-            <CollectionView
-              boot={boot}
-              collectionId={collectionId}
-              onOpen={(id) => void openPage(id)}
-              onEdit={(c) => setCollectionDraft(c)}
-              onDuplicate={(c) => void duplicateCollection(c)}
-              onDelete={(c) => void deleteCollection(c)}
-            />
-          )}
           {screen === "tags" && (
             <TagView
               boot={boot}
@@ -6577,18 +5724,6 @@ export default function WorkspaceApp({
               currentId={pageId}
               onOpen={(id, rowId) => (rowId ? (location.hash = pageLocationHash({ pageId: id, rowId })) : void openPage(id))}
               onError={notifyError}
-            />
-          )}
-          {screen === "tasks" && (
-            <MyTasks
-              workspaceId={boot.workspace.id}
-              workspaces={boot.workspaces}
-              onOpen={(pageId, rowId) => {
-                location.hash = rowId ? `page=${pageId}&row=${rowId}` : `page=${pageId}`;
-              }}
-              onError={notifyError}
-              onChanged={() => void refresh()}
-              onSeen={markTasksSeen}
             />
           )}
           {screen === "drive" && (
@@ -6771,31 +5906,7 @@ export default function WorkspaceApp({
       </main>
       {/* The docked side panel's place (components/side-panel.tsx). */}
       <div id="side-dock-root" className="side-dock-root" />
-      <AppPromo paused={onboarding} />
-      {/* Offline use on a device the introduction did not run on (#295):
-          for people who went through the introduction (it asks there), once
-          per device, not while it is open. */}
-      {!onboarding && boot.gettingStarted && (
-        <OfflineOfferPrompt userId={boot.user.id} workspaceId={boot.workspace.id} guest={!!boot.workspace.guest} demo={!!boot.user.demo} />
-      )}
-      {onboarding && (
-        <Onboarding
-          boot={boot}
-          theme={theme}
-          chooseTheme={chooseTheme}
-          mutate={(b) => mutate({ workspaceId: boot.workspace.id, ...b })}
-          refresh={refresh}
-          initialStep={onboardingStep}
-          onOpenPage={(pageId) => void openPage(pageId)}
-          onOpenHash={(hash) => {
-            location.hash = hash;
-          }}
-          onClose={() => {
-            setOnboarding(false);
-            setOnboardingStep(undefined);
-          }}
-        />
-      )}
+      <AppPromo paused={false} />
       {/* "Drucken / PDF" with options and presets (#215). */}
       <PrintDialogHost
         settings={boot.print}
@@ -6803,12 +5914,6 @@ export default function WorkspaceApp({
         workspaceId={boot.workspace.id}
         owner={boot.workspace.role === "owner" && !boot.workspace.guest}
         command={(body) => api("/api/command", body)}
-      />
-      {/* "Neu in Flowplan" (#223): once after an update, and on request. */}
-      <WhatsNew
-        notes={boot.updateNotes}
-        paused={onboarding}
-        onSeen={() => api("/api/command", { action: "profile.updateNotes", seen: true })}
       />
       <FindInPage open={find.open} focusKey={find.key} onClose={() => setFind((f) => ({ ...f, open: false }))} />
       <KeyboardShortcuts
@@ -7101,17 +6206,13 @@ export default function WorkspaceApp({
           }
           // A failure shows inside this dialog, with "Retry" submitting again.
           const form = e.currentTarget;
-          // Encrypted titles: the page starts with the placeholder, then
-          // gets its title encrypted in the browser.
-          const titleEncrypted = !!(boot.spaces.find((s) => s.id === spaceId) as { encrypt_titles?: number } | undefined)?.encrypt_titles;
-          if (titleEncrypted && !e2eeState.unlocked) return setE2eeDialog("unlock");
           const result = await act({
             action: "page.create",
             workspaceId: boot.workspace.id,
             spaceId,
             parentId: parent,
             ...(parent && parentRow ? { parentRowId: parentRow } : {}),
-            title: titleEncrypted ? ENCRYPTED_TITLE : newTitle.trim() || savedTemplate?.name || (starterTemplate && catalogFor(LOCALE_TAG === "de-DE" ? "de" : "en")[starterTemplate]?.name) || t("Ohne Titel", "Untitled"),
+            title: newTitle.trim() || savedTemplate?.name || (starterTemplate && catalogFor(LOCALE_TAG === "de-DE" ? "de" : "en")[starterTemplate]?.name) || t("Ohne Titel", "Untitled"),
             kind: newKind,
             // A workflow's schedule and "today" in the creator's time zone,
             // as the {{Heute}} of a page template (#653).
@@ -7130,13 +6231,6 @@ export default function WorkspaceApp({
                 : databaseChoicePayload(databaseChoice)
               : {}),
           }, () => form.requestSubmit());
-          if (result?.id && titleEncrypted && newTitle.trim())
-            try {
-              await openSpace(spaceId);
-              await act({ action: "e2ee.title", pageId: String(result.id), cipher: await encryptTitle(spaceId, String(result.id), newTitle.trim()) });
-            } catch (error) {
-              notifyError(error);
-            }
           if (result?.id) {
             setNotebookPdf(null);
             if (newKind === "database" && !starterTemplate && !savedTemplate && !aiCreate) rememberDatabaseKind(databaseChoice);
@@ -7337,23 +6431,6 @@ export default function WorkspaceApp({
           }
         />
       )}
-      <E2eeSetupDialog open={e2eeDialog === "setup"} onClose={() => setE2eeDialog(null)} />
-      <E2eeUnlockDialog open={e2eeDialog === "unlock"} onClose={() => setE2eeDialog(null)} />
-      {collectionDraft && (
-        <CollectionEditor
-          boot={boot}
-          draft={collectionDraft}
-          act={act}
-          onClose={() => setCollectionDraft(null)}
-          onSaved={(id) => {
-            setCollectionDraft(null);
-            openCollection(id);
-          }}
-        />
-      )}
-      {spaceKeys && (
-        <EncryptedSpaceMembers spaceId={spaceKeys} userId={boot.user.id} open onClose={() => setSpaceKeys(null)} onChanged={() => void refresh()} />
-      )}
       <Modal
         open={newWorkspace}
         onClose={() => setNewWorkspace(false)}
@@ -7399,29 +6476,6 @@ export default function WorkspaceApp({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (encryptedSpace) {
-              // Keys first: set up or unlock, then the space key is made here.
-              const identity = await loadIdentity(boot.user.id).catch(() => undefined);
-              if (identity === undefined) return;
-              if (!identity) return setE2eeDialog("setup");
-              if (!e2eeState.unlocked) return setE2eeDialog("unlock");
-              try {
-                const id = await createEncryptedSpace({
-                  workspaceId: boot.workspace.id,
-                  name: spaceName,
-                  icon: spaceIcon,
-                  iconColor: spaceColor,
-                  encryptTitles,
-                });
-                setNewSpace(false);
-                setEncryptedSpace(false);
-                await refresh();
-                void openSpace(id).catch(() => null);
-              } catch (error) {
-                notifyError(error);
-              }
-              return;
-            }
             const r = await act({
               action: "space.create",
               workspaceId: boot.workspace.id,
@@ -7458,38 +6512,6 @@ export default function WorkspaceApp({
             />
             {t("Privater Bereich", "Private space")}
           </label>
-          <p className="muted">
-            {t("Private Bereiche sind nur für dich und ausdrücklich berechtigte Mitglieder sichtbar.", "Private spaces are only visible to you and members with explicit access.")}
-          </p>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              name="encrypted-space"
-              checked={encryptedSpace}
-              onChange={(e) => setEncryptedSpace(e.target.checked)}
-            />
-            <LockKey size={14} /> {t("Verschlüsselter Bereich", "Encrypted space")}
-          </label>
-          {encryptedSpace && (
-            <div className="e2ee-create-note">
-              <label className="checkbox-label">
-                <input type="checkbox" checked={encryptTitles} onChange={(e) => setEncryptTitles(e.target.checked)} />
-                {t("Titel verschlüsseln", "Encrypt titles")}
-              </label>
-              <p className="muted">
-                {t(
-                  "Ende-zu-Ende-verschlüsselt: Inhalte, Dateien und auf Wunsch Titel werden im Browser verschlüsselt; der Server und Sicherungen enthalten nur Chiffretext. Sichtbar bleiben Seitenstruktur, Größen, Zeitpunkte und Mitglieder. Nur Dokumente – keine Datenbanken, Kommentare, Suche, KI, Freigabelinks oder Veröffentlichung.",
-                  "End-to-end encrypted: content, files and optionally titles are encrypted in the browser; the server and backups hold only ciphertext. Page structure, sizes, times and members stay visible. Documents only – no databases, comments, search, AI, share links or publishing.",
-                )}
-              </p>
-              <p className="e2ee-warning">
-                {t(
-                  "Wer Passphrase und Wiederherstellungsschlüssel verliert, verliert den Zugang zu den Daten. Niemand kann sie wiederherstellen.",
-                  "Whoever loses passphrase and recovery key loses access to the data. Nobody can restore it.",
-                )}
-              </p>
-            </div>
-          )}
           <div className="modal-actions">
             <button type="button" className="button" onClick={() => setNewSpace(false)}>
               {t("Abbrechen", "Cancel")}

@@ -13,9 +13,8 @@ import { BATCH_MS, importRun } from "./batches";
 import { HttpError } from "../auth";
 import { isGuest, memberRole, pageRole, requireMember, spaceRole } from "../permissions";
 import { createPage } from "../seed";
-import { journalDayTitle } from "../journal";
-import { journalLocked } from "../journal-extras";
 import { isEncryptedPage } from "../e2ee-server";
+import { journalLocked } from "../journal-extras";
 import { appendHtmlToPage } from "../mcp";
 import { cleanHtml, cleanHtmlState, htmlState } from "../document-server";
 import { withToggleIds } from "../block-ids";
@@ -451,7 +450,7 @@ export async function writeImport(
             // A day lives in its journal's space.
             day = existing
               ? { id: existing.id, existing: true }
-              : { id: await createPage(workspaceId, journal.spaceId, user.id, await journalDayTitle(journal.id, page.journalDate), "document", journal.id), existing: false };
+              : { id: await createPage(workspaceId, journal.spaceId, user.id, page.journalDate || page.title || "Day", "document", journal.id), existing: false };
             if (!existing) {
               batches.page(day.id);
               await run("UPDATE pages SET journal_date=?,icon='day',position=? WHERE id=?", page.journalDate, -Number(page.journalDate.replaceAll("-", "")), day.id);

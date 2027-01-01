@@ -1,24 +1,8 @@
 "use client";
-// The dialogs of a database's "…" menu (components/database-tools.tsx):
-// automations, status rules, the time report and the Git connection. They
-// load with the first one opened, not with every database.
-import { TimeReport } from "./time-report";
-import { useT } from "./i18n";
-import { Modal } from "./ui";
 import type { Database, Page, User } from "@/lib/types";
 import type { ToolPanel } from "./database-tools";
 
-export default function DatabaseToolPanels({
-  panel,
-  setPanel,
-  page,
-  database,
-  members,
-  editable,
-  act,
-  templates,
-  databases,
-}: {
+export default function DatabaseToolPanels(_props: {
   panel: ToolPanel | null;
   setPanel: (panel: ToolPanel | null) => void;
   page: Page;
@@ -29,14 +13,5 @@ export default function DatabaseToolPanels({
   templates?: { id: string; name: string; is_default?: number }[];
   databases?: { id: string; title: string }[];
 }) {
-  const t = useT();
-  const settings = database.settings || {};
-  const save = async (patch: Record<string, unknown>) => !!(await act({ action: "database.settings", settings: patch }));
-  return (
-    <>
-      <Modal open={panel === "time"} onClose={() => setPanel(null)} title={t(`Zeiten · ${page.title}`, `Time · ${page.title}`)} wide>
-        {panel === "time" && <TimeReport pageId={page.id} workspaceId={page.workspace_id} title={page.title} />}
-      </Modal>
-    </>
-  );
+  return null;
 }

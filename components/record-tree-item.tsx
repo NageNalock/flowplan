@@ -8,7 +8,14 @@ import { CaretRight, Plus } from "@phosphor-icons/react";
 import { useT } from "./i18n";
 import { Collapse } from "./motion";
 import { PageIcon, SIDEBAR_EMOJI } from "./ui";
-import type { TreeKeyItem } from "./journal-nav";
+
+export type TreeKeyItem = {
+  children: boolean;
+  closed: boolean;
+  parentTree: string;
+  fold: (closed: boolean) => void;
+  activate: () => void;
+};
 
 export function RecordTreeItem({
   id,

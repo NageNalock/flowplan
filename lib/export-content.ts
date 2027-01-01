@@ -26,7 +26,6 @@ import { fileUrls } from "./file-cells";
 import { cleanHtml, escaped, htmlJson } from "./document-server";
 import { documentSchema } from "./document-schema";
 import { ct } from "./content-locale";
-import { dashboardSummary } from "./dashboard";
 import { markdownToHtml } from "./markdown-import";
 import type { Identity, Page, Row, Field, Space } from "./types";
 import { filterAsync, mapAsync } from "./each-async";
@@ -239,18 +238,7 @@ async function collect(user: Identity, options: ExportSelection): Promise<Collec
   const pages = await mapAsync(selected, async ({ page, depth }): Promise<ExportPage> => {
     const cover = page.cover.startsWith("/api/files/") && await fileInfo(page.cover) ? page.cover : null;
     if (page.kind === "whiteboard") return { page, depth, title: page.title, html: "", svg: await boardSvg(page.id), cover };
-    if (page.kind === "dashboard")
-      return {
-        page,
-        depth,
-        title: page.title,
-        html: (await dashboardSummary(user, page))
-          .map((t) => `<h2>${escaped(t.title)}</h2>` + (t.text ? markdownToHtml(t.text) : `<p><em>${escaped(t.source ? `${t.kind} · ${t.source}` : t.kind)}</em></p>`))
-          .join(""),
-        svg: null,
-        cover,
-      };
-    if (page.kind === "notebook") return { page, depth, title: page.title, html: "", svg: null, cover };
+    if (page.kind === "dashboard" || page.kind === "notebook") return { page, depth, title: page.title, html: "", svg: null, cover };
     if (page.kind === "document" || page.kind === "journal" || page.kind === "workflow")
       return { page, depth, title: page.title, html: (await one<{ html: string }>("SELECT html FROM documents WHERE page_id=?", page.id))?.html || "", svg: null, cover };
     // A database: its records as a table, then every record's document.

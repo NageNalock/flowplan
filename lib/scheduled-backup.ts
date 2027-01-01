@@ -19,7 +19,6 @@ import { lastMarkdownExport, runMarkdownExports } from "./scheduled-markdown-exp
 import { encryptionEnabled } from "./encryption";
 import { backupName, beyondKeep, copyPath, databaseCopy } from "./backup-copy";
 import { DELETED_UPLOADS, oldestBackup, parseDeleted, purgeable } from "./deleted-uploads";
-import { sendToSftp, sftpBackupActive, sftpBackupStatus } from "./sftp-backup";
 import { firstAccount } from "./local-auth";
 import { leaderDuty } from "./cluster/leader";
 import { workersPaused } from "./instance-read-only";
@@ -122,7 +121,7 @@ export async function runScheduledBackup(now = Date.now()): Promise<BackupRun> {
       const response = await bucketFetch(`backups/${name}`, {
         method: "PUT",
         body: new Uint8Array(readFileSync(copy)),
-        headers: { "Content-Type": encrypted || made.format === "pg_dump" ? "application/octet-stream" : "application/vnd.sqlite3" },
+        headers: { "Content-Type": encrypted ? "application/octet-stream" : "application/vnd.sqlite3" },
       });
       if (!response.ok) throw new Error(`Hochladen: HTTP ${response.status}`);
       const prefix = config.prefix ? `${config.prefix}/` : "";
@@ -137,9 +136,7 @@ export async function runScheduledBackup(now = Date.now()): Promise<BackupRun> {
     } else {
       const folder = resolve(dataDir(), "backups");
       mkdirSync(folder, { recursive: true });
-      // A copy, not a move, when the SFTP target below still sends this one.
-      // A move that also works onto a mounted share (#161).
-      ((await sftpBackupActive()) ? copyFileSync : moveFile)(copy, resolve(folder, name));
+      moveFile(copy, resolve(folder, name));
       for (const file of beyondKeep(readdirSync(folder).filter((f) => BACKUP_NAME.test(f)), keep)) rmSync(resolve(folder, file));
       result = { at: now, target: "local", name, bytes, error: null };
     }
@@ -148,9 +145,6 @@ export async function runScheduledBackup(now = Date.now()): Promise<BackupRun> {
   }
   try {
     await remember(result);
-    // The same copy also goes to the SFTP server when one is set up; its
-    // outcome is recorded on its own (lib/sftp-backup.ts).
-    if (made && existsSync(copy) && await sftpBackupActive()) await sendToSftp(made, now);
   } finally {
     if (existsSync(copy)) rmSync(copy);
   }
@@ -172,8 +166,7 @@ export async function scheduledBackupStatus() {
     keep: settings.backupKeep ?? 14,
     target: storageConfig() ? ("s3" as const) : ("local" as const),
     last: await lastRun(),
-    // The additional SFTP target (lib/sftp-backup.ts).
-    sftp: await sftpBackupStatus(),
+    sftp: null,
   };
 }
 

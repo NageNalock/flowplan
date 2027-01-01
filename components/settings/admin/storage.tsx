@@ -16,8 +16,6 @@ import { useAdminData, type AdminData } from "../admin-context";
 import { AdminLoading } from "../shell";
 import { AdminStatus, FixLink, InstanceNumber, InstanceSwitch, useDocs, type StatusItem } from "./parts";
 import { ago } from "./format";
-import { InstanceMove } from "./instance-move";
-import { SftpBackup } from "./sftp-backup";
 import { InstanceStorageChart } from "../previews";
 
 export default function StorageSection() {
@@ -95,7 +93,6 @@ export default function StorageSection() {
         accounts={(data.userUsage || []).map((u) => ({ name: data.users.find((x) => x.id === u.id)?.name || "–", bytes: u.bytes }))}
       />
       <Backups data={data} storage={storage} onChange={load} />
-      <SftpBackup onError={onError} />
       <StorageUsage storage={storage} />
       {s3?.enabled && s3.cache && (
         <SettingGroup id="upload-cache" title={t("Datei-Cache", "File cache")}>
@@ -121,7 +118,6 @@ export default function StorageSection() {
       )}
       <InstanceBackup />
       {storage.data && <StorageCounts data={storage.data} />}
-      <InstanceMove onChange={load} onError={onError} />
       <Restore pending={data.restorePending} onChange={load} onError={onError} />
     </>
   );

@@ -40,7 +40,6 @@ import { all, one, run, sql } from "./db";
 import { currentKeyId, fileIsEncrypted, OVERHEAD, seal, sealer, unsealFile } from "./encryption";
 import { DELETED_UPLOADS, deletedName } from "./deleted-uploads";
 import { clusterMode } from "./cluster/config";
-import { channelName, listen } from "./cluster/pg-session";
 import { onShutdownTask, SHUTDOWN_PHASE } from "./cluster/runtime";
 import { instanceSettings } from "./instance-settings";
 
@@ -166,29 +165,21 @@ const QUEUE_CHANNEL = "flowplan_storage";
 // database). The queue tables are in the migrations.
 export async function setupStorage(d?: DatabaseSync) {
   const config = storageConfig();
-  const postgres = sql.name === "postgres";
   if (!config) {
     if (process.env.S3_LOCAL_CACHE?.trim())
       console.log("Dateispeicher: S3_LOCAL_CACHE wird ignoriert – ohne S3_BUCKET bleiben alle Dateien lokal.");
     if (d)
       d.exec(`DROP TRIGGER IF EXISTS storage_file_insert;
-        DROP TRIGGER IF EXISTS storage_file_delete;`); // sqlite-only
-    else if (postgres) {
-      await run("DROP TRIGGER IF EXISTS storage_file_insert ON files");
-      await run("DROP TRIGGER IF EXISTS storage_file_delete ON files");
-    }
+        DROP TRIGGER IF EXISTS storage_file_delete;`);
     await run("DELETE FROM storage_queue");
     await run("DELETE FROM storage_sealed");
     return;
   }
   if (d) {
-    // A trigger cannot wait for the commit; the kick runs after the current
-    // synchronous transaction has finished.
     d.function("storage_kick", () => {
       setImmediate(kickStorage);
       return null;
     });
-    // sqlite-only
     d.exec(`CREATE TRIGGER IF NOT EXISTS storage_file_insert AFTER INSERT ON files BEGIN
         INSERT INTO storage_queue(key,op) VALUES(NEW.id,'put') ON CONFLICT(key) DO UPDATE SET op='put',attempts=0,next_at=0;
         SELECT storage_kick();
@@ -197,14 +188,10 @@ export async function setupStorage(d?: DatabaseSync) {
         INSERT INTO storage_queue(key,op) VALUES(OLD.id,'delete') ON CONFLICT(key) DO UPDATE SET op='delete',attempts=0,next_at=0;
         SELECT storage_kick();
       END;`);
-  } else if (postgres) await ensureStorageTriggers();
+  }
   const marker = resolve(process.env.FLOWPLAN_DATA_DIR || "./data", "storage-resync");
   const previous = (await one<{ value: string }>("SELECT value FROM storage_state WHERE name='target'"))?.value;
-  // First use of this bucket, or local files replaced by an instance
-  // restore: every file is uploaded again.
   if (previous !== target(config) || existsSync(marker)) {
-    // With a cache, files removed locally exist only in the old place: they
-    // cannot be uploaded from here (the queue gives up on them).
     if (previous && localCacheMode()) {
       const missing = (await all<{ id: string }>("SELECT id FROM files")).filter((f) => validKey(String(f.id)) && !existsSync(localPath(String(f.id)))).length;
       if (missing)
@@ -216,23 +203,8 @@ export async function setupStorage(d?: DatabaseSync) {
     rmSync(marker, { force: true });
   }
   const current = (state.flowplanStorage = { draining: false, again: false } as NonNullable<typeof state.flowplanStorage>);
-  // Retries and files written outside a transaction; on PostgreSQL also
-  // what a lost LISTEN connection missed (it used to poll every 0.5 s).
   current.timer = setInterval(kickStorage, 15_000);
   current.timer.unref?.();
-  if (postgres)
-    void listen(channelName(QUEUE_CHANNEL), (payload) => {
-      // In cluster mode only the instance that wrote the file can upload
-      // it: the others leave a "put" to it (a deletion anyone can do).
-      const [op, key] = [payload.slice(0, payload.indexOf(":")), payload.slice(payload.indexOf(":") + 1)];
-      if (clusterMode() && op === "put" && !(validKey(key) && existsSync(localPath(key)))) return;
-      kickStorage();
-    })
-      .then((unlisten) => {
-        if (state.flowplanStorage === current) current.unlisten = unlisten;
-        else unlisten();
-      })
-      .catch((error) => console.error("Dateispeicher: LISTEN fehlgeschlagen, nur die Abfrage alle 15 s", (error as Error).message));
   setImmediate(kickStorage);
   // In cluster mode and with S3_LOCAL_CACHE the local folder is a cache of
   // the bucket: files come when a request needs them (ensureLocal), not all
@@ -256,27 +228,7 @@ export async function setupStorage(d?: DatabaseSync) {
 // The queue's trigger on PostgreSQL (with a bucket configured): at the
 // opening, and again after a pg_dump restore, which makes the schema anew
 // (lib/cluster/duties.ts; outside cluster mode the opening follows it).
-export async function ensureStorageTriggers() {
-  if (!storageConfig() || sql.name !== "postgres") return;
-  // The same queue; the trigger cannot call this process, so it sends a
-  // NOTIFY (delivered at the commit) to every instance listening on the
-  // queue's channel, with the file's key: an instance that has the file
-  // uploads it right away. A slow poll catches what a lost connection
-  // missed.
-  await run(`CREATE OR REPLACE FUNCTION storage_queue_file() RETURNS trigger LANGUAGE plpgsql AS $fn$
-    BEGIN
-      IF TG_OP='DELETE' THEN
-        INSERT INTO storage_queue(key,op) VALUES(OLD.id,'delete') ON CONFLICT(key) DO UPDATE SET op='delete',attempts=0,next_at=0;
-        PERFORM pg_notify('${QUEUE_CHANNEL}_' || current_schema(), 'delete:' || OLD.id);
-      ELSE
-        INSERT INTO storage_queue(key,op) VALUES(NEW.id,'put') ON CONFLICT(key) DO UPDATE SET op='put',attempts=0,next_at=0;
-        PERFORM pg_notify('${QUEUE_CHANNEL}_' || current_schema(), 'put:' || NEW.id);
-      END IF;
-      RETURN NULL;
-    END $fn$`);
-  await run("CREATE OR REPLACE TRIGGER storage_file_insert AFTER INSERT ON files FOR EACH ROW EXECUTE FUNCTION storage_queue_file()");
-  await run("CREATE OR REPLACE TRIGGER storage_file_delete AFTER DELETE ON files FOR EACH ROW EXECUTE FUNCTION storage_queue_file()");
-}
+export async function ensureStorageTriggers() {}
 
 // The database is closed and opened again (lib/db.ts, reopenDatabase).
 export function stopStorage() {

@@ -32,8 +32,6 @@ import { markdownToHtml } from "./markdown-import";
 import { cleanHtml, htmlState, htmlJson, jsonHtml } from "./document-server";
 import { rewriteSchema } from "./document-rewrite";
 import { searchWorkspace, MARK_START, MARK_END, SEARCH_LIMIT } from "./search-index";
-import { libraryOverview, searchLibrary, spaceLibrary } from "./library-server";
-import { listCollections, runCollection } from "./collections";
 import { extractTasks, myTasks, taskKey } from "./doc-tasks";
 import { lockedPageIds, requireUnlocked } from "./journal-extras";
 import { validateCellPatch } from "./database-operations";
@@ -420,34 +418,6 @@ async function search(user: Identity, args: { workspaceId: string; query: string
     })),
     ...(args.limit !== undefined ? { nextOffset: end < found.length ? end : null, truncated: end < found.length || found.length >= SEARCH_LIMIT } : {}),
   };
-}
-// Collections (#86): saved queries, run with the person's own rights.
-async function collections(user: Identity, args: { workspaceId: string }) {
-  await requireMember(user, args.workspaceId);
-  return { collections: await listCollections(user, args.workspaceId) };
-}
-async function collectionResults(user: Identity, args: { collectionId: string; timeZone?: string; offset?: number }) {
-  const result = await runCollection(user, args.collectionId, { timeZone: args.timeZone, offset: args.offset });
-  return {
-    collection: result.collection,
-    total: result.total,
-    offset: result.offset,
-    truncated: result.truncated,
-    nextOffset: result.nextOffset,
-    encryptedLeftOut: result.encryptedLeftOut,
-    results: result.items.map((i) => ({ ...i, url: i.rowId ? `${pageLink(i.pageId)}&row=${i.rowId}` : pageLink(i.pageId) })),
-  };
-}
-type CollectionArgs = { workspaceId?: string; collectionId?: string; name?: string; query?: string; icon?: string; shared?: boolean };
-async function saveCollection(user: Identity, args: CollectionArgs) {
-  if (args.collectionId) {
-    const { workspaceId: _ignored, ...rest } = args;
-    return await command(user, { action: "collection.update", ...rest });
-  }
-  return await command(user, { action: "collection.create", ...args });
-}
-async function removeCollection(user: Identity, args: { collectionId: string }) {
-  return await command(user, { action: "collection.delete", collectionId: args.collectionId });
 }
 async function tasks(user: Identity, args: { workspaceId?: string; includeDone?: boolean }) {
   const ids = args.workspaceId
@@ -1009,32 +979,6 @@ const tools: Tool[] = [
     run: listPages as Tool["run"],
   },
   {
-    name: "get_library",
-    title: "Library and books",
-    description:
-      "With spaceId: that space as a library – its top-level pages as books (with the number of pages and the latest change), their sub-pages as chapters and the chapters' sub-pages, in the order of the page tree. With workspaceId instead: the workspace's library – every space shown as a library (list_workspaces: library: true) is a shelf with its books, split into your own private shelves (personal) and shared ones, plus continueReading (the page you visited last per book). Only pages you can read; who sees a shelf or book follows the space's access and the page's sharing.",
-    input: z
-      .object({ spaceId: id("Space ID from list_workspaces").optional(), workspaceId: id("Workspace ID: all shelves of its library").optional() })
-      .refine((a) => !!a.spaceId || !!a.workspaceId, { message: "spaceId or workspaceId is required" }),
-    write: false,
-    thirdParty: true,
-    run: (async (user: Identity, args: { spaceId?: string; workspaceId?: string }) =>
-      args.spaceId ? await spaceLibrary(user, args.spaceId) : await libraryOverview(user, args.workspaceId!)) as Tool["run"],
-  },
-  {
-    name: "search_library",
-    title: "Search the library",
-    description:
-      "Searches all shelves of a workspace's library (spaces shown as a library) and groups the hits by level: shelves (space names), books and chapters (titles of top-level pages and their sub-pages) and pages (titles further down, then text, records, comments and files with a snippet). Each hit has its path from the shelf down. Same query language and permissions as search; journal days are left out.",
-    input: z.object({
-      workspaceId: id("Workspace ID"),
-      query: z.string().min(1).max(500).describe("Search words and filters"),
-    }),
-    write: false,
-    thirdParty: true,
-    run: (async (user: Identity, args: { workspaceId: string; query: string }) => await searchLibrary(user, args.workspaceId, args.query)) as Tool["run"],
-  },
-  {
     name: "search",
     title: "Search",
     description:
@@ -1048,53 +992,6 @@ const tools: Tool[] = [
     write: false,
     thirdParty: true,
     run: search as Tool["run"],
-  },
-  {
-    name: "list_collections",
-    title: "List collections",
-    description:
-      "The saved collections of a workspace (own ones and those shared with the workspace) with their query in the search language: words, #tag, -#tag, Property:value, OR, NOT, parentheses, created_by:, updated_by:, created:/updated: (-7d, this-week, 2026-03 …), type:, in:, title:.",
-    input: z.object({ workspaceId: id("Workspace ID") }),
-    write: false,
-    run: collections as Tool["run"],
-  },
-  {
-    name: "run_collection",
-    title: "Run a collection",
-    description:
-      "The pages and database records that match a collection now, as this person may read them (latest change first, 500 at a time; when truncated, call again with offset = nextOffset for the next ones).",
-    input: z.object({
-      collectionId: id("Collection ID from list_collections"),
-      timeZone: z.string().max(100).optional().describe("IANA time zone for relative dates (default UTC)"),
-      offset: z.number().int().min(0).optional().describe("Skip this many results (nextOffset of the previous call)"),
-    }),
-    write: false,
-    thirdParty: true,
-    run: collectionResults as Tool["run"],
-  },
-  {
-    name: "save_collection",
-    title: "Create or change a collection",
-    description:
-      "Without collectionId: a new collection in the workspace (private unless shared). With collectionId: changes its name, query, icon or sharing (its creator; workspace owners for shared ones).",
-    input: z.object({
-      workspaceId: id("Workspace ID (for a new collection)").optional(),
-      collectionId: id("Collection ID to change").optional(),
-      name: z.string().trim().min(1).max(120).optional(),
-      query: z.string().trim().min(1).max(1000).optional().describe("e.g. created_by:me #project -#done updated:-7d"),
-      icon: z.string().max(16).optional(),
-      shared: z.boolean().optional().describe("Share with all members of the workspace"),
-    }),
-    write: true,
-    run: saveCollection as Tool["run"],
-  },
-  {
-    name: "delete_collection",
-    title: "Delete a collection",
-    description: "Moves a collection to the trash (its creator; workspace owners for shared ones).",
-    input: z.object({ collectionId: id("Collection ID") }),
-    write: true,
-    run: removeCollection as Tool["run"],
   },
   {
     name: "read_page",

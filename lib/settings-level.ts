@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { OnboardingGoal } from "./getting-started-items";
 import type { SectionMeta, SettingsEntry } from "./settings-sections";
+export type OnboardingGoal = "personal" | "team" | "projects" | "study" | "knowledge" | "other";
 
 // Settings levels per person (#294, like PrusaSlicer's modes): Einsteiger /
 // Normal / Experte. Every personal setting carries a level

@@ -1,14 +1,6 @@
-// The database of this instance, asynchronous (docs/architecture/database.md):
-//
-//   import { db } from "./db-driver";
-//   const user = await db.one<User>("SELECT * FROM users WHERE id=?", id);
-//   await db.tx(async () => { await db.run(…); await helper(); });
-//
-// SQLite unless DATABASE_URL=postgres://… is set. The synchronous helpers of
-// lib/db.ts keep working next to it during the transition.
+// Single-node SQLite database driver.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { currentTx, dbContext, postgresSchema, postgresUrl, readerThread } from "./context";
-import { createPostgresDb, postgresConnectionOptions, postgresPrepare, postgresTimeouts } from "./postgres";
+import { currentTx, dbContext, readerThread } from "./context";
 import { createSqliteDb } from "./sqlite";
 import type { Db, Param, Row } from "./types";
 
@@ -19,42 +11,13 @@ export { uniqueViolation } from "./dialect";
 const holder = globalThis as unknown as { flowplanAsyncDb?: Db; flowplanDbEpoch?: number };
 export function database(): Db {
   if (holder.flowplanAsyncDb) return holder.flowplanAsyncDb;
-  const url = postgresUrl();
-  return (holder.flowplanAsyncDb = opened(
-    url
-      ? createPostgresDb(url, {
-          schema: postgresSchema(),
-          // A worker thread (lib/worker-pool.ts) runs one job at a time.
-          max: readerThread() ? 2 : poolSize(),
-          readOnly: readerThread(),
-          prepare: postgresPrepare(),
-          ...postgresTimeouts(),
-          ...postgresConnectionOptions(),
-          applicationName: applicationName(),
-        })
-      : createSqliteDb(),
-  ));
+  return (holder.flowplanAsyncDb = opened(createSqliteDb()));
 }
-// Connections per process (FLOWPLAN_PG_POOL, default 10). With several
-// instances: instances × pool (+1 each for the leader election in cluster
-// mode) must stay below the server's max_connections.
-export const poolSize = () => Math.max(1, Math.min(500, Number(process.env.FLOWPLAN_PG_POOL) || 10));
-// Shown in pg_stat_activity: which instance holds a connection.
-const applicationName = () => `flowplan${process.env.FLOWPLAN_INSTANCE_ID ? `:${process.env.FLOWPLAN_INSTANCE_ID}` : ""}`;
+export const poolSize = () => 1;
 
-// The first use of the database runs its opening steps (dbContext.hooks.open,
-// lib/db.ts): on PostgreSQL what opening the SQLite file does (a staged
-// restore is loaded, the object storage queue set up), on both the data
-// steps (lib/data-steps.ts). Every call waits for that; the calls they
-// make themselves do not.
-// How far the opening steps are, for readiness (lib/cluster/health.ts): an
-// instance is ready only once they are done; when they failed, it stays
-// unready with the error (requests are still answered, as before).
 export type OpeningState = { state: "pending" | "running" | "done" | "failed"; error?: string; since?: number };
 const opening = globalThis as unknown as { flowplanOpening?: OpeningState };
 export const openingState = (): OpeningState => opening.flowplanOpening ?? { state: "pending" };
-// Starts the opening steps if nothing did yet (the readiness probe of a new
-// instance) and returns their promise.
 export function startOpening(): Promise<void> {
   return database().one("SELECT 1").then(
     () => undefined,
@@ -66,7 +29,6 @@ function opened(inner: Db): Db {
   let ready: Promise<void> | null = null;
   let done = false;
   const wait = (): Promise<void> | null => {
-    // The main thread opens the database; a worker thread only reads it.
     if (done || store.getStore() || currentTx() || readerThread()) return null;
     return (ready ??= store.run(true, async () => {
       opening.flowplanOpening = { state: "running", since: Date.now() };
@@ -99,9 +61,7 @@ function opened(inner: Db): Db {
     close: () => inner.close(),
   } as Db;
 }
-// Ends the Postgres pool (scripts, tests); SQLite stays open.
-// Counts the closings: values kept for the database open before
-// (lib/cache-versions.ts) do not count for the one opened next (a restore).
+
 export const databaseEpoch = () => holder.flowplanDbEpoch ?? 0;
 export async function closeDatabase() {
   holder.flowplanDbEpoch = databaseEpoch() + 1;
@@ -110,7 +70,6 @@ export async function closeDatabase() {
   await current?.close();
 }
 
-// The same as database(), as a value to import.
 export const db: Db = {
   get backend() {
     return database().backend;
@@ -128,11 +87,6 @@ export const db: Db = {
   close: () => closeDatabase(),
 };
 
-// The Postgres pool of this process, for the system view and the heartbeat
-// (null on SQLite or before the first use).
 export function poolStats(): { size: number; total: number; idle: number; waiting: number } | null {
-  const current = holder.flowplanAsyncDb as (Db & { pool?: { totalCount: number; idleCount: number; waitingCount: number } }) | undefined;
-  const pool = current?.pool;
-  if (!pool) return null;
-  return { size: poolSize(), total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount };
+  return null;
 }

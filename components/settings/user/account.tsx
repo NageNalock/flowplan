@@ -15,7 +15,6 @@ import { EmailChangeRow, PasskeysRow, PasswordRow, ProfileNameRow } from "../../
 import { TwoFactorSettings } from "../../two-factor";
 import { DeleteOwnAccount } from "../../delete-own-account";
 import { MySessions } from "../../my-sessions";
-import { E2eeKeySettings, E2eeResetRow } from "../../e2ee";
 import { SignInMethods } from "../../sign-in-methods";
 import { authRequest } from "../../auth-screen";
 import { copyRefusedText, copyToClipboard } from "../../clipboard-fallback";
@@ -162,11 +161,8 @@ export default function AccountSection() {
         </SettingGroup>
       )}
 
-      {!demo && <E2eeKeySettings userId={boot.user.id} onError={onError} />}
-
       {!demo && (
         <DangerZone id="danger" description={t("Was du hier tust, lässt sich nicht rückgängig machen.", "What you do here cannot be undone.")}>
-          <E2eeResetRow onError={onError} />
           <SettingRow
             anchor="delete-account"
             label={t("Konto löschen", "Delete account")}

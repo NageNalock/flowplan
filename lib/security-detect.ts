@@ -303,8 +303,6 @@ async function report(incident: string, rule: SecurityRule, detail: string, now:
           ...notificationFields({ subtype: "incident", severity: severity === "critical" ? "critical" : "warn", params: { rule, detail } }),
         );
     await dispatch();
-    const { sendSecurityAlert } = await import("./admin-ops");
-    await sendSecurityAlert(rule, detail, now);
   } catch (error) {
     console.error("Security report failed", error);
   }

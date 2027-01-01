@@ -46,6 +46,8 @@ import {
   type CalendarSegment,
   isWeekend,
   weekdayLabels,
+  scheduleFields,
+  dateDay,
 } from "@/lib/database-calendar";
 import {
   Temporal,
@@ -53,7 +55,6 @@ import {
   dateInZone,
   validZone,
 } from "@/lib/date-values";
-import { scheduleFields, dateDay } from "@/lib/database-timeline";
 import { formatFieldDate } from "@/lib/field-format";
 import type { Field, Row, View } from "@/lib/types";
 import { serverMessage } from "@/lib/server-message";

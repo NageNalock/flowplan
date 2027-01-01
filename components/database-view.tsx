@@ -25,7 +25,6 @@ import { RecordRepeat } from "./record-repeat";
 import { DatabaseTools } from "./database-tools";
 import { RecordSubtasks } from "./record-subtasks";
 import { BoardWipSettings, WipCount } from "./board-wip";
-import { RecordTime } from "./record-time";
 import { RecordMenu, TransferDialog } from "./record-transfer";
 import { ApplyTemplateDialog } from "./apply-template";
 import { flushOpenDocuments } from "@/lib/document-flush";
@@ -37,7 +36,6 @@ import { isTagField } from "@/lib/page-properties";
 import { cleanOptions, hasOwnSettings, mergesOf, optionRenames, type OptionRename } from "@/lib/option-renames";
 import { OPTION_COLORS, carryColors, choiceChipClass, colorOptions, hasOwnOptions, legacyOptionColor, optionColor, type OptionColor } from "@/lib/option-colors";
 import { foldOption } from "@/lib/option-search";
-import { SprintContext } from "./sprint-context";
 import { RecordLayoutEditor } from "./record-layout-editor";
 import { RecordPropertyList } from "./record-property-order";
 import { RecordPropertiesFold, useRecordDevice } from "./record-properties-fold";
@@ -60,7 +58,7 @@ import { plainClick, relationClick } from "@/lib/related-record";
 import { RelatedRecord, useRelatedRecord } from "./related-record";
 import { shownPageIcon } from "@/lib/page-link-icons";
 import { leaveTo } from "@/lib/history-nav";
-import { NEW_TIMELINE, scheduleFields } from "@/lib/database-timeline";
+import { scheduleFields } from "@/lib/database-calendar";
 import { RECORD_DROP_EVENT, RECORD_OVER_EVENT, usePointerDrag, type DragPoint, type RecordDropDetail } from "./pointer-drag";
 import { keyboardStep, nearestIndex, placementIn, slotFor, type KeyPosition } from "@/lib/pointer-drag";
 import { startBoardCardDrag, type BoardCardDrag } from "./board-card-drag";
@@ -120,7 +118,6 @@ import {
   prefersReducedMotion,
   typedRecently,
 } from "@/lib/motion";
-import { defaultFeed } from "@/lib/database-feed";
 import { dropCommitted, dropTicker, keepSame } from "@/lib/drag-feedback";
 import { useFilterClock } from "./use-filter-clock";
 import DatabaseFilterEditor from "./database-filter-editor";
@@ -253,16 +250,7 @@ import { colorLabel } from "./color-label";
 import { OptionColorList } from "./option-color-list";
 import { FieldTypeIcon } from "./field-type-icon";
 const EmojiPicker = dynamic(() => loadView(() => import("./emoji-picker")), { ssr: false });
-// The views besides table, board, gallery and list load when a database
-// shows one; their placeholder has the view's shape.
-const DatabaseSprints = dynamic(() => loadView(() => import("./database-sprints").then((m) => ({ default: m.DatabaseSprints }))), {
-  ssr: false,
-  loading: () => <ViewSkeleton type="sprint" />,
-});
-const DatabaseFeed = dynamic(() => loadView(() => import("./database-feed")), { ssr: false, loading: () => <ViewSkeleton type="feed" /> });
 const DatabaseCalendar = dynamic(() => loadView(() => import("./database-calendar")), { ssr: false, loading: () => <ViewSkeleton type="calendar" /> });
-const DatabaseTimeline = dynamic(() => loadView(() => import("./database-timeline")), { ssr: false, loading: () => <ViewSkeleton type="timeline" /> });
-const DatabaseChart = dynamic(() => loadView(() => import("./database-chart")), { ssr: false, loading: () => <ViewSkeleton type="chart" /> });
 // The AI summary dialog (Markdown and code highlighting): loaded with its
 // first opening and kept mounted from then on.
 const AiSummaryDialog = dynamic(() => loadView(() => import("./ai-summary").then((m) => ({ default: m.AiSummaryDialog }))), { ssr: false });
@@ -3818,7 +3806,7 @@ function DatabaseViewBody({
   }
 
   return (
-    <SprintContext.Provider value={data.database.settings?.sprints || []}>
+    <>
     <div
       className={view.type === "study" ? "database study-view" : "database"}
       ref={boardRef}
@@ -4714,84 +4702,6 @@ function DatabaseViewBody({
             )}
         </ScrollFade>
       )}
-      {/* Flashcards or forms switched off for the instance (#386): the view
-          stays, without its content. */}
-      {view.type === "sprint" && (
-        <DatabaseSprints
-          pageId={page.id}
-          database={data.database}
-          rows={shown}
-          members={members}
-          editable={editable}
-          act={act}
-          onOpen={setRowId}
-        />
-      )}
-      {view.type === "feed" && (
-        <DatabaseFeed
-          key={view.id}
-          rows={shown}
-          fields={fields}
-          visibleFields={visibleFields}
-          view={view}
-          members={members}
-          comments={data.comments}
-          display={(row, field) => display(row, field, "block")}
-          onOpen={setRowId}
-          orderHandle={(r) => (editable ? orderHandle(r) : null)}
-          query={query}
-          rowEvents={(r) => ({ className: dropClass(r) })}
-          editor={
-            editable
-              ? (r) => ({
-                  property: (f) =>
-                    computedTypes.includes(f.type) || fieldLocked(r, f) ? (
-                      <span title={lockedTitle(f, r)}>{display(r, f, "block")}</span>
-                    ) : (
-                      <CellInput
-                        field={f}
-                        value={r.cells[f.id]}
-                        members={members}
-                        related={related}
-                        onChange={(v) => updateCell(r, f, v)}
-                        keepRequired
-                        upload={uploadFile}
-                        files={data.files}
-                        links
-                        formatted={isFormattedText(f, fields)}
-                        multiline
-                        optionPicker={optionPicker(f)}
-                      />
-                    ),
-                  document: (
-                    <RowDocument
-                      key={`${r.id}-${documentRevision}`}
-                      pageId={page.id}
-                      rowId={r.id}
-                      userId={userId}
-                      pages={pages}
-                      members={members}
-                      editable={editable}
-                      fields={fields}
-                      templates={editable ? data.rowTemplates : undefined}
-                      draftOf={templateDraft?.rowId === r.id ? templateDraft.templateId : undefined}
-                      inline
-                      onError={onError}
-                      onChanged={onRefresh}
-                    />
-                  ),
-                })
-              : undefined
-          }
-          onComment={async (r, body) => {
-            // A double submit of the same draft posts it once.
-            const draft = `comment:${r.id}`;
-            const result = await act(keyed({ action: "comment.create", rowId: r.id, body }, draftKey(draft, body)));
-            if (result) draftSent(draft);
-            return result;
-          }}
-        />
-      )}
       {view.type === "gallery" && (
         <div className={`gallery gallery-size-${galleryConfig.size}`}>
           {shown.slice(0, rowLimit).map((r) => card(r))}
@@ -4841,54 +4751,6 @@ function DatabaseViewBody({
           onCreate={createRow}
           onView={updateView}
           onSchedule={(input) => rowChange(input, (sent) => mutate({ pageId: page.id, ...sent }))}
-        />
-      )}
-      {view.type === "timeline" && (
-        <DatabaseTimeline
-          key={view.id}
-          pageId={page.id}
-          rows={shown}
-          fields={fields}
-          view={view}
-          version={data.database.version}
-          editable={editable}
-          viewEditable={viewEditable}
-          selectedId={dockedId}
-          onOpen={setRowId}
-          onView={updateView}
-          onSchedule={(input) => rowChange(input, (sent) => mutate({ pageId: page.id, ...sent }))}
-          onSchema={
-            allowFieldChanges
-              ? (nextFields, patch) =>
-                  updateSchema(
-                    nextFields,
-                    views.map((v) => (v.id === view.id ? { ...v, ...patch } : v)),
-                  )
-              : undefined
-          }
-        />
-      )}
-      {view.type === "chart" && (
-        <DatabaseChart
-          key={view.id}
-          view={view}
-          version={data.database.version}
-          fields={fields}
-          rows={shown}
-          related={related}
-          members={members}
-          editable={viewEditable}
-          onOpenRow={setRowId}
-          onSave={(chart, version) =>
-            updateSchema(
-              fields,
-              data.database.views.map((v) =>
-                v.id === view.id ? { ...v, chart } : v,
-              ),
-              undefined,
-              version,
-            )
-          }
         />
       )}
       {shown.length === 0 && view.type !== "form" && view.type !== "chart" && view.type !== "study" && (
@@ -5079,56 +4941,6 @@ function DatabaseViewBody({
                 <option value="over">{t("Darüber – über der Ansicht", "Over – on top of the view")}</option>
               </Select>
             </label>
-          )}
-          {view.type === "feed" && (
-            <div className="settings-section">
-              <h3>{t("Feed-Darstellung", "Feed layout")}</h3>
-              <label>
-                {t("Dokumentinhalt", "Document content")}
-                <Select
-                  aria-label={t("Feed-Dokumentinhalt", "Feed document content")}
-                  disabled={!viewEditable}
-                  value={(view.feed || defaultFeed).content}
-                  onChange={(e) =>
-                    updateView({
-                      feed: {
-                        ...(view.feed || defaultFeed),
-                        content: e.target.value as
-                          "full" | "compact" | "hidden",
-                      },
-                    })
-                  }
-                >
-                  <option value="full">{t("Vollständig anzeigen", "Show in full")}</option>
-                  <option value="compact">{t("Kompakte Textvorschau", "Compact text preview")}</option>
-                  <option value="hidden">{t("Ausblenden", "Hide")}</option>
-                </Select>
-              </label>
-              {(
-                [
-                  ["showAuthor", t("Verfasser anzeigen", "Show author")],
-                  ["showDate", t("Erstellungsdatum anzeigen", "Show creation date")],
-                  ["showComments", t("Kommentaranzahl anzeigen", "Show comment count")],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    disabled={!viewEditable}
-                    checked={(view.feed || defaultFeed)[key]}
-                    onChange={(e) =>
-                      updateView({
-                        feed: {
-                          ...(view.feed || defaultFeed),
-                          [key]: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
           )}
           {view.type === "gallery" && (
             <fieldset
@@ -6603,8 +6415,6 @@ function DatabaseViewBody({
                 type: viewType,
                 filters: [],
                 sorts: [],
-                // New timelines draw calm arrows (#395).
-                ...(viewType === "timeline" ? { timeline: NEW_TIMELINE } : {}),
               },
             ]);
             if (r) {
@@ -7077,20 +6887,6 @@ function DatabaseViewBody({
                 )}
                 {!selectedCreating && (
                   <>
-                    {fields
-                      .filter((f) => f.type === "time")
-                      .map((f) => (
-                        <RecordTime
-                          key={`time-${selected.id}-${f.id}`}
-                          pageId={page.id}
-                          row={selected}
-                          field={f}
-                          estimate={f.estimateField && Number.isFinite(Number(selected.cells[f.estimateField])) && selected.cells[f.estimateField] !== null && selected.cells[f.estimateField] !== "" ? Number(selected.cells[f.estimateField]) : null}
-                          editable={selectedEditable}
-                          onChanged={onRefresh}
-                          onError={onError}
-                        />
-                      ))}
                     {subtaskParent && (
                       <RecordSubtasks
                         pageId={page.id}
@@ -7430,7 +7226,7 @@ function DatabaseViewBody({
         favoriteRows={favoriteRows}
       />
     )}
-    </SprintContext.Provider>
+    </>
   );
 }
 // Rows drawn at once; more follow on scrolling or with the button, so a

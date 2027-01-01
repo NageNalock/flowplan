@@ -33,10 +33,6 @@ import {
 import { PasswordInput } from "./password-input";
 import { isAccountTabKey } from "@/lib/tab-storage";
 
-// Restoring a backup at setup is rare: its code (and the table of server
-// messages it uses) loads only when chosen.
-const SetupRestore = lazy(() => import("./setup-restore").then((m) => ({ default: m.SetupRestore })));
-
 // SSO and the app's hand-offs leave the page: the way is noted when they
 // start, and the one before it comes back when the sign-in returns with an
 // error (or the app could not open it).
@@ -652,11 +648,6 @@ export default function Login({
             <div role="alert" className="error" data-join-error>
               {joinRefusalText(joinError, t)}
             </div>
-          )}
-          {restoring && (
-            <Suspense fallback={null}>
-              <SetupRestore onCancel={() => setRestoring(false)} />
-            </Suspense>
           )}
           {mode === "confirm" && (
             <div className="login-confirm">

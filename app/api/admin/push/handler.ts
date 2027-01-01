@@ -8,10 +8,14 @@ import { serverError } from "@/lib/request-context";
 import { z } from "zod";
 import { checkOrigin, HttpError, requireUser } from "@/lib/auth";
 import { withRequestLocale } from "@/lib/content-locale";
-import { requireOpsAdmin } from "@/lib/admin-ops";
 import { pushStatusFor } from "@/lib/push-status";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const requireOpsAdmin = (user: Awaited<ReturnType<typeof requireUser>>) => {
+  if (!user.isAdmin || user.apiScope) throw new HttpError(403, "Nur für Instanz-Administratoren im Browser.");
+  return user;
+};
 
 const noStore = { headers: { "Cache-Control": "no-store" } };
 

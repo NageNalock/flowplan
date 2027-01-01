@@ -31,7 +31,6 @@ import {
   WarningCircle,
   type Icon,
 } from "@phosphor-icons/react";
-import type { AdminSummary } from "@/lib/admin-summary";
 import { FEATURE_MODULES } from "@/lib/feature-modules";
 import { useFeatureModules } from "@/lib/feature-modules-client";
 import { LANGUAGES } from "@/lib/i18n";
@@ -46,8 +45,6 @@ import { useT } from "../i18n";
 import { LevelSwitch, useLevelName } from "../settings-level";
 import { StatusBadge, type Tone } from "../settings-ui";
 import { Sparkline } from "../sparkline";
-import { InstanceLive, type StripItem } from "./admin/live-panels";
-import { num, uptime } from "./admin/monitoring-format";
 import { moduleTexts } from "./user/feature-modules";
 import { PagePreview, Ring, ringText, sizeText, StorageStack } from "./previews";
 import { markOpenedFromHome, Tile, type TileSummary } from "./shell";
@@ -62,7 +59,7 @@ type StartProps = {
   summaryOf: (s: SectionDef) => TileSummary | undefined;
   level: { value: SettingsLevel; onChange: (level: SettingsLevel) => void };
   // Admins: the summary of the instance (null while it loads).
-  admin: { summary: AdminSummary | null; tiles: Record<string, TileSummary>; sections: SectionDef[] } | null;
+  admin: { summary: unknown | null; tiles: Record<string, TileSummary>; sections: SectionDef[] } | null;
   // #settings/instance: the start page opens at the instance's overview.
   atInstance: boolean;
   tx: (text: Text) => string;
@@ -274,150 +271,6 @@ function SetupCard({ boot, theme, summaryOf, searchable }: { boot: Bootstrap; th
 
 // ------------------------------------------------------------------ admins
 
-type InstanceTile = { id: string; section: string; anchor?: string; Icon: Icon; title: string; value?: string; line: string; tone?: Tone; badge?: string; visual?: ReactNode };
-
-function InstanceOverview({ summary, tiles, sections }: { summary: AdminSummary | null; tiles: Record<string, TileSummary>; sections: SectionDef[] }) {
-  const t = useT();
-  const { off } = useFeatureModules();
-  const texts = moduleTexts(t);
-  // The state line's problems and notices: the tiles' errors and warnings.
-  const listed = (tone: string): StripItem[] =>
-    sections.filter((s) => tiles[s.id]?.tone === tone).map((s) => ({ id: s.id, title: t(s.title.de, s.title.en), badge: tiles[s.id].badge }));
-  const problems = listed("error"),
-    notices = listed("warn");
-  // On top: the state and the live panels; the tiles below.
-  const live = <InstanceLive problems={problems} notices={notices} version={summary?.general.version} uptimeSeconds={summary?.general.uptimeSeconds} loaded={!!summary} />;
-  if (!summary)
-    return (
-      <>
-        {live}
-        <div className="sv-start-tiles placeholder" aria-hidden />
-      </>
-    );
-  const s = summary;
-  // The same count as the state line's headline (the sections' problems
-  // and notices) plus the monitoring's own alerts and failing workers.
-  const warnings = problems.length + notices.length + s.monitoring.alerts.length + s.monitoring.failingWorkers.length;
-  const on = FEATURE_MODULES.filter((m) => !off.includes(m));
-  const backupLine = s.storage.restorePending
-    ? t("Wiederherstellung wartet auf Neustart", "Restore waits for a restart")
-    : !s.storage.backup.enabled
-      ? t("Geplante Sicherung aus", "Scheduled backup off")
-      : s.storage.backup.lastAt
-        ? t(`Letzte Sicherung ${time(s.storage.backup.lastAt)}`, `Last backup ${time(s.storage.backup.lastAt)}`)
-        : t("Noch keine Sicherung", "No backup yet");
-  const list: InstanceTile[] = [
-    {
-      id: "accounts",
-      section: "users",
-      Icon: UsersThree,
-      title: t("Konten & Sitzungen", "Accounts & sessions"),
-      value: num(s.users.total),
-      line: [
-        s.users.sessions === 1 ? t("1 aktive Sitzung", "1 active session") : t(`${num(s.users.sessions)} aktive Sitzungen`, `${num(s.users.sessions)} active sessions`),
-        t(`${num(s.users.activeNow)} gerade aktiv`, `${num(s.users.activeNow)} active now`),
-      ].join(" · "),
-      visual:
-        s.charts.active24h.filter((v) => typeof v === "number").length >= 2 ? (
-          <Sparkline values={s.charts.active24h} label={t("Aktive Personen je Stunde, letzte 24 Stunden", "Active people per hour, last 24 hours")} height={30} />
-        ) : undefined,
-    },
-    {
-      id: "storage",
-      section: "storage",
-      Icon: HardDrives,
-      title: t("Speicher & Sicherung", "Storage & backup"),
-      value: sizeText(s.storage.bytes),
-      line: backupLine,
-      tone: s.storage.backup.failed ? "error" : !s.storage.backup.enabled || s.storage.restorePending ? "warn" : undefined,
-      badge: s.storage.backup.failed ? t("Sicherung fehlgeschlagen", "Backup failed") : s.storage.s3?.failing ? t("S3 meldet Fehler", "S3 reports errors") : undefined,
-      visual: <StorageStack databaseBytes={s.storage.databaseBytes} uploadBytes={s.storage.uploadBytes} />,
-    },
-    {
-      id: "monitoring",
-      section: "monitoring",
-      Icon: Pulse,
-      title: t("Überwachung", "Monitoring"),
-      value: warnings ? (warnings === 1 ? t("1 Warnung", "1 warning") : t(`${warnings} Warnungen`, `${warnings} warnings`)) : t("In Ordnung", "OK"),
-      line: [
-        s.monitoring.errorsHour === 1 ? t("1 Fehler in der letzten Stunde", "1 error in the last hour") : t(`${num(s.monitoring.errorsHour)} Fehler in der letzten Stunde`, `${num(s.monitoring.errorsHour)} errors in the last hour`),
-        s.monitoring.failingWorkers.length > 0 && (s.monitoring.failingWorkers.length === 1 ? t("1 Hintergrunddienst mit Fehler", "1 background service failing") : t(`${s.monitoring.failingWorkers.length} Hintergrunddienste mit Fehler`, `${s.monitoring.failingWorkers.length} background services failing`)),
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      tone: problems.length ? "error" : warnings ? "warn" : "ok",
-    },
-    {
-      id: "signins",
-      section: "threats",
-      anchor: "addresses",
-      Icon: ShieldWarning,
-      title: t("Fehlgeschlagene Anmeldungen", "Failed sign-ins"),
-      value: num(s.securityCenter.failedDay),
-      line: [
-        t("letzte 24 Stunden", "last 24 hours"),
-        s.securityCenter.open > 0 && (s.securityCenter.open === 1 ? t("1 offener Vorfall", "1 open incident") : t(`${s.securityCenter.open} offene Vorfälle`, `${s.securityCenter.open} open incidents`)),
-        s.securityCenter.blocks > 0 && (s.securityCenter.blocks === 1 ? t("1 Sperre", "1 block") : t(`${s.securityCenter.blocks} Sperren`, `${s.securityCenter.blocks} blocks`)),
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      tone: s.securityCenter.critical ? "error" : s.securityCenter.open ? "warn" : undefined,
-    },
-    {
-      id: "features",
-      section: "general",
-      anchor: "modules-off",
-      Icon: SquaresFour,
-      title: t("Funktionen", "Features"),
-      value: t(`${on.length} von ${FEATURE_MODULES.length} an`, `${on.length} of ${FEATURE_MODULES.length} on`),
-      line: off.length ? t(`Aus: ${off.map((m) => texts[m].label).join(", ")}`, `Off: ${off.map((m) => texts[m].label).join(", ")}`) : t("Alle eingeschaltet", "All switched on"),
-      visual: (
-        <span className="sv-start-modules" aria-hidden>
-          {FEATURE_MODULES.map((m) => (
-            <i key={m} className={off.includes(m) ? "off" : "on"} />
-          ))}
-        </span>
-      ),
-    },
-    {
-      id: "version",
-      section: "general",
-      anchor: "version",
-      Icon: ArrowsClockwise,
-      title: t("Version", "Version"),
-      value: `v${s.general.version}`,
-      line: [s.general.update ? t(`Update auf ${s.general.update} verfügbar`, `Update to ${s.general.update} available`) : t("Aktuell", "Up to date"), t(`läuft seit ${uptime(s.general.uptimeSeconds, t)}`, `running for ${uptime(s.general.uptimeSeconds, t)}`)].join(" · "),
-      tone: s.general.update ? "info" : undefined,
-      badge: s.general.update ? t("Update", "Update") : undefined,
-    },
-  ];
-  return (
-    <>
-      {live}
-      <ul className="sv-start-tiles">
-        {list.map((tile) => (
-          <li key={tile.id}>
-            <a className={`sv-start-tile${tile.tone === "error" ? " alert" : ""}`} href={settingsHash({ area: "admin", section: tile.section, anchor: tile.anchor })} data-tile={tile.id} onClick={markOpenedFromHome}>
-              <span className="sv-start-tile-head">
-                <span className="sv-start-icon" aria-hidden>
-                  <tile.Icon size={18} />
-                </span>
-                <strong>{tile.title}</strong>
-                {tile.tone === "ok" ? (
-                  <CheckCircle size={16} weight="fill" className="sv-start-ok" aria-hidden />
-                ) : tile.tone === "warn" || tile.tone === "error" ? (
-                  <WarningCircle size={16} weight="fill" className={`sv-start-warn tone-${tile.tone}`} aria-hidden />
-                ) : null}
-                <CaretRight size={14} className="sv-start-caret" aria-hidden />
-              </span>
-              {tile.value && <span className="sv-start-value">{tile.value}</span>}
-              <small className="sv-start-line">{tile.line}</small>
-              {tile.badge && <StatusBadge tone={tile.tone && tile.tone !== "ok" ? tile.tone : "info"}>{tile.badge}</StatusBadge>}
-              {tile.visual && <span className="sv-start-visual">{tile.visual}</span>}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
+function InstanceOverview(_props: { summary: unknown | null; tiles: Record<string, TileSummary>; sections: SectionDef[] }) {
+  return null;
 }

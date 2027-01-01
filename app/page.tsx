@@ -1,6 +1,5 @@
-import { acceptInviteToken, currentUser } from "@/lib/auth";
-import { one } from "@/lib/db";
-import type { Bootstrap, User } from "@/lib/types";
+import { currentUser } from "@/lib/auth";
+import type { Bootstrap } from "@/lib/types";
 import { legalLinks } from "@/lib/legal-links";
 import { bootstrap } from "@/lib/api";
 import { ensureWorkspace } from "@/lib/seed";
@@ -9,14 +8,10 @@ import { rememberLocale } from "@/lib/user-locale";
 import { requestLocale } from "@/lib/i18n-server";
 import { AppEntry } from "@/components/app-entry";
 import { phoneUserAgent } from "@/lib/start-screen";
-import { MoveBanner } from "@/components/move-banner";
-import { readOnlyState } from "@/lib/instance-read-only";
-import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { WORKSPACE_COOKIE, lastWorkspace } from "@/lib/last-workspace";
 import { LAYOUT_COOKIE, parseLayout } from "@/lib/layout-cookie";
 import { sourceUrl } from "@/lib/about";
-import { maintenanceNotice } from "@/lib/admin-ops";
 import { instanceSettings } from "@/lib/instance-settings";
 import { authFrame } from "@/lib/auth-frame";
 import { SecondFactorRequired, SignIn as Login } from "@/components/sign-in-entry";
@@ -27,66 +22,39 @@ export default async function Home({
 }: {
   searchParams: Promise<{ authError?: string; useTemplate?: string; invite?: string; join?: string; confirmed?: string; setup?: string }>;
 }) {
-  // An instance that has moved (lib/instance-move.ts) may send the browser
-  // to its new address; otherwise a banner says where it went.
-  const move = await readOnlyState();
-  if (move.redirect && move.movedTo) redirect(move.movedTo);
   const user = await currentUser();
-  // Visitors sign in.
   if (!user)
     return (
-      <>
-        <MoveBanner initial={move} poll={false} />
-        <Login
-          legal={legalLinks()}
-          {...await loginOptions((await searchParams).setup, (await searchParams).invite)}
-          error={(await searchParams).authError}
-          notice={(await searchParams).confirmed ? "confirmed" : undefined}
-          instanceName={(await instanceSettings()).name}
-          sourceUrl={sourceUrl()}
-        />
-      </>
+      <Login
+        legal={legalLinks()}
+        {...await loginOptions((await searchParams).setup, (await searchParams).invite)}
+        error={(await searchParams).authError}
+        notice={(await searchParams).confirmed ? "confirmed" : undefined}
+        instanceName={(await instanceSettings()).name}
+        sourceUrl={sourceUrl()}
+      />
     );
-  // The instance requires a second factor this account does not have yet.
   if (user.twoFactorSetup) return <SecondFactorRequired name={user.name} {...await authFrame()} />;
   const locale = await requestLocale();
   await rememberLocale(user.id, locale);
   await withContentLocale(locale, async () => await ensureWorkspace(user.id));
-  const { useTemplate, invite } = await searchParams;
-  // An invitation link: taken over by whoever opens it signed in, and the
-  // app opens in that workspace.
-  const invited = invite ? (await acceptInviteToken((await one<User>("SELECT * FROM users WHERE id=?", user.id))!, invite)) : null;
-  // Otherwise the workspace last open on this device (#188); bootstrap
-  // falls back to the first one when the person is no longer a member.
+  const { useTemplate } = await searchParams;
   const jar = await cookies();
   const remembered = lastWorkspace(jar.get(WORKSPACE_COOKIE)?.value);
   const head = await headers();
-  const initial = (await bootstrap(user, invited || remembered, head.get("user-agent"))) as unknown as Bootstrap;
-  // "Beim Öffnen auf dem Handy: Schnellerfassung" (lib/start-screen.ts): on
-  // a phone the capture may come first – components/start-capture.tsx
-  // decides on the device and loads the workspace only when it is needed
-  // (components/app-entry.tsx). Invitations and templates always open the
-  // workspace.
-  const startGate = initial.startScreen === "capture" && !invite && !useTemplate && phoneUserAgent(head.get("user-agent"), head.get("sec-ch-ua-mobile"));
+  const initial = (await bootstrap(user, remembered, head.get("user-agent"))) as unknown as Bootstrap;
+  const startGate = initial.startScreen === "capture" && !useTemplate && phoneUserAgent(head.get("user-agent"), head.get("sec-ch-ua-mobile"));
   return (
-    <>
-      <MoveBanner initial={move} poll />
-      <AppEntry
-        startGate={startGate}
-        // A scheduled maintenance announced in Administration → Operations:
-        // a bar in the page above the top bar (#683).
-        maintenance={await maintenanceNotice()}
-        initial={initial as never}
-        inviteResult={invite ? (invited ? "accepted" : "invalid") : undefined}
-        // The sidebar and "KI fragen" widths kept on this device, so the
-        // first paint has them (lib/layout-cookie.ts).
-        layout={parseLayout(jar.get(LAYOUT_COOKIE)?.value)}
-        useTemplate={
-          useTemplate && (/^[0-9a-f-]{36}$/i.test(useTemplate) || /^starter:[A-Za-z]{1,40}$/.test(useTemplate))
-            ? useTemplate
-            : undefined
-        }
-      />
-    </>
+    <AppEntry
+      startGate={startGate}
+      maintenance={null}
+      initial={initial as never}
+      layout={parseLayout(jar.get(LAYOUT_COOKIE)?.value)}
+      useTemplate={
+        useTemplate && (/^[0-9a-f-]{36}$/i.test(useTemplate) || /^starter:[A-Za-z]{1,40}$/.test(useTemplate))
+          ? useTemplate
+          : undefined
+      }
+    />
   );
 }

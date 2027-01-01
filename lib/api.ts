@@ -30,7 +30,6 @@ import { spacesAsShown } from "./workspace-navigation";
 import { importPrintPresets, saveWorkspacePrintPresets, setUserPrintSettings, userPrintSettings, workspacePrintPresets } from "./print-settings";
 import { requireDocumentSize } from "./document-size";
 import { patchStillApplies } from "./row-patch";
-import { bannersFor } from "./instance-banners";
 import type { TransactionHook } from "./idempotency";
 import { addDomain, removeDomain, savePublicationTheme } from "./custom-domains";
 import { afterEncryptedPageCreate, e2eeCommand, encryptedPageData, guardEncryptedCommand, isEncryptedPage, makeSpaceEncrypted, requirePlaintext } from "./e2ee-server";
@@ -51,17 +50,11 @@ import { exportSettingsFile, importSettingsFile } from "./settings-file";
 import { instanceSettingsChanged } from "./instance-settings-events";
 import { fixedLanguage, setFixedLanguage } from "./user-locale";
 import { prepareSubtaskFields } from "./subtasks-server";
-import { timeCommand } from "./time-tracking";
-import { sprintCommand } from "./sprints";
 import { clearHtmlScripts, htmlScriptsHash, setHtmlScripts } from "./html-scripts-trust";
 import { deleteRecordView, saveRecordView } from "./cross-records";
-import { createMonthSummary, saveAiSummary } from "./journal-summary";
 import { restoreBlock } from "./restore-block";
 import { transferRows } from "./row-transfer";
 import { clientSettings, databaseSettings, updateDatabaseSettings } from "./database-settings";
-import { journalDate, openJournalDay, rollJournal, rollJournals } from "./journal";
-import { journalDayLink, journalZone, pageCounts, removeEmptyJournalDays } from "./journal-days";
-import { OFFLINE_JOURNAL_MAX, offlineEntryHasText } from "./journal-offline";
 import { recentVisits, recordPageEdit, setFollowing } from "./page-activity";
 import { commentRecipients, commentTextMentions, mayHear } from "./comment-recipients";
 import { MAX_ARCHIVE_ROWS } from "./archive-limits";
@@ -85,30 +78,15 @@ import {
   dayEntry,
   inPinJournal,
   PIN_JOURNAL_NOT_SHARED,
-  journalDayDetails,
   journalLocked,
   lockingJournal,
-  mayResetJournalLock,
   journalOf,
   journalSettings,
   journalSidebarModes,
   journalDayTitleFormats,
-  lockJournalNow,
   pinAttemptKey,
-  pinSchema,
   requireUnlocked,
-  saveDayEntry,
-  setJournalCalendar,
-  setJournalLock,
-  setJournalOptions,
-  setJournalTemplate,
-  setJournalTrackers,
-  templateFromDay,
-  trackerSchema,
-  unlockJournal,
 } from "./journal-extras";
-import { setCompletedMine } from "./journal-completed";
-import { templateFromSaved } from "./journal-saved-template";
 import { transferPages } from "./page-transfer";
 import { adminResetLink, isLocalAccount, setLocalAdmin } from "./local-auth";
 import { cleanDefaults, creationTime, withDefaults } from "./field-defaults";
@@ -182,23 +160,12 @@ import type { Filter } from "./types";
 import { captureTemplateFiles } from "./template-files";
 import { detachOccurrence } from "./recurrence-detach";
 import { instanceSettings, saveInstanceSettings } from "./instance-settings";
-import { starterSettingsInput } from "./starter-content";
 import { incidentThreshold, notificationPrefs, resetNotificationPrefs, setEmailForAll, setNotificationPref } from "./notification-prefs";
 import { saveShortcuts, userShortcuts } from "./user-shortcuts";
 import { homeLayout, resetHomeLayout, saveHomeConfig, saveHomeLayout, saveHomeNote, setTeamDefault } from "./home-layout";
 import { sharePage, updatePageShare } from "./page-share";
 import { limitInviter, mailAllowed } from "./action-limits";
 import { templateCategoryIds } from "./template-categories";
-import {
-  createCollection,
-  deleteCollection,
-  duplicateCollection,
-  listCollections,
-  reorderCollections,
-  restoreCollection,
-  saveSearchAsCollection,
-  updateCollection,
-} from "./collections";
 import {
   requireTemplate,
   applyPageTemplate,
@@ -456,8 +423,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     // The records pages sit under (#231, lib/record-pages.ts): the sidebar
     // shows them in their database, the breadcrumb and the record its pages.
     recordParents: await recordParents(user, pages),
-    pageCounts: await pageCounts(user, workspace.id, pages),
-    // "Tage in der Seitenleiste" of journals that differ from the default.
+    pageCounts: { pages: pages.filter((p) => !p.deleted_at).length, days: 0, spaces: {} },
     journalSidebar: await journalSidebarModes(workspace.id),
     // "Titel des Tages" of journals whose new days get another form than
     // the long one, and their custom patterns (#560, #571).
@@ -485,10 +451,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     )).map((f) => f.page_id),
     // Journals with a "Heute" favourite (#537, lib/today-favorites.ts).
     todayFavorites: await todayFavoriteIds(user.id, pages),
-    // Own and shared collections, in the person's order (lib/collections.ts).
-    collections: await listCollections(user, workspace.id),
-    // Tags and property definitions, and the tags of the pages shown
-    // (lib/page-properties-server.ts).
+    collections: [],
     taxonomy: await workspaceTaxonomy(user, workspace.id, pages),
     recentVisits: await recentVisits(user, workspace.id, 8),
     ...(await taskBadges(user, workspace.id).then((b) => ({ dueTasks: b.due, newTasks: b.fresh }))),
@@ -504,8 +467,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     instance: {
       name: (await instanceSettings()).name,
       announcement: (await instanceSettings()).announcement,
-      // Banners to click away once (lib/instance-banners.ts).
-      banners: await bannersFor(user),
+      banners: [],
       allowWorkspaceCreation:
         (await instanceSettings()).allowWorkspaceCreation || user.isAdmin,
       transcription: transcriptionEnabled() && !user.demo,
@@ -520,13 +482,9 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     myLimits: await myLimits(user, workspaces),
     language: await fixedLanguage(user.id),
     pendingDeletion: null,
-    // New accounts see the introduction once (components/onboarding.tsx).
-    onboarding: !user.demo && !(await one<{ onboarded_at: number | null }>("SELECT onboarded_at FROM users WHERE id=?", user.id))?.onboarded_at,
-    // The checklist "Erste Schritte" after the introduction (null: none)
-    // and the person's "Beispielbereich" (lib/getting-started.ts,
-    // lib/sample-space.ts).
-    gettingStarted: await gettingStarted(user, workspace.id),
-    sampleSpace: user.demo ? null : await sampleSpaceOf(user, workspace.id),
+    onboarding: false,
+    gettingStarted: null,
+    sampleSpace: null,
     // Favourite records of readable databases in this workspace.
     favoriteRows: (await filterAsync(await all<Page & { row_id: string; row_icon: string | null; cells: string; fields: string }>(
       `SELECT p.*,r.id row_id,r.icon row_icon,r.cells,d.fields FROM row_favorites f
@@ -623,8 +581,7 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
     return {
       page: p,
       role,
-      // Owners of the workspace may reset the PIN from the lock screen.
-      locked: { journalId: lockedBy, canReset: await mayResetJournalLock(user, (await one<Page>("SELECT * FROM pages WHERE id=?", lockedBy))!) },
+      locked: { journalId: lockedBy, canReset: false },
       comments: [],
       snapshots: [],
       present: [],
@@ -711,21 +668,7 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
       contacts: undefined,
     };
   }
-  if (p.kind === "dashboard")
-    return {
-      page: p,
-      images: await pageImages(pid),
-      publication: await publicationSettings(pid),
-      shareLinks: role === "viewer" ? [] : (await listShareLinks(user, pid)),
-      role,
-      comments,
-      snapshots,
-      present,
-      backlinks,
-      dashboard: await dashboardData(user, p, role),
-      html: "",
-    };
-  if (p.kind === "notebook")
+  if (p.kind === "dashboard" || p.kind === "notebook")
     return {
       page: p,
       images: await pageImages(pid),
@@ -770,7 +713,7 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
     ...(p.kind === "journal"
       ? {
           journal: {
-            days: await journalDayDetails(p.id),
+            days: [],
             settings: (({ icsUrl, ...rest }) =>
               role === "viewer" ? rest : { ...rest, icsUrl })(
               await journalSettings(p.id),
@@ -995,9 +938,7 @@ async function runCommand(
       case "admin.settings": {
         requireAdmin(user);
         const previous = await instanceSettings();
-        // Starter content (#381): only a space this administrator may read,
-        // recorded as chosen by them.
-        result = await saveInstanceSettings(await starterSettingsInput(user, b.settings));
+        result = await saveInstanceSettings(b.settings);
         await instanceSettingsChanged(user, previous, result as Awaited<ReturnType<typeof instanceSettings>>);
         break;
       }
@@ -1031,17 +972,6 @@ async function runCommand(
       case "profile.onboarded":
         await run("UPDATE users SET onboarded_at=? WHERE id=?", Date.now(), user.id);
         result = { ok: true };
-        break;
-      // The checklist "Erste Schritte" (lib/getting-started.ts).
-      case "gettingStarted.start":
-      case "gettingStarted.mark":
-      case "gettingStarted.hide":
-        result = await gettingStartedCommand(user, action, b);
-        break;
-      // The "Beispielbereich" of the introduction (lib/sample-space.ts).
-      case "sample.create":
-      case "sample.remove":
-        result = await sampleSpaceCommand(user, action, b);
         break;
       case "notification.reset":
         result = await resetNotificationPrefs(user);
@@ -2073,116 +2003,12 @@ async function runCommand(
       case "database.collapseRelated":
         result = await setRecordRelatedCollapsed(user, b);
         break;
-      // "Alle / Nur meine" below a journal day (#169), the reader's choice.
-      case "journal.completedMine":
-        result = await setCompletedMine(user, b);
-        break;
       case "page.follow": {
         const page = await requirePage(user, pid());
         await setFollowing(user, page.id, z.boolean().parse(b.follow));
         result = { following: z.boolean().parse(b.follow) };
         break;
       }
-      case "journal.settings": {
-        const journal = await write();
-        if (journal.kind !== "journal")
-          throw new HttpError(400, "Diese Seite ist kein Journal.");
-        if (typeof b.template === "string") await setJournalTemplate(journal, b.template);
-        if (b.options !== undefined) await setJournalOptions(journal, b.options);
-        if (b.templateFromDay) await templateFromDay(journal, uuid.parse(b.templateFromDay));
-        // A saved document template, copied (#316).
-        if (b.templateFromSaved) await templateFromSaved(user, journal, uuid.parse(b.templateFromSaved));
-        if (b.trackers !== undefined)
-          await setJournalTrackers(journal, z.array(trackerSchema).parse(b.trackers));
-        if (b.icsUrl !== undefined) {
-          // The server would load foreign addresses for anonymous guests.
-          if (user.demo)
-            throw new HttpError(403, "In der Demo nicht verfügbar. Registriere dich, um das zu nutzen.");
-          await setJournalCalendar(journal, z.string().parse(b.icsUrl));
-        }
-        result = await journalSettings(journal.id);
-        break;
-      }
-      case "journal.lock": {
-        // Not write(): its own PIN is checked by setJournalLock (the
-        // current one, or a reset by a workspace owner).
-        const journal = await requirePage(user, pid(), true);
-        if (journal.locked) throw new HttpError(409, "Diese Seite ist gesperrt.");
-        if (journal.kind !== "journal")
-          throw new HttpError(400, "Diese Seite ist kein Journal.");
-        // Setting a PIN revokes the journal's links and publications; the
-        // answer says how many.
-        result = await setJournalLock(
-          user,
-          journal,
-          b.pin === null ? null : pinSchema.parse(b.pin),
-          typeof b.current === "string" ? b.current : undefined,
-        );
-        break;
-      }
-      case "journal.unlock": {
-        const journal = await requirePage(user, pid());
-        if (journal.kind !== "journal")
-          throw new HttpError(400, "Diese Seite ist kein Journal.");
-        await unlockJournal(user, journal, z.string().max(20).parse(b.pin));
-        break;
-      }
-      case "journal.relock": {
-        const journal = await requirePage(user, pid());
-        await lockJournalNow(user, journal);
-        break;
-      }
-      case "journal.entry": {
-        const day = await write();
-        const journal = await journalOf(day);
-        if (!journal || day.kind === "journal")
-          throw new HttpError(400, "Diese Seite ist kein Journaltag.");
-        result = await saveDayEntry(journal, day, b.entry);
-        break;
-      }
-      case "journal.summary": {
-        // A normal sub page with the month's review (lib/journal-summary.ts).
-        result = await createMonthSummary(user, await write(), b);
-        break;
-      }
-      case "journal.aiSummary": {
-        // The review's AI summary, saved on request (#170, lib/journal-summary.ts).
-        result = await saveAiSummary(user, await write(), b);
-        break;
-      }
-      case "journal.roll": {
-        // The client sends its own date: a new day starts at local midnight.
-        const date = journalDate.parse(b.date);
-        // The person's time zone: which day "An diesem Tag erledigt" covers
-        // when the day before is judged empty (lib/journal.ts).
-        const zone = typeof b.zone === "string" && b.zone.length <= 100 && validZone(b.zone) ? b.zone : undefined;
-        if (b.pageId && b.day !== undefined) {
-          // A day chosen in the day picker (#288): opened, or created
-          // without carried tasks; never after today.
-          result = await openJournalDay(user, await write(), journalDate.parse(b.day), date, undefined, zone);
-        } else if (b.pageId) {
-          const journal = await write();
-          // `write`: the first keystroke, task, tracker value or file in a
-          // draft day creates it (journals set to "beim ersten Schreiben").
-          result = await rollJournal(user, journal, date, undefined, b.recreate === true, { write: b.write === true, zone });
-        } else {
-          await requireMember(user, wid());
-          result = { changed: await rollJournals(user, wid(), date, zone) };
-        }
-        // Text written in the entry without a connection (#333,
-        // lib/journal-offline.ts): appended to the day, sent like an edit.
-        const append = b.pageId ? z.string().max(OFFLINE_JOURNAL_MAX).optional().parse(b.append) : undefined;
-        const rolled = result as { dayId?: string; trashed?: boolean; draft?: boolean; changed?: boolean };
-        if (append && offlineEntryHasText(append) && rolled.dayId && !rolled.trashed && !rolled.draft) {
-          const { appendHtml } = await import("./ai/actions");
-          await appendHtml(user, rolled.dayId, append);
-          rolled.changed = true;
-        }
-        break;
-      }
-      // "@heute", "@gestern", "@2026-10-27": the journal day to link to.
-      // Block links (#88): ids for the blocks of an older document, for
-      // people who only read it (editors give a block its id themselves).
       case "block.ids": {
         const ensured = await ensureBlockIds(
           user,
@@ -2193,27 +2019,6 @@ async function runCommand(
         );
         if ("publish" in ensured && ensured.publish) afterCommit.push(ensured.publish);
         result = { blockId: ensured.blockId };
-        break;
-      }
-      case "journal.link": {
-        await requireMember(user, wid());
-        result = await journalDayLink(user, wid(), {
-          date: z.string().parse(b.date),
-          today: z.string().parse(b.today),
-          fromPageId: b.fromPageId ? uuid.parse(b.fromPageId) : null,
-        });
-        break;
-      }
-      // "Leere Tage entfernen": the days chosen from the preview go to the trash.
-      case "journal.removeEmpty": {
-        const journal = await write();
-        result = await removeEmptyJournalDays(
-          user,
-          journal,
-          z.array(uuid).max(5000).parse(b.dayIds),
-          journalDate.parse(b.today),
-          journalZone(b.zone),
-        );
         break;
       }
       case "page.delete": {
@@ -3130,39 +2935,11 @@ async function runCommand(
         result = layout;
         break;
       }
-      case "dashboard.save":
-        result = await saveDashboard(await write(), b.tiles);
-        break;
       case "row.access":
         result = await setRowAccess(user, b);
         break;
       case "row.trash.purge":
         result = await purgeTrashedRow(user, b);
-        break;
-      // Saved searches became collections (#86); the old actions stay.
-      case "search.save":
-        result = await saveSearchAsCollection(user, b);
-        break;
-      case "search.delete":
-        await deleteCollection(user, b.searchId);
-        break;
-      case "collection.create":
-        result = await createCollection(user, b);
-        break;
-      case "collection.update":
-        result = await updateCollection(user, b);
-        break;
-      case "collection.delete":
-        result = await deleteCollection(user, b.collectionId);
-        break;
-      case "collection.restore":
-        result = await restoreCollection(user, b.collectionId);
-        break;
-      case "collection.duplicate":
-        result = await duplicateCollection(user, b);
-        break;
-      case "collection.reorder":
-        await reorderCollections(user, b);
         break;
       case "favorite.row": {
         const { row } = await requireRow(user, pid(), uuid.parse(b.rowId));
@@ -3487,30 +3264,11 @@ async function runCommand(
       case "domain.remove":
         result = await removeDomain(user, b);
         break;
-      case "sprint.setup":
-      case "sprint.create":
-      case "sprint.update":
-      case "sprint.start":
-      case "sprint.complete":
-      case "sprint.delete":
-      case "sprint.points": {
-        const p = await write();
-        if (p.kind !== "database") throw new HttpError(400, "Keine Datenbank.");
-        await autoDatabaseSnapshot(user, p);
-        result = await sprintCommand(user, p, action, b);
-        break;
-      }
       case "recordView.save":
         result = await saveRecordView(user, b);
         break;
       case "recordView.delete":
         result = await deleteRecordView(user, b);
-        break;
-      case "time.start":
-      case "time.stop":
-      case "time.add":
-      case "time.delete":
-        result = await timeCommand(user, await requirePage(user, pid()), action, b);
         break;
       // Changes to who belongs to a workspace take turns per workspace
       // (lockMembership): first the lock, then every check – also of the
@@ -4114,12 +3872,6 @@ async function runCommand(
   } catch (error) {
     console.error("Webhook-Ereignis fehlgeschlagen", error);
   }
-  // What it means for the checklist "Erste Schritte" (lib/getting-started.ts).
-  try {
-    await gettingStartedAfterCommand(user, action, b, result);
-  } catch (error) {
-    console.error("Checkliste „Erste Schritte“ nicht aktualisiert", error);
-  }
   for (const task of afterCommit)
     try {
       await task();
@@ -4287,8 +4039,6 @@ async function createWorkspaceInner(user: string, name: string) {
 import { inlineCommentCommand, messageInput } from "./inline-comments";
 import { commentAttachments, commentMentions, richCommentSchema } from "./comment-content";
 import { attachmentNote, commentPresenter, trashDroppedAttachments } from "./comment-extras";
-import { gettingStarted, gettingStartedAfterCommand, gettingStartedCommand } from "./getting-started";
-import { sampleSpaceCommand, sampleSpaceOf } from "./sample-space";
 import {
   archivedThreadsSchema,
   importInlineComments,
@@ -4323,7 +4073,6 @@ import { copyPublication } from "./publication-copy";
 import { purgeTrashedRow, restoreTrashedRow, trashRow } from "./row-trash";
 import { purgeTrashedFile, restoreFile, trashFiles, trashUnusedFiles } from "./file-trash";
 import { emptyTrash, purgeTemplate, purgeTrashedPage, restoreTrashedPage, trashDays } from "./trash";
-import { dashboardData, saveDashboard } from "./dashboard";
 import { discardTemplateDraft, openTemplateDraft, replaceTemplateContent, requireEditableTemplate, templateDraftInfo } from "./template-drafts";
 import { quotaCheckpoint, setWorkspaceQuota } from "./instance-ops";
 import { applyDatabaseProposal, forgetAiFields, prepareAiFields } from "./ai/database-fields";

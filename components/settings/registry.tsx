@@ -65,7 +65,6 @@ const WorkspacePrintSection = dynamic(() => loadView(() => import("./user/print"
 const SpacesSection = dynamic(() => loadView(() => import("./user/spaces")), { ssr: false, loading: Loading });
 const TagsSection = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
 const DataSection = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
-const TimeSection = dynamic(() => loadView(() => import("./user/time")), { ssr: false, loading: Loading });
 const AboutSection = dynamic(() => loadView(() => import("./user/about")), { ssr: false, loading: Loading });
 const StorageSection = dynamic(() => loadView(() => import("./admin/storage")), { ssr: false, loading: Loading });
 const ExportSection = dynamic(() => loadView(() => import("./admin/export")), { ssr: false, loading: Loading });
@@ -73,11 +72,13 @@ const MailSection = dynamic(() => loadView(() => import("./admin/mail")), { ssr:
 const PushSection = dynamic(() => loadView(() => import("./admin/push")), { ssr: false, loading: Loading });
 const AdminAiSection = dynamic(() => loadView(() => import("./admin/ai")), { ssr: false, loading: Loading });
 const SecuritySection = dynamic(() => loadView(() => import("./admin/security")), { ssr: false, loading: Loading });
-const SecurityCenterSection = dynamic(() => loadView(() => import("./admin/security-center")), { ssr: false, loading: Loading });
-const AuditSection = dynamic(() => loadView(() => import("./admin/audit")), { ssr: false, loading: Loading });
-const MonitoringSection = dynamic(() => loadView(() => import("./admin/monitoring")), { ssr: false, loading: Loading });
 const GeneralSection = dynamic(() => loadView(() => import("./admin/general")), { ssr: false, loading: Loading });
-const MaintenanceSection = dynamic(() => loadView(() => import("./admin/maintenance")), { ssr: false, loading: Loading });
+const EmptySection = () => null;
+const TimeSection = EmptySection;
+const SecurityCenterSection = EmptySection;
+const AuditSection = EmptySection;
+const MonitoringSection = EmptySection;
+const MaintenanceSection = EmptySection;
 
 export const ICONS: Record<string, Icon> = {
   BellRinging,

@@ -10,7 +10,7 @@ import { resolve, posix } from "node:path";
 import { all, one, transaction, audit } from "./db";
 import { HttpError, appUrl } from "./auth";
 import { requirePage, pageRole, spaceRole } from "./permissions";
-import { inPinJournal, journalDayTitlePattern, lockedPageIds, pinJournalPageIds, requireUnlocked } from "./journal-extras";
+import { inPinJournal, lockedPageIds, pinJournalPageIds, requireUnlocked } from "./journal-extras";
 import { encryptedPageIds, requirePlaintext, requirePlaintextSpace } from "./e2ee-server";
 import { database, rows } from "./api";
 import { relatedData } from "./related-data";
@@ -32,8 +32,6 @@ import { exportName } from "./export-name";
 // from the database, so they may return a promise (withLookups in render()).
 type AsyncMarkdownContext = Awaitable<MarkdownContext>;
 import { contentLocale, ct } from "./content-locale";
-import { dayTitle as localDayTitle, dayTitleFormatOf } from "./journal-title";
-import { dashboardSummary } from "./dashboard";
 import { commentText } from "./comment-content";
 import { toFrontmatter, type Frontmatter, type FrontmatterValue } from "./frontmatter";
 import { aliasList, pageAliases } from "./aliases";
@@ -596,53 +594,27 @@ async function collect(user: Identity, options: MarkdownExportOptions) {
     result.flowplan = flowplan;
     return result;
   }
-  // The custom day title pattern of each journal exported (#571), read once.
-  const patterns = new Map<string, Promise<string>>();
-  const dayTitlePattern = (journalId: string) => {
-    if (!patterns.has(journalId)) patterns.set(journalId, journalDayTitlePattern(journalId));
-    return patterns.get(journalId)!;
-  };
   for (const page of selected) {
     const path = paths.get(page.id)!,
       ctx = context(path, page);
-    // Pages have frontmatter for their aliases, tags and properties (as
-    // Obsidian reads them); journal days also name their page and date, so
-    // an import finds them.
     const aliases = pageAliases(page);
     const day = isExportedDay(path) ? page.journal_date! : null;
     const front: Frontmatter = {
       ...(aliases.length ? { aliases } : {}),
-      // Tags and property values (#70), read back by the import.
       ...(await metaFrontmatter(page.id, (uid) => members.get(uid))),
-      // A day's page and date; numbered captions (#84).
       ...(day || page.caption_numbers
         ? { flowplan: { ...(day ? { id: page.id, date: day } : {}), ...(page.caption_numbers ? { captions: "numbered" } : {}) } }
         : {}),
     };
-    // A day's own title in the language of the export (it was named in the
-    // language of whoever opened it first), in the form it was made in
-    // ("Titel des Tages", #560, #571), unless somebody renamed it. A title
-    // that is the ISO date has no language.
-    const pattern = day && page.parent_id ? await dayTitlePattern(page.parent_id) : "";
-    const form = day && page.title !== day ? dayTitleFormatOf(page.title, day, pattern) : null;
-    const heading = day && form ? localDayTitle(day, contentLocale(), form, pattern) : page.title;
+    const heading = page.title;
     let markdown = (Object.keys(front).length ? toFrontmatter(front) + "\n" : "") + `# ${markdownText(heading)}\n\n`;
     if (page.cover.startsWith("/api/files/")) {
       const cover = await ctx.url(page.cover);
       if (cover) markdown += `![Cover](<${markdownUrl(cover)}>)\n\n`;
     }
     if (page.kind === "document") await history(path, page.id, null, page.title);
-    if (page.kind === "notebook") {
-      // Notebooks removed.
-    } else if (page.kind === "workflow") {
-      // Workflows removed.
-    } else if (page.kind === "dashboard") {
-      // A text summary: the data of the tiles depends on who looks.
-      for (const tile of await dashboardSummary(user, page)) {
-        markdown += `## ${markdownText(tile.title)}\n\n`;
-        if (tile.text) markdown += `${tile.text.trim()}\n\n`;
-        else markdown += `*${markdownText(tile.source ? `${tile.kind} · ${tile.source}` : tile.kind)}*\n\n`;
-      }
+    if (page.kind === "notebook" || page.kind === "workflow" || page.kind === "dashboard") {
+      // Removed page kinds.
     } else if (page.kind === "document" || page.kind === "journal")
       markdown += (await render(
         (await one<{ html: string }>(

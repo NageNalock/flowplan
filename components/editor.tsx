@@ -10,7 +10,10 @@ import { reveal } from "@/lib/motion";
 import { nativeScan, nativeScanAvailable } from "@/lib/native-app";
 import { useLocale, useT } from "./i18n";
 import { MentionPicker, linkJournalDay, type MentionChoice, type ReferenceOptionProps } from "./mention-picker";
-import { localDate as todayLocal } from "@/lib/journal-links";
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 import { TaskDue, pickTaskDue } from "@/lib/task-due-plugin";
 import { atOpensMention, typedMenu } from "@/lib/mention-trigger";
 import type { AnnotationResult } from "./image-annotator";

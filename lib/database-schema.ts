@@ -1,8 +1,5 @@
-import { timelineSchema } from "./database-timeline";
 import { calendarSchema } from "./database-calendar";
 import { gallerySchema } from "./database-gallery";
-import { feedSchema } from "./database-feed";
-import { chartSchema } from "./database-chart";
 import { filterSchema, filterGroupSchema } from "./database-filters";
 import { z } from "zod";
 import { OPTION_COLORS } from "./option-colors";
@@ -120,11 +117,11 @@ export const view = z
       // Flashcards (docs/specs/flashcards.md): the deck's overview and session.
       "study",
     ]),
-    chart: chartSchema.optional(),
+    chart: z.record(z.string(), z.unknown()).optional(),
     study: z.record(z.string(), z.unknown()).optional(),
-    feed: feedSchema.optional(),
+    feed: z.record(z.string(), z.unknown()).optional(),
     gallery: gallerySchema.optional(),
-    timeline: timelineSchema.optional(),
+    timeline: z.record(z.string(), z.unknown()).optional(),
     calendar: calendarSchema.optional(),
     filters: z.array(filterSchema).max(30),
     filterGroup: filterGroupSchema.optional(),

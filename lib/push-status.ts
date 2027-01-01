@@ -27,10 +27,14 @@ import { DEFAULT_PUSH_RELAY, relayConfig, strictOrigin } from "./push-relay";
 import { EXPO_ENDPOINT, RELAY_ENDPOINT } from "./push";
 import { dataDir, pushDeliveries, type PushDeliveries } from "./metrics";
 import { allow } from "./action-limits";
-import { requireOpsAdmin } from "./admin-ops";
 import { HttpError } from "./auth";
 import { ct } from "./content-locale";
 import type { Identity } from "./types";
+
+function requireOpsAdmin(user: Identity): Identity {
+  if (!user.isAdmin || user.apiScope) throw new HttpError(403, "Nur für Instanz-Administratoren im Browser.");
+  return user;
+}
 
 export const PROBE_TIMEOUT_MS = 5000;
 export const PROBE_MAX_AGE_MS = 60_000;

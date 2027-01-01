@@ -22,10 +22,9 @@ import { adminGroup, HttpError } from "./auth";
 import { allow } from "./action-limits";
 import { cellText } from "./cell-text";
 import { contentLocale, ct } from "./content-locale";
-import { calendarRange } from "./database-calendar";
+import { calendarRange, scheduleFields } from "./database-calendar";
 import { queryRows } from "./database";
 import { doneRule, dueField, isDone, type DatabaseSettings } from "./database-settings-schema";
-import { scheduleFields } from "./database-timeline";
 import { validZone } from "./date-values";
 import { openTasksEverywhere, taskKey } from "./doc-tasks";
 import { priorityField, priorityRank, sortTasks, type OrderedTask } from "./task-order";
@@ -36,7 +35,6 @@ import { formatFieldNumber } from "./field-format";
 import { localizedMessage } from "./i18n-errors";
 import { isLocale, localeTag, pickLocale, type Locale } from "./i18n";
 import { hasEntryData, journalLocked, journalSettings, lockedPageIds, dayEntry } from "./journal-extras";
-import { hasOwnEntry } from "./journal";
 import { pageLocationHash } from "./page-location";
 import { pageRole } from "./permissions";
 import { occurrenceDates, parseRecurrence } from "./recurrence";
@@ -45,10 +43,8 @@ import { hiddenRowIds, visibleRows } from "./row-access";
 import { fixedLanguage } from "./user-locale";
 import { ensureCatalog } from "./i18n-catalogs-server";
 import { personJobs } from "./background-jobs";
-import { activeAlerts, workerStatuses } from "./admin-ops";
 import { diskUsage, liveNumbers } from "./metrics";
 import { scheduledBackupStatus } from "./scheduled-backup";
-import { stopRunning } from "./time-tracking";
 import { transcriptionEnabled } from "./transcribe";
 import { identityFromDeviceToken } from "./mobile-devices";
 import { widgetThemes } from "./mobile-widget-theme";
@@ -889,15 +885,8 @@ export async function habitDay(user: Identity, page: Page, date: string) {
   const row = (await visibleRows(user, page, candidates))[0] || null;
   return { fields, shown, dateField, checks, row };
 }
-const writtenOn = async (dayPage: Page, date: string) => {
-  const doc = await one<{ state: Uint8Array | null; html: string }>("SELECT state,html FROM documents WHERE page_id=?", dayPage.id);
-  let own = false;
-  if (doc)
-    rewriteStoredDocument(doc.state, doc.html, (node) => {
-      own = hasOwnEntry(node, date);
-      return null;
-    });
-  return own || await hasEntryData(dayPage.id);
+const writtenOn = async (dayPage: Page, _date: string) => {
+  return await hasEntryData(dayPage.id);
 };
 async function journalData(ctx: Context, config: WidgetConfig<"journal">) {
   const { user, today } = ctx;
@@ -1130,8 +1119,6 @@ export async function finishFocus(user: Identity, now = Date.now()) {
   if (!focus || !focus.timer || focus.stopped_at) return;
   const end = focus.started_at + focus.focus_ms;
   if (now < end) return;
-  const running = await one<{ row_id: string; start: number }>(`SELECT row_id,start FROM time_entries WHERE user_id=? AND "end" IS NULL`, user.id);
-  if (running && running.row_id === focus.row_id && running.start >= focus.started_at - 5000) await stopRunning(user.id, end);
   await run("UPDATE widget_focus SET stopped_at=? WHERE user_id=?", end, user.id);
 }
 export async function focusState(user: Identity, now = Date.now()) {
@@ -1190,15 +1177,9 @@ export async function incidentState(now = Date.now()) {
   const live = await liveNumbers(now);
   if (live.requestsHour >= INCIDENT_MIN_REQUESTS && live.errorRate > INCIDENT_ERROR_RATE)
     issues.push({ code: "error_rate", text: ct("Fehlerquote erhöht", "Error rate raised"), value: Math.round(live.errorRate * 1000) / 10 });
-  const failing = (await workerStatuses(now)).filter((w) => w.active && w.error && (w.errorAt ?? 0) >= now - 86_400_000 && w.key !== "backup");
-  if (failing.length) issues.push({ code: "worker_failing", text: ct("Hintergrunddienst fehlerhaft", "Background worker failing"), value: failing.length });
   const disk = diskUsage();
   if (disk && disk.total > 0 && (disk.total - disk.free) / disk.total > 0.9)
     issues.push({ code: "disk_full", text: ct("Speicherplatz über 90 %", "Disk over 90 %"), value: Math.round(((disk.total - disk.free) / disk.total) * 100) });
-  for (const alert of await activeAlerts(now)) {
-    if (alert.event === "storage_high") issues.push({ code: "storage_high", text: ct("Arbeitsbereich fast voll", "Workspace nearly full") });
-    if (alert.event === "login_failures") issues.push({ code: "login_failures", text: ct("Viele fehlgeschlagene Anmeldungen", "Many failed sign-ins"), value: Number(alert.detail) || undefined });
-  }
   const critical = issues.some((i) => i.code === "backup_failed" || i.code === "disk_full" || i.code === "error_rate");
   return { level: !issues.length ? ("ok" as const) : critical ? ("critical" as const) : ("warning" as const), issues: issues.slice(0, 6) };
 }

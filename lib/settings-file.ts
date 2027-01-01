@@ -61,8 +61,6 @@ import { instanceSettings, instanceSettingsSchema, saveInstanceSettings, type In
 import { instanceSettingsChanged } from "./instance-settings-events";
 import { toolbarLayoutSchema } from "./toolbar-layout";
 import { hiddenModulesSchema } from "./feature-modules-schema";
-import { maintenanceNotice, maintenanceSchema, saveMaintenance } from "./admin-ops";
-import { removeSftpBackup, saveSftpBackup, sftpBackupSettings, sftpOptionsSchema } from "./sftp-backup";
 import { aiFeatureFlags, aiInstanceSchema, aiPriceSchema, aiProviderSchema, instanceAiSettings, instanceKey, saveInstanceAi } from "./ai/settings";
 import { afterSchema, checkedAfter, cleanLimits, hasLimit, instanceModelOptions, limitsSchema, quotaRules, quotaSettings, quotaSettingsSchema } from "./ai/quota";
 import { MODEL_NAME, modelRules } from "./ai/model-policy";
@@ -88,7 +86,7 @@ const has = (o: Obj, k: string) => Object.hasOwn(o, k);
 const secretMarker = z.object({ set: z.boolean() }).strict();
 type SecretMarker = z.infer<typeof secretMarker>;
 // Every secret the file knows, by its path.
-export const SECRET_PATHS = ["instance.sftpBackup.password", "instance.sftpBackup.privateKey", "instance.sftpBackup.passphrase", "ai.apiKey"] as const;
+export const SECRET_PATHS = ["ai.apiKey"] as const;
 export type SecretPath = (typeof SECRET_PATHS)[number];
 
 // Administration's instance settings, without the starter content (a space
@@ -104,16 +102,12 @@ const fileSchemas = () => (schemas ??= buildSchemas());
 const instanceKeys = () => fileSchemas().instanceKeys;
 function buildSchemas() {
   const instanceKeys = Object.keys(instanceSettingsSchema.shape).filter((k) => !NOT_IN_FILE.has(k)) as (keyof InstanceSettings)[];
-  const sftp = sftpOptionsSchema.extend({ password: secretMarker.optional(), privateKey: secretMarker.optional(), passphrase: secretMarker.optional() }).strict();
   const instance = z
     .object({
       ...Object.fromEntries(instanceKeys.map((k) => [k, instanceSettingsSchema.shape[k]])),
-      // Read leniently in the store; in the file as strictly as they are saved.
       toolbarLayoutDefault: toolbarLayoutSchema,
       modulesDefault: hiddenModulesSchema,
       modulesOff: hiddenModulesSchema,
-      maintenance: z.object(maintenanceSchema.unwrap().shape).strict().nullable(),
-      sftpBackup: sftp.nullable(),
     })
     .partial()
     .strict();
@@ -199,23 +193,6 @@ async function currentSections() {
   const s = await instanceSettings();
   const instance: Obj = {};
   for (const k of instanceKeys()) instance[k] = s[k];
-  instance.maintenance = await maintenanceNotice();
-  const sftp = await sftpBackupSettings();
-  instance.sftpBackup = sftp.host
-    ? {
-        enabled: sftp.enabled,
-        host: sftp.host,
-        port: sftp.port,
-        username: sftp.username,
-        auth: sftp.auth,
-        directory: sftp.directory,
-        keep: sftp.keep,
-        uploads: sftp.uploads,
-        password: { set: sftp.hasPassword },
-        privateKey: { set: sftp.hasPrivateKey },
-        passphrase: { set: sftp.hasPassphrase },
-      }
-    : null;
   const a = await instanceAiSettings();
   const ai: Obj = {};
   for (const k of AI_SETTING_KEYS) ai[k] = a[k];
@@ -248,8 +225,6 @@ async function currentSections() {
 export async function exportSettingsFile(user: Identity) {
   requireAdmin(user);
   const { instance, ai } = await currentSections();
-  if (instance.maintenance === null) delete instance.maintenance;
-  if (instance.sftpBackup === null) delete instance.sftpBackup;
   const limits: Obj = {};
   return { format: SETTINGS_FILE_FORMAT, version: SETTINGS_FILE_VERSION, _exportedAt: new Date().toISOString(), instance, ai, limits };
 }
@@ -405,26 +380,6 @@ async function applyInstance(user: Identity, file: Obj, now: Obj, errors: Settin
       const saved = await saveInstanceSettings(settings);
       if (real) await instanceSettingsChanged(user, previous, saved);
     }, "instance", errors);
-  }
-  if (has(file, "maintenance") && !same(file.maintenance, now.maintenance)) await step(() => saveMaintenance(user.id, file.maintenance), "instance.maintenance", errors);
-  if (has(file, "sftpBackup")) {
-    const want = file.sftpBackup as (Obj & Partial<Record<"password" | "privateKey" | "passphrase", SecretMarker>>) | null;
-    if (want === null) {
-      if (now.sftpBackup !== null) await step(() => removeSftpBackup(user.id), "instance.sftpBackup", errors);
-    } else {
-      const current = await sftpBackupSettings();
-      const lacks = (["password", "privateKey", "passphrase"] as const).filter((k) => want[k]?.set && !current[k === "password" ? "hasPassword" : k === "privateKey" ? "hasPrivateKey" : "hasPassphrase"]);
-      for (const k of lacks) missing.add(`instance.sftpBackup.${k}`);
-      // Without the secret its sign-in needs, the target is not taken over:
-      // the administration could not save it either.
-      const needed = want.auth === "password" ? "password" : "privateKey";
-      if (lacks.includes(needed)) notes.push({ path: "instance.sftpBackup", code: "needs_secret", value: needed });
-      else {
-        const { password: _p, privateKey: _k, passphrase: _s, ...options } = want;
-        const compare = { ...options, password: { set: current.hasPassword }, privateKey: { set: current.hasPrivateKey }, passphrase: { set: current.hasPassphrase } };
-        if (!same(compare, now.sftpBackup)) await step(() => saveSftpBackup(user.id, options), "instance.sftpBackup", errors);
-      }
-    }
   }
 }
 

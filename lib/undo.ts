@@ -11,7 +11,7 @@ import { cellText } from "./cell-text";
 import { isEmptyValue } from "./empty-value";
 import { tr } from "./locale-tag";
 import { subtree, type Command, type PageLike } from "./optimistic-commands";
-import { scheduleFields } from "./database-timeline";
+import { scheduleFields } from "./database-calendar";
 import type { Bootstrap, Page } from "./types";
 
 export type UndoState = { boot: Bootstrap; data: PageLike | null };

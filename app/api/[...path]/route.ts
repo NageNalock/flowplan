@@ -1,41 +1,13 @@
-// The one route file under app/api: every API address reaches its handler
-// through this catch-all (lib/api-routes.ts). Each route file was a server
-// entry of its own, with its own copy of the shared core (database,
-// permissions, rate limits …, about 1.2 MB) in the build – with the other
-// entries and the dynamic imports 95 copies, 113 MB of the image (see also
-// turbopackServerSideNestedAsyncChunking in next.config.ts). The handlers
-// stay as they were, next to their address (app/api/<address>/handler.ts);
-// the table below names each one under the pattern its route file had, and
-// the matching, params and methods follow Next.js's routing. Addresses
-// without a handler of their own go to the general one (./handler.ts), as
-// they came to this catch-all before. A new API route is a handler.ts and a
-// line here, not a route.ts (tests/api-routes.test.ts).
-//
-// Route files of their own stay where Next.js needs them or where the core
-// is not involved: pages and metadata files, proxy.ts and instrumentation.ts,
-// and the routes outside /api (/.well-known/flowplan-push, /i18n, /llms.txt,
-// and the files served from packages: /libredwg, /occt, /pdfjs, /typst, and
-// the shipped draw.io, /drawio) –
-// moving those here would need rewrites, which give each a second address
-// under /api (with the API's headers and proxy rules), for little gain: of
-// them only /.well-known/flowplan-push and /llms.txt load the core.
 import type { NextRequest } from "next/server";
 import { existsSync } from "node:fs";
 import { apiRoutes, matchApiRoute, routeMethod, type RouteModule } from "@/lib/api-routes";
 import { blockedRequest } from "@/lib/security-events";
 import * as general from "./handler";
 import * as adminInstanceBackup from "../admin/instance-backup/handler";
-import * as adminInstanceMove from "../admin/instance-move/handler";
-import * as adminMonitoring from "../admin/monitoring/handler";
-import * as adminOperations from "../admin/operations/handler";
 import * as adminPush from "../admin/push/handler";
-import * as adminSecurity from "../admin/security/handler";
-import * as adminSftpBackup from "../admin/sftp-backup/handler";
-import * as adminSummary from "../admin/summary/handler";
 import * as aiPath from "../ai/[...path]/handler";
 import * as authAction from "../auth/[action]/handler";
 import * as backup from "../backup/handler";
-import * as banners from "../banners/handler";
 import * as exportDocx from "../export/docx/handler";
 import * as exportPdf from "../export/pdf/handler";
 import * as filesIdHtml from "../files/[id]/html/handler";
@@ -45,21 +17,17 @@ import * as filesIdSheet from "../files/[id]/sheet/handler";
 import * as healthLive from "../health/live/handler";
 import * as healthReady from "../health/ready/handler";
 import * as health from "../health/handler";
-import * as maintenance from "../maintenance/handler";
 import * as markdownExport from "../markdown-export/handler";
 import * as mcp from "../mcp/handler";
 import * as desktopMcp from "../mcp/desktop/handler";
-import * as metrics from "../metrics/handler";
 import * as mobileAction from "../mobile/[action]/handler";
 import * as mobileCaptureAction from "../mobile/capture/[action]/handler";
 import * as mobileIntentsAction from "../mobile/intents/[action]/handler";
 import * as mobileNotifications from "../mobile/notifications/handler";
 import * as mobileWidgetsAction from "../mobile/widgets/[action]/handler";
-import * as movePath from "../move/[...path]/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
 import * as related from "../related/handler";
-import * as setupRestore from "../setup/restore/handler";
 import * as shareTokenFilesFileIdHtml from "../share/[token]/files/[fileId]/html/handler";
 import * as shareTokenFilesFileIdOffice from "../share/[token]/files/[fileId]/office/handler";
 import * as shareTokenFilesFileIdOfficeImage from "../share/[token]/files/[fileId]/office/image/handler";
@@ -71,28 +39,17 @@ import * as shareTokenLive from "../share/[token]/live/handler";
 import * as shareToken from "../share/[token]/handler";
 import * as shareTokenUnlock from "../share/[token]/unlock/handler";
 import * as siteInfo from "../site-info/handler";
-import * as timeReports from "../time-reports/handler";
 import * as transcribePath from "../transcribe/[...path]/handler";
 
-// Every handler ran as nodejs and dynamic (most said so, the others are
-// dynamic by their [params] and use the request); none sets more route
-// segment options.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const routes = apiRoutes([
   ["admin/instance-backup", adminInstanceBackup],
-  ["admin/instance-move", adminInstanceMove],
-  ["admin/monitoring", adminMonitoring],
-  ["admin/operations", adminOperations],
   ["admin/push", adminPush],
-  ["admin/security", adminSecurity],
-  ["admin/sftp-backup", adminSftpBackup],
-  ["admin/summary", adminSummary],
   ["ai/[...path]", aiPath],
   ["auth/[action]", authAction],
   ["backup", backup],
-  ["banners", banners],
   ["export/docx", exportDocx],
   ["export/pdf", exportPdf],
   ["files/[id]/html", filesIdHtml],
@@ -102,21 +59,17 @@ const routes = apiRoutes([
   ["health/live", healthLive],
   ["health/ready", healthReady],
   ["health", health],
-  ["maintenance", maintenance],
   ["markdown-export", markdownExport],
   ["mcp", mcp],
   ["mcp/desktop", desktopMcp],
-  ["metrics", metrics],
   ["mobile/[action]", mobileAction],
   ["mobile/capture/[action]", mobileCaptureAction],
   ["mobile/intents/[action]", mobileIntentsAction],
   ["mobile/notifications", mobileNotifications],
   ["mobile/widgets/[action]", mobileWidgetsAction],
-  ["move/[...path]", movePath],
   ["print/[token]", printToken],
   ["print", print],
   ["related", related],
-  ["setup/restore", setupRestore],
   ["share/[token]/files/[fileId]/html", shareTokenFilesFileIdHtml],
   ["share/[token]/files/[fileId]/office", shareTokenFilesFileIdOffice],
   ["share/[token]/files/[fileId]/office/image", shareTokenFilesFileIdOfficeImage],
@@ -128,7 +81,6 @@ const routes = apiRoutes([
   ["share/[token]", shareToken],
   ["share/[token]/unlock", shareTokenUnlock],
   ["site-info", siteInfo],
-  ["time-reports", timeReports],
   ["transcribe/[...path]", transcribePath],
 ] as [string, RouteModule][]);
 
@@ -137,9 +89,6 @@ async function dispatch(request: NextRequest, context: Context) {
   const maintenanceFile = process.env.FLOWPLAN_MAINTENANCE_FILE;
   if (maintenanceFile && request.nextUrl.pathname !== "/api/health/ready" && existsSync(maintenanceFile))
     return Response.json({ error: "Flowplan is updating. Try again shortly." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "30" } });
-  // Blocked addresses (Administration → Sicherheit) get only a refusal.
-  // proxy.ts does that for requests without a body; its matcher leaves out
-  // those with one, so the block applies here too, before any handler.
   if (await blockedRequest(request.headers))
     return new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
   const { path } = await context.params;

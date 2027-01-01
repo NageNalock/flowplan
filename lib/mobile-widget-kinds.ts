@@ -16,14 +16,10 @@ import { Temporal } from "@js-temporal/polyfill";
 import { all, one, run } from "./db";
 import { HttpError } from "./auth";
 import { ct } from "./content-locale";
-import { computeMetric } from "./dashboard-metric";
-import { parseTiles } from "./dashboard-schema";
 import { doneRule, dueField, isDone, type DatabaseSettings } from "./database-settings-schema";
 import { hasOffset, instantOf, isTimed, validDateValue } from "./date-values";
 import { openTasksEverywhere, taskKey } from "./doc-tasks";
 import { visibleFields } from "./field-access";
-import { readingNow } from "./library";
-import { libraryPages } from "./library-server";
 import { hiddenRowIds, visibleRows } from "./row-access";
 import { toPlain } from "./inline-markdown";
 import { cellText } from "./cell-text";
@@ -194,38 +190,8 @@ async function recentReading(ctx: Context, max: number) {
   return items;
 }
 
-async function libraryReading(ctx: Context, max: number) {
-  const found: (ReadingItem & { at: number })[] = [];
-  for (const wid of await workspaceIds(ctx.user)) {
-    const { spaces, pages } = await libraryPages(ctx.user, wid);
-    if (!spaces.length) continue;
-    const visits = (await all<{ page_id: string; seen_at: number }>(
-      `SELECT v.page_id,v.seen_at FROM page_visits v JOIN pages p ON p.id=v.page_id WHERE v.user_id=? AND p.workspace_id=? AND p.deleted_at IS NULL ORDER BY v.seen_at DESC LIMIT 300`,
-      ctx.user.id,
-      wid,
-    )).map((v) => ({ pageId: v.page_id, seenAt: Number(v.seen_at) }));
-    const encrypted = new Set<string>();
-    for (const s of spaces) if ((await spaceInfo(s.id))?.encrypted) encrypted.add(s.id);
-    for (const r of readingNow(pages, spaces.map((s) => s.id), visits, max)) {
-      const base = { id: r.page.id, kind: "book", url: url(r.page.id), lastOpened: iso(r.seenAt), at: r.seenAt };
-      found.push(
-        encrypted.has(r.spaceId)
-          ? { ...base, title: "", icon: "", encrypted: true }
-          : {
-              ...base,
-              title: clip(r.book.title || untitled()),
-              icon: r.book.icon,
-              // How far into the book: the page read last of all its pages.
-              progress: Math.round((r.position / Math.max(1, r.total)) * 100) / 100,
-              ...(r.page.id !== r.book.id ? { detail: clip(r.page.title || untitled(), 60) } : {}),
-            },
-      );
-    }
-  }
-  return found
-    .sort((a, b) => b.at - a.at)
-    .slice(0, max)
-    .map(({ at: _at, ...item }) => item);
+async function libraryReading(_ctx: Context, _max: number): Promise<ReadingItem[]> {
+  return [];
 }
 
 export async function readingData(ctx: Context, config: WidgetConfig<"reading">) {
@@ -233,55 +199,9 @@ export async function readingData(ctx: Context, config: WidgetConfig<"reading">)
   return { title: config.source === "library" ? ct("Weiterlesen", "Continue reading") : ct("Zuletzt geöffnet", "Recently opened"), source: config.source, items };
 }
 
-// ---- metric: a dashboard's key figure ----
-
-const SERIES_DAYS = 30;
-
 export async function metricData(ctx: Context, config: WidgetConfig<"metric">) {
   const access = await requireAccess(ctx.user, config.dashboardId);
-  if (access.page.kind !== "dashboard") throw new HttpError(400, ct("Kein Dashboard.", "Not a dashboard."));
-  const heading = headingOf(access);
-  if (access.locked || access.encrypted) return { title: heading, ...status(access), url: url(access.page.id) };
-  const tile = parseTiles((await one<{ tiles: string }>("SELECT tiles FROM dashboards WHERE page_id=?", access.page.id))?.tiles).find((t) => t.id === config.widgetId);
-  if (!tile || tile.type !== "number") throw new HttpError(404, ct("Kachel nicht gefunden.", "Tile not found."));
-  // The source as the dashboard shows it: readable, in the dashboard's
-  // workspace, not behind a PIN (lib/dashboard.ts); otherwise nothing of it.
-  const source = await pageAccess(ctx.user, tile.source);
-  if (!source || source.page.kind !== "database" || source.page.workspace_id !== access.page.workspace_id || source.locked)
-    return { title: heading, label: clip(tile.title || "", 40), available: false, url: url(access.page.id) };
-  if (source.encrypted) return { title: heading, label: clip(tile.title || "", 40), encrypted: true, url: url(access.page.id) };
-  const metric = await computeMetric(ctx.user, { source: tile.source, view: tile.view, aggregate: tile.aggregate, field: tile.field });
-  // One value per day, as the counter widget keeps it (widget_counter_days).
-  const key = createHash("sha256").update(JSON.stringify(["metric", ctx.user.id, config.dashboardId, config.widgetId])).digest("hex");
-  await run(
-    "INSERT INTO widget_counter_days(key,user_id,day,value,at) VALUES(?,?,?,?,?) ON CONFLICT(key,day) DO UPDATE SET value=excluded.value,at=excluded.at",
-    key,
-    ctx.user.id,
-    ctx.today,
-    metric.value,
-    ctx.now,
-  );
-  const stored = await all<{ day: string; value: number | null }>(
-    "SELECT day,value FROM widget_counter_days WHERE key=? AND day>=? AND day<=? ORDER BY day",
-    key,
-    shift(ctx.today, -(SERIES_DAYS - 1)),
-    ctx.today,
-  );
-  const series = stored.map((r) => r.value).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  const before = stored.filter((r) => r.day < ctx.today && typeof r.value === "number").pop();
-  const label = tile.title || [metric.source, metric.view].filter(Boolean).join(" · ") || untitled();
-  const percent = metric.field && tile.aggregate !== "count" && (await visibleFields(ctx.user, source.page, parse<Field[]>((await one<{ fields: string }>("SELECT fields FROM databases WHERE page_id=?", source.page.id))?.fields, []))).find((f) => f.id === tile.field)?.format === "percent";
-  return {
-    title: heading,
-    label: clip(label, 60),
-    value: metric.value,
-    ...(percent ? { unit: "%" } : {}),
-    formatted: metric.formatted,
-    ...(series.length > 1 ? { series } : {}),
-    ...(before && metric.value !== null ? { delta: Math.round((metric.value - Number(before.value)) * 1e6) / 1e6 } : {}),
-    ...(tile.target !== null ? { target: tile.target } : {}),
-    url: url(access.page.id),
-  };
+  return { title: headingOf(access), label: "", available: false, url: url(access.page.id) };
 }
 
 // ---- deadline: one due date ----
@@ -343,21 +263,8 @@ export async function deadlineData(ctx: Context, config: WidgetConfig<"deadline"
 
 // ---- Option lists ----
 
-async function dashboardChoices(user: Identity) {
-  const out: (ReturnType<typeof listedPage> & { widgets: { id: string; name: string }[] })[] = [];
-  for (const page of await readablePages(user, ["dashboard"], 200)) {
-    if (page.encrypted || page.pinLocked) continue;
-    const tiles = parseTiles((await one<{ tiles: string }>("SELECT tiles FROM dashboards WHERE page_id=?", page.id))?.tiles).filter((t) => t.type === "number");
-    if (!tiles.length) continue;
-    const widgets = await mapAsync(tiles, async (t) => {
-      if (t.title) return { id: t.id, name: clip(t.title, 40) };
-      const source = await pageAccess(user, "source" in t ? t.source : null);
-      return { id: t.id, name: source && !source.locked && !source.encrypted ? clip(source.page.title || untitled(), 40) : ct("Kennzahl", "Key figure") };
-    });
-    out.push({ ...listedPage(page), widgets });
-    if (out.length >= 100) break;
-  }
-  return out;
+async function dashboardChoices(_user: Identity) {
+  return [] as (ReturnType<typeof listedPage> & { widgets: { id: string; name: string }[] })[];
 }
 
 async function deadlineChoices(user: Identity, pageId: string | null) {

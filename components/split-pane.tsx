@@ -36,7 +36,6 @@ import type { AiStatus } from "@/lib/ai/features";
 
 const DocumentEditor = dynamic(() => loadView(() => import("./editor")), { ssr: false, loading: () => <PageSkeleton compact /> });
 const DatabaseView = dynamic(() => loadView(() => import("./database-view")), { ssr: false, loading: () => <ViewSkeleton /> });
-const DashboardView = dynamic(() => loadView(() => import("./dashboard-view")), { ssr: false });
 const CoverPicker = dynamic(() => loadView(() => import("./cover-picker").then((m) => ({ default: m.CoverPicker }))), { ssr: false });
 
 type PaneData = DatabaseData & {
@@ -46,7 +45,7 @@ type PaneData = DatabaseData & {
   state: string | null;
   generation: string;
   whiteboard?: { state: string; generation: string };
-  dashboard?: import("./dashboard-view").DashboardPayload;
+  dashboard?: unknown;
   locked?: { journalId: string };
   journal?: unknown;
   properties?: import("@/lib/page-properties").PageMeta;
@@ -305,21 +304,7 @@ export function SplitPane({
         />
       </>
     );
-  } else if (data.page.kind === "dashboard" && data.dashboard)
-    body = (
-      <DashboardView
-        key={data.page.id}
-        pageId={data.page.id}
-        dashboard={data.dashboard}
-        editable={editable}
-        userId={userId}
-        members={members}
-        pages={pages}
-        onRefresh={reload}
-        onError={onError}
-      />
-    );
-  else if (data.page.kind === "document" && !data.locked && !data.journal)
+  } else if (data.page.kind === "document" && !data.locked && !data.journal)
     body = (
       <DocumentEditor
         key={`${data.page.id}-${data.generation}`}

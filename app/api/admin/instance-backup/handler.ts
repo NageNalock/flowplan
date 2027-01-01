@@ -9,13 +9,10 @@ import { requireAdmin } from "@/lib/permissions";
 import { audit } from "@/lib/db";
 import {
   INSTANCE_ARCHIVE_LIMIT,
-  PGDUMP_MAGIC,
   cancelRestore,
   instanceBackupStream,
-  stageDumpRestore,
   stageInstanceRestore,
 } from "@/lib/instance-backup";
-import { dateFromName, head } from "@/lib/setup-restore";
 import { encryptionEnabled, fileIsEncrypted, sealStream, unsealFile } from "@/lib/encryption";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,8 +23,7 @@ const failure = (e: unknown) => {
     { status: e instanceof HttpError ? e.status : serverError(e) },
   );
 };
-// Download of the whole instance (admins only), streamed. With
-// FLOWPLAN_ENCRYPTION_KEY encrypted on the way (flowplan-instanz-….zip.enc).
+
 export async function GET() {
   try {
     const user = await requireUser();
@@ -54,12 +50,7 @@ export async function GET() {
     return failure(e);
   }
 }
-// Upload of a backup; it is checked now and applied on the next restart.
-// An encrypted one (.zip.enc, .dump.enc) is decrypted first, with the
-// current or an earlier key. The whole instance (.zip), or on PostgreSQL a
-// scheduled backup (flowplan-….dump, pg_dump): only the database, the
-// files stay (lib/instance-backup.ts, stageDumpRestore). The file name
-// comes as ?name= (the date of a scheduled backup is in it).
+
 export async function POST(req: Request) {
   const dir = resolve(process.env.FLOWPLAN_DATA_DIR || "./data", "tmp");
   const file = resolve(dir, `instance-upload-${randomUUID()}.zip`);
@@ -92,9 +83,7 @@ export async function POST(req: Request) {
       }
       zip = plain;
     }
-    const summary = head(zip, 5).equals(PGDUMP_MAGIC)
-      ? await stageDumpRestore(zip, dateFromName(new URL(req.url).searchParams.get("name")))
-      : await stageInstanceRestore(zip);
+    const summary = await stageInstanceRestore(zip);
     await audit(user.id, "instance.restore.staged", "", JSON.stringify(summary));
     return Response.json(summary);
   } catch (e) {
@@ -104,6 +93,7 @@ export async function POST(req: Request) {
     rmSync(plain, { force: true });
   }
 }
+
 export async function DELETE(req: Request) {
   try {
     await checkOrigin(req);

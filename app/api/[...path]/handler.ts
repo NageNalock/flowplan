@@ -11,11 +11,8 @@ import { linkTargets } from "@/lib/link-targets";
 import { contentLocale, withRequestLocale } from "@/lib/content-locale";
 import { domainAllowed, domainRobots, domainSettings, domainSitemap, verifyDomain } from "@/lib/custom-domains";
 import { aiAllowedUsers, instanceAiSettings } from "@/lib/ai/settings";
-import { recordTime, timeReport } from "@/lib/time-tracking";
-import { sprintCharts } from "@/lib/sprints";
 import { crossRecords, recordViews } from "@/lib/cross-records";
 import { transferTargets } from "@/lib/row-transfer";
-import { computeMetric, metricSchema, metricSources } from "@/lib/dashboard-metric";
 import { limitedRequest, readFormData, readJsonLimited, readTextLimited } from "@/lib/request-body";
 import { requireBodySize, sanitizeFileName, stripLocationFile, uploadMime } from "@/lib/upload-safety";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -63,7 +60,6 @@ import { recordActivity, userActivity } from "@/lib/user-activity";
 import { pageShares } from "@/lib/page-share";
 import { documentLog, encryptedArchive, identityOf, isEncryptedPage, requirePlaintext, requirePlaintextSpace, spaceKeys } from "@/lib/e2ee-server";
 import { exportablePages, markdownExportStatus, runMarkdownExports, setMarkdownExport } from "@/lib/scheduled-markdown-export";
-import { libraryOverview, searchLibrary, spaceLibrary } from "@/lib/library-server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { storeUpload, storeUploadFile } from "@/lib/page-upload";
@@ -94,11 +90,9 @@ import type { Page } from "@/lib/types";
 import { searchWorkspace, recentlyVisited, refreshSearchIndex } from "@/lib/search-index";
 import { offThread } from "@/lib/worker-pool";
 import { recordSearchVisit } from "@/lib/search-visits";
-import { COLLECTION_RESULTS, COLLECTION_RESULTS_MAX, listCollections, previewQuery, runCollection } from "@/lib/collections";
 import { tagListing } from "@/lib/page-properties-server";
 import { rowSnapshotChanges, snapshotChanges } from "@/lib/version-history";
 import { importZip } from "@/lib/zip-import";
-import { noteGettingStarted } from "@/lib/getting-started";
 import { documentAuthors } from "@/lib/document-authors";
 import { transaction } from "@/lib/db";
 import { importMarkdownRecords, markdownEntries } from "@/lib/markdown-records";
@@ -120,7 +114,6 @@ import { pagePreview } from "@/lib/page-preview";
 import { blockPreview, searchBlocks } from "@/lib/block-links";
 import { withActivity } from "@/lib/page-activity";
 import { myTasks, otherWorkspaceTasks } from "@/lib/doc-tasks";
-import { allWorkspaceTasks } from "@/lib/all-workspace-tasks";
 import { userUnassignedTasks } from "@/lib/unassigned-tasks-pref";
 import { canAddPersonalTask, personalTaskPage } from "@/lib/personal-tasks";
 import { myTaskTarget, taskTargetDatabases } from "@/lib/my-task-target";
@@ -249,18 +242,7 @@ import { downloadImage, searchImages } from "@/lib/image-search";
 import { GIF_MAX_BYTES, gifProvider, searchGifs } from "@/lib/gif-search";
 import { transcribe } from "@/lib/transcribe";
 import { requireTokenAi } from "@/lib/ai/token-access";
-import { journalDate } from "@/lib/journal";
-import { dayOrDraft, emptyJournalDays, journalDraftPage, journalZone } from "@/lib/journal-days";
-import {
-  calendarEvents,
-  databaseEvents,
-  journalReview,
-  requireUnlocked,
-  lockedPageIds,
-} from "@/lib/journal-extras";
-import { journalDayCompleted } from "@/lib/journal-completed";
-import { existingAiSummary, existingSummary } from "@/lib/journal-summary";
-import { wholeMonth } from "@/lib/journal-nav";
+import { requireUnlocked, lockedPageIds } from "@/lib/journal-extras";
 import { visibleRows } from "@/lib/row-access";
 import { readableDatabase } from "@/lib/field-access";
 import { listRowTrash } from "@/lib/row-trash";
@@ -280,7 +262,6 @@ import {
 import { filterAsync, mapAsync } from "../../../lib/each-async";
 import { onShutdown } from "@/lib/cluster/runtime";
 import { withReadMemo } from "@/lib/read-memo";
-import { starterSpaceChoices, starterSpaceStatus } from "@/lib/starter-content";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function error(e: unknown) {
@@ -789,31 +770,6 @@ async function handleGET(
         ),
         { headers: { "Cache-Control": "no-store" } },
       );
-    // Collections (#86, lib/collections.ts): the list, a collection's
-    // current results (as this person may read them) and the results of a
-    // query not saved yet. `tz` is the reader's time zone for "today".
-    if (path[0] === "collections" && path.length <= 2) {
-      const timeZone = url.searchParams.get("tz") || undefined;
-      const headers = { "Cache-Control": "no-store" };
-      if (path[1] === "preview")
-        return NextResponse.json(
-          await previewQuery(user, z.uuid().parse(url.searchParams.get("workspace")), z.string().max(1000).parse(url.searchParams.get("q") || ""), { timeZone }),
-          { headers },
-        );
-      // Paged (#270): `offset` where to start, `limit` how many (default 500).
-      if (path[1])
-        return NextResponse.json(
-          await runCollection(user, z.uuid().parse(path[1]), {
-            timeZone,
-            offset: z.coerce.number().int().min(0).catch(0).parse(url.searchParams.get("offset") ?? 0),
-            limit: z.coerce.number().int().min(1).max(COLLECTION_RESULTS_MAX).catch(COLLECTION_RESULTS).parse(url.searchParams.get("limit") ?? COLLECTION_RESULTS),
-          }),
-          { headers },
-        );
-      const wid = z.uuid().parse(url.searchParams.get("workspace"));
-      await requireMember(user, wid);
-      return NextResponse.json(await listCollections(user, wid), { headers });
-    }
     // With an ETag: the app's timed refresh gets 304 while nothing changed –
     // right away while nothing its last answer was read from was written
     // since (lib/kept-answers.ts), else after building it.
@@ -946,33 +902,6 @@ async function handleGET(
         { headers: { "Cache-Control": "no-store" } },
       );
     }
-    // My tasks → "Alle Arbeitsbereiche" (#564): tasks and task records of
-    // all the person's workspaces at once (lib/all-workspace-tasks.ts);
-    // `workspace` is the current one, for "Aufgabe hinzufügen".
-    if (path.length === 2 && path[0] === "tasks" && path[1] === "all") {
-      const wid = z.uuid().parse(url.searchParams.get("workspace"));
-      await requireMember(user, wid);
-      let filter: unknown = {};
-      try {
-        filter = JSON.parse(url.searchParams.get("filter") || "{}");
-      } catch {
-        throw new HttpError(400, "Ungültiger Filter.");
-      }
-      const workspaces = (url.searchParams.get("workspaces") || "").split(",").filter(Boolean);
-      return NextResponse.json(
-        {
-          ...(await allWorkspaceTasks(user, {
-            done: url.searchParams.get("done") === "1",
-            records: url.searchParams.get("records") !== "0",
-            workspaces,
-            filter,
-          })),
-          personal: { pageId: (await personalTaskPage(user, wid))?.id ?? null, canAdd: await canAddPersonalTask(user, wid), target: await myTaskTarget(user, wid) },
-          unassigned: await userUnassignedTasks(user.id),
-        },
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     // The task databases "Aufgabe hinzufügen" can write into (#457).
     if (path.length === 2 && path[0] === "tasks" && path[1] === "targets") {
       const wid = z.uuid().parse(url.searchParams.get("workspace"));
@@ -981,78 +910,6 @@ async function handleGET(
         { databases: await taskTargetDatabases(user, wid), target: await myTaskTarget(user, wid) },
         { headers: { "Cache-Control": "no-store" } },
       );
-    }
-    // Journal: review of a period, appointments of a day.
-    if (path.length === 3 && path[0] === "journals" && path[2] === "review") {
-      const journal = await requirePage(user, z.uuid().parse(path[1]));
-      if (journal.kind !== "journal") throw new HttpError(400, "Kein Journal.");
-      await requireUnlocked(user, journal);
-      const from = journalDate.parse(url.searchParams.get("from"));
-      const to = journalDate.parse(url.searchParams.get("to"));
-      // A whole month: its summary page, when there is one (lib/journal-summary.ts).
-      const month = wholeMonth(from, to);
-      return NextResponse.json(
-        {
-          ...(await journalReview(journal, from, to)),
-          ...(month ? { summaryId: await existingSummary(user, journal, month) } : {}),
-          // The period's AI summary page, when one was saved (#170).
-          aiSummaryId: await existingAiSummary(user, journal, from, to),
-        },
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
-    // "Leere Tage entfernen": the preview of what would go to the trash.
-    if (path.length === 3 && path[0] === "journals" && path[2] === "empty") {
-      const journal = await requirePage(user, z.uuid().parse(path[1]), true);
-      await requireUnlocked(user, journal);
-      return NextResponse.json(
-        // `zone`: the person's time zone, for "An diesem Tag erledigt" (the
-        // same rule as the automatic tidying, lib/journal-days.ts).
-        { days: await emptyJournalDays(user, journal, journalDate.parse(url.searchParams.get("today")), journalZone(url.searchParams.get("zone"))) },
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
-    // "An diesem Tag erledigt" (#169): records that became done on the day
-    // (lib/journal-completed.ts), for a stored day and for today's draft.
-    if (path.length === 3 && path[0] === "journals" && path[2] === "completed") {
-      const zone = z.string().max(100).catch("UTC").parse(url.searchParams.get("zone") || "UTC");
-      // mine=1 "Nur meine", mine=0 "Alle"; without it the reader's choice
-      // for the journal, "Nur meine" when they never chose.
-      const mineParam = url.searchParams.get("mine");
-      const mine = mineParam === null ? undefined : !["0", "false"].includes(mineParam);
-      return NextResponse.json(await journalDayCompleted(user, z.uuid().parse(path[1]), zone, mine), {
-        headers: { "Cache-Control": "no-store" },
-      });
-    }
-    if (path.length === 3 && path[0] === "journals" && path[2] === "events") {
-      // A draft day (not stored yet) shows the appointments of its date too.
-      const draft = await dayOrDraft(user, z.uuid().parse(path[1]));
-      if (draft) {
-        await requireUnlocked(user, draft.journal);
-        const zone = z.string().max(100).catch("UTC").parse(url.searchParams.get("zone") || "UTC");
-        const events = await databaseEvents(user, draft.journal.workspace_id, draft.date, zone);
-        let calendarError = "";
-        try {
-          if (!user.demo) events.push(...await calendarEvents(draft.journal.id, draft.date, zone));
-        } catch (e) {
-          calendarError = e instanceof HttpError ? e.message : "Der Kalender konnte nicht geladen werden.";
-        }
-        events.sort((a, b) => Number(a.timed) - Number(b.timed) || a.start.localeCompare(b.start));
-        return NextResponse.json({ events, calendarError }, { headers: { "Cache-Control": "no-store" } });
-      }
-      const day = await requirePage(user, z.uuid().parse(path[1]));
-      if (!day.journal_date || !day.parent_id) throw new HttpError(400, "Kein Journaltag.");
-      await requireUnlocked(user, day);
-      const zone = z.string().max(100).catch("UTC").parse(url.searchParams.get("zone") || "UTC");
-      const events = await databaseEvents(user, day.workspace_id, day.journal_date, zone);
-      let calendarError = "";
-      try {
-        if (!user.demo) events.push(...await calendarEvents(day.parent_id, day.journal_date, zone));
-      } catch (e) {
-        calendarError = e instanceof HttpError ? e.message : "Der Kalender konnte nicht geladen werden.";
-      }
-      events.sort((a, b) => Number(a.timed) - Number(b.timed) || a.start.localeCompare(b.start));
-      return NextResponse.json({ events, calendarError }, { headers: { "Cache-Control": "no-store" } });
     }
     // A pasted block link: title and start of the block (#88).
     if (path[0] === "pages" && path[1] && path[2] === "blocks" && path[3] && !path[4]) {
@@ -1155,14 +1012,6 @@ async function handleGET(
       // the person's own quick search (#243); reloads and prefetches do not.
       if (req.headers.get("x-flowplan-visit") === "1") await recordSearchVisit(user, path[1], path[3]);
       return jsonWithTag(req, data);
-    }
-    // Opening a page (header X-Flowplan-Visit) records the visit: read
-    // receipts and changes since then. Reloads and embeds do not.
-    // Today's journal day while it is a draft (lib/journal-days.ts).
-    if (path[0] === "pages" && path[1] && path.length === 2 && z.uuid().safeParse(path[1]).success && !(await one("SELECT 1 FROM pages WHERE id=?", path[1]))) {
-      const draft = await journalDraftPage(user, path[1]);
-      if (draft && "existing" in draft) return NextResponse.json(await pageData(user, draft.existing, { presence: false }), { headers: { "Cache-Control": "no-store" } });
-      if (draft) return NextResponse.json(draft.data, { headers: { "Cache-Control": "no-store" } });
     }
     if (path[0] === "pages" && path[1]) {
       // Offline refreshes (X-Flowplan-Offline) and loading ahead on hover
@@ -1291,23 +1140,9 @@ async function handleGET(
         { headers: { "Cache-Control": "no-store" } },
       );
     }
-    // Dashboards: one number from a database, and the databases to choose from.
-    if (path[0] === "dashboard-metric") {
-      const query = metricSchema.parse(Object.fromEntries(url.searchParams));
-      return NextResponse.json(await computeMetric(user, query), { headers: { "Cache-Control": "no-store" } });
-    }
-    if (path[0] === "time-entries") {
-      // Time worked on a record (time tracking property).
-      const page = await requirePage(user, z.uuid().parse(url.searchParams.get("page")));
-      return NextResponse.json(
-        await recordTime(user, page, z.uuid().parse(url.searchParams.get("row")), z.string().max(500).parse(url.searchParams.get("field"))),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     if (path[0] === "transfer-targets")
       return NextResponse.json(await transferTargets(user, z.uuid().parse(url.searchParams.get("page"))), { headers: { "Cache-Control": "no-store" } });
     if (path[0] === "records") {
-      // Records across all databases (My tasks → records).
       const wid = z.uuid().parse(url.searchParams.get("workspace"));
       let filter: unknown = {};
       try {
@@ -1319,36 +1154,6 @@ async function handleGET(
         { ...(await crossRecords(user, wid, filter)), views: await recordViews(user, wid) },
         { headers: { "Cache-Control": "no-store" } },
       );
-    }
-    // The workspace's library (#329): the shelves (library spaces) with
-    // their books and "continue reading"; its search grouped by level.
-    if (path.length === 1 && path[0] === "library")
-      return NextResponse.json(await libraryOverview(user, z.uuid().parse(url.searchParams.get("workspace"))), { headers: { "Cache-Control": "no-store" } });
-    if (path.length === 2 && path[0] === "library" && path[1] === "search")
-      return NextResponse.json(
-        await searchLibrary(user, z.uuid().parse(url.searchParams.get("workspace")), url.searchParams.get("q") || "", {
-          timeZone: url.searchParams.get("tz") || undefined,
-        }),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    // A space as a library (#329): books, chapters and pages one may see.
-    if (path.length === 3 && path[0] === "spaces" && path[2] === "library")
-      return NextResponse.json(await spaceLibrary(user, z.uuid().parse(path[1])), { headers: { "Cache-Control": "no-store" } });
-    if (path[0] === "sprint-charts") {
-      return NextResponse.json(
-        await sprintCharts(user, z.uuid().parse(url.searchParams.get("page")), z.string().max(60).parse(url.searchParams.get("sprint"))),
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
-    if (path[0] === "time-report") {
-      const weeks = Math.min(26, Math.max(1, Number(url.searchParams.get("weeks")) || 8));
-      return NextResponse.json(await timeReport(user, z.uuid().parse(url.searchParams.get("page")), weeks), { headers: { "Cache-Control": "no-store" } });
-    }
-    if (path[0] === "dashboard-sources") {
-      // The workspace of the page the dashboard is on.
-      const wid = (await requirePage(user, z.uuid().parse(url.searchParams.get("page")))).workspace_id;
-      await requireMember(user, wid);
-      return NextResponse.json(await metricSources(user, wid), { headers: { "Cache-Control": "no-store" } });
     }
     if (path[0] === "media") {
       const wid = url.searchParams.get("workspace") || "";
@@ -1571,8 +1376,8 @@ async function handleGET(
         metrics: await instanceMetrics(),
         usage: await workspaceUsage(),
         settings: await instanceSettings(),
-        starterSpaces: await starterSpaceChoices(user),
-        starter: await starterSpaceStatus(),
+        starterSpaces: [],
+        starter: null,
         marketplaceOrigin: null,
         sessionPolicy: await sessionSettings(),
         localAccounts: await localAccountInfo(),
@@ -2305,11 +2110,7 @@ async function handlePOST(
             zone: typeof fields.get("zone") === "string" ? (fields.get("zone") as string) : undefined,
             job: { owner: user.id, signal },
           },
-        ).then(async (result) => {
-          // An import ticks "Importieren" in "Erste Schritte" (lib/getting-started.ts).
-          if (!dryRun) await noteGettingStarted(user.id, importWorkspace(), "import").catch(() => {});
-          return result;
-        });
+        );
       // background=1 (the import page, #163): a large file takes longer than
       // a reverse proxy waits (504). The answer is the job's id at once; the
       // work runs after it, the page asks GET /api/import/source/job for
@@ -2399,11 +2200,7 @@ async function handlePOST(
       await requireSpace(user, body.workspaceId, body.spaceId);
       const dryRun = body.action === "preview";
       const work = () =>
-        (dryRun ? importBookStack(user, body.workspaceId, body.spaceId, input, { dryRun: true }) : importBookStack(user, body.workspaceId, body.spaceId, input)).then(async (result) => {
-          // An import ticks "Importieren" in "Erste Schritte" (lib/getting-started.ts).
-          if (!dryRun) await noteGettingStarted(user.id, body.workspaceId, "import").catch(() => {});
-          return result;
-        });
+        dryRun ? importBookStack(user, body.workspaceId, body.spaceId, input, { dryRun: true }) : importBookStack(user, body.workspaceId, body.spaceId, input);
       const { launchJob, runningJob } = await import("@/lib/background-jobs");
       if (await runningJob(user, "import")) throw new HttpError(409, "Es läuft schon ein Import. Bitte warte, bis er fertig ist.");
       if (body.background === false) return NextResponse.json(dryRun ? await work() : await trackJob(user, "import", "BookStack", work));
@@ -2435,8 +2232,6 @@ async function handlePOST(
         await requirePlaintextSpace({ id: spaceId });
         const file = form.file;
         const result = await trackJob(user, "import", file.name, () => importZip(user, workspaceId, spaceId, { path: file.path }));
-        // An import ticks "Importieren" in "Erste Schritte" (lib/getting-started.ts).
-        await noteGettingStarted(user.id, workspaceId, "import").catch(() => {});
         return NextResponse.json(result);
       } finally {
         form.discard();

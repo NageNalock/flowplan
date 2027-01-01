@@ -163,7 +163,5 @@ export async function createWorkspace(user: string, name: string, examples = fal
 // stay as they are.
 export async function ensureWorkspace(user: string) {
   if ((await all("SELECT workspace_id FROM members WHERE user_id=?", user)).length) return;
-  // Loaded on use: starter-content.ts builds on page-tree.ts, which builds on this file.
-  const { createPersonalWorkspace } = await import("./starter-content");
-  await createPersonalWorkspace(user, ct("Mein Arbeitsbereich", "My workspace"));
+  await createWorkspace(user, ct("Mein Arbeitsbereich", "My workspace"));
 }

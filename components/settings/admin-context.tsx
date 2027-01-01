@@ -7,11 +7,10 @@ import type { BuildInfo } from "@/lib/build-info";
 import type { UpdateStatus } from "@/lib/update-check";
 import type { User } from "@/lib/types";
 import type { InstanceSettings } from "@/lib/instance-settings";
-import type { starterSpaceStatus } from "@/lib/starter-content";
 import type { sessionSettings } from "@/lib/session-policy";
 type SessionSettings = Awaited<ReturnType<typeof sessionSettings>>;
 import type { MarkdownExportStatus, SpaceGitOverview } from "../markdown-export-settings";
-import type { EncryptionStatus } from "../encryption-settings";
+type EncryptionStatus = { enabled: boolean; problem?: string | null; objects?: { behind?: number }; litestream?: boolean; litestreamSseC?: boolean };
 import { api } from "../ui";
 import type { GroupLimitsView, LimitSource } from "@/lib/user-limits";
 
@@ -71,7 +70,7 @@ export type AdminData = {
   settings: InstanceSettings;
   // Starter content for new accounts (#381, lib/starter-content.ts).
   starterSpaces?: { id: string; name: string; workspace: string }[];
-  starter?: Awaited<ReturnType<typeof starterSpaceStatus>>;
+  starter?: unknown;
   // Effective session lifetimes (lib/session-policy.ts).
   sessionPolicy?: SessionSettings;
   localLogin?: boolean;

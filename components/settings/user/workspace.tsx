@@ -8,7 +8,6 @@ import { CONTROL, SaveState, SettingGroup, SettingRow, useSaveState, type SaveSt
 import { WorkspaceIconPicker } from "../../workspace-icon";
 import { WorkspaceLifecycle } from "../../workspace-lifecycle";
 import { useUserSettings } from "../user-context";
-import { WorkspaceLibrarySettings } from "./workspace-library";
 
 export default function WorkspaceSection() {
   const t = useT();
@@ -64,8 +63,6 @@ export default function WorkspaceSection() {
           </SettingRow>
         </form>
       </SettingGroup>
-      {/* The workspace as a library (#564): members see what applies. */}
-      {!boot.workspace.guest && <WorkspaceLibrarySettings />}
       <WorkspaceLifecycle key={boot.workspace.id} boot={boot} onExit={onWorkspaceExit} />
     </>
   );

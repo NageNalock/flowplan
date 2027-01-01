@@ -15,14 +15,10 @@ import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { open as openZip, type Entry } from "yauzl";
 import { ZipFile } from "yazl";
-import { SCHEMA_VERSION, id, run, sql } from "./db";
+import { SCHEMA_VERSION, id } from "./db";
 import { HttpError } from "./auth";
-import { ForeignObjectsError, dumpSummary } from "./pg-backup";
 import { localCacheMode, localUploadNames, openUploadStream } from "./storage";
 
-// Whole-instance backups for admins: a consistent SQLite copy, all uploads
-// and a manifest, streamed as ZIP. Restores are validated and applied on
-// the next start (see instance-restore-apply.ts).
 export const INSTANCE_FORMAT = "flowplan-instance-1";
 export const INSTANCE_ARCHIVE_LIMIT = 50 * 1024 * 1024 * 1024;
 const dataDir = () => resolve(/*turbopackIgnore: true*/ process.env.FLOWPLAN_DATA_DIR || "./data");
@@ -35,9 +31,6 @@ export async function instanceBackupStream() {
   const copy = resolve(tmp, `instance-${id()}.sqlite`);
   await snapshotDatabase(copy);
   const uploads = resolve(dir, "uploads");
-  // Cache mode (cluster, S3_LOCAL_CACHE): the folder holds only part of the
-  // files – every file confirmed in the bucket as well, each read from the
-  // bucket when its turn comes, without filling the cache.
   const cached = localCacheMode();
   const files = cached
     ? await localUploadNames()
@@ -74,9 +67,6 @@ export async function instanceBackupStream() {
   return stream;
 }
 
-// The database of a backup must be intact, look like a Flowplan database
-// and not come from a newer version (PRAGMA user_version, SCHEMA_VERSION in
-// lib/db.ts); an older one is brought up to date when it opens.
 export function checkBackupDatabase(path: string) {
   let db: DatabaseSync;
   try {
@@ -85,10 +75,8 @@ export function checkBackupDatabase(path: string) {
     throw new HttpError(400, "Die Sicherung enthält keine gültige Flowplan-Datenbank.");
   }
   try {
-    // sqlite-only: the backup or moved file itself
     const check = db.prepare("PRAGMA integrity_check").get() as Record<string, string>;
     if (Object.values(check)[0] !== "ok") throw new HttpError(400, "Die Datenbank der Sicherung ist beschädigt.");
-    // sqlite-only
     const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     if (version > SCHEMA_VERSION)
       throw new HttpError(400, "Die Sicherung stammt aus einer neueren Flowplan-Version. Bitte zuerst Flowplan auf diese Version aktualisieren.");
@@ -130,7 +118,7 @@ export function cancelRestore() {
     force: true,
   });
 }
-// Unpacks and checks an uploaded instance backup; applied on restart.
+
 export async function stageInstanceRestore(zipPath: string): Promise<Summary> {
   if (statSync(zipPath).size > INSTANCE_ARCHIVE_LIMIT)
     throw new HttpError(413, "Sicherung ist zu groß.");
@@ -180,9 +168,6 @@ export async function stageInstanceRestore(zipPath: string): Promise<Summary> {
                 ),
               );
             seen.add(name);
-            // Unpacked, too, at most as large as an archive may be (a ZIP
-            // bomb does not fill the disk; validateEntrySizes holds entries
-            // to their stated size).
             unpacked += entry.uncompressedSize;
             if (unpacked > INSTANCE_ARCHIVE_LIMIT)
               return fail(new HttpError(413, "Sicherung ist zu groß."));
@@ -229,61 +214,6 @@ export async function stageInstanceRestore(zipPath: string): Promise<Summary> {
       ...checkBackupDatabase(resolve(staging, "flowplan.sqlite")),
       files: uploads,
     };
-    writeFileSync(resolve(staging, "READY"), JSON.stringify(summary));
-    cancelRestore();
-    renameSync(staging, resolve(dir, "restore-pending"));
-    return summary;
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
-  }
-}
-
-// pg_dump's custom format: a scheduled backup of a PostgreSQL instance.
-export const PGDUMP_MAGIC = Buffer.from("PGDMP");
-// Checks a pg_dump backup (lib/pg-backup.ts): only into PostgreSQL, a
-// Flowplan database, not from a newer version. Its counts and the files it
-// refers to.
-export async function checkDumpBackup(dump: string) {
-  if (sql.name !== "postgres")
-    throw new HttpError(
-      400,
-      "Diese Sicherung ist ein PostgreSQL-Dump (pg_dump) und lässt sich nur in einer Instanz mit PostgreSQL wiederherstellen. Für einen Wechsel zu SQLite: die Sicherung der gesamten Instanz (.zip) oder der Instanzumzug.",
-    );
-  let found: Awaited<ReturnType<typeof dumpSummary>>;
-  try {
-    found = await dumpSummary(dump);
-  } catch (error) {
-    // Functions, triggers, views … that Flowplan does not make: a restore
-    // would not run them (lib/pg-backup.ts restoreDump), but such a dump
-    // was not made by Flowplan – refused before it is staged.
-    if (error instanceof ForeignObjectsError) {
-      console.error("Wiederherstellung: Dump mit fremden Objekten abgelehnt", error.message);
-      throw new HttpError(400, "Die Sicherung enthält Datenbankobjekte, die Flowplan nicht selbst anlegt (etwa Funktionen oder Trigger), und wird deshalb nicht wiederhergestellt.");
-    }
-    console.error("Wiederherstellung: Dump nicht lesbar", (error as Error)?.message);
-    throw new HttpError(400, "Die Sicherung enthält keine gültige Flowplan-Datenbank.");
-  }
-  if (found.version > SCHEMA_VERSION)
-    throw new HttpError(400, "Die Sicherung stammt aus einer neueren Flowplan-Version. Bitte zuerst Flowplan auf diese Version aktualisieren.");
-  return { checked: { users: found.users, workspaces: found.workspaces, pages: found.pages, schema: found.version }, fileIds: found.fileIds };
-}
-// Stages a scheduled backup of a PostgreSQL instance (flowplan-….dump,
-// moved here from `dumpPath`) for Administration → Aus Sicherung
-// wiederherstellen. Only the database: the files stay as they are (the
-// dump refers to them by id; the bucket has them in cluster mode). It is
-// applied like the instance backup – at the next start, in cluster mode by
-// the leader (lib/cluster/duties.ts) – by lib/db-restore.ts: the state
-// before is kept as a dump in pre-restore-…, and put back if the restore
-// fails.
-export async function stageDumpRestore(dumpPath: string, createdAt = ""): Promise<Summary> {
-  const dir = dataDir(),
-    staging = resolve(dir, `restore-staging-${id()}`);
-  mkdirSync(staging, { recursive: true });
-  try {
-    const dump = resolve(staging, "flowplan.dump");
-    renameSync(dumpPath, dump);
-    const { checked } = await checkDumpBackup(dump);
-    const summary: Summary = { createdAt, ...checked, files: 0 };
     writeFileSync(resolve(staging, "READY"), JSON.stringify(summary));
     cancelRestore();
     renameSync(staging, resolve(dir, "restore-pending"));

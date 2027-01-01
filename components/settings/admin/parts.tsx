@@ -8,7 +8,15 @@ import { ArrowRight, CaretLeft, CaretRight } from "@phosphor-icons/react";
 import type { InstanceSettings } from "@/lib/instance-settings";
 import { docsLanguage } from "@/lib/i18n";
 import { LOCALE_TAG } from "@/lib/locale-tag";
-import { PAGE_SIZES, pageList } from "@/lib/admin-pager";
+const PAGE_SIZES = [25, 50, 100] as const;
+function pageList(page: number, pages: number): (number | null)[] {
+  const out: (number | null)[] = [];
+  for (let i = 1; i <= pages; i++) {
+    if (i === 1 || i === pages || Math.abs(i - page) <= 1) out.push(i);
+    else if (out[out.length - 1] !== null) out.push(null);
+  }
+  return out;
+}
 import { useLocale, useT } from "../../i18n";
 import { Select } from "../../select";
 import { SaveState, SettingRow, StatusBadge, Switch, useSaveState, type Tone } from "../../settings-ui";

@@ -17,8 +17,6 @@ import {
   unregisterByDeviceToken,
   unregisterMobileDevice,
 } from "@/lib/mobile-devices";
-import { isInstanceAdmin, mobileAdminSummary } from "@/lib/mobile-admin";
-import { updateStatus } from "@/lib/update-check";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,15 +51,9 @@ export const GET = withRequestLocale(handleGET);
 async function handleGET(req: Request, { params }: { params: Promise<{ action: string }> }) {
   try {
     const { action } = await params;
-    if (action !== "summary" && action !== "admin-summary") throw new HttpError(404, "Nicht gefunden");
+    if (action !== "summary") throw new HttpError(404, "Nicht gefunden");
     const user = await identityFromDeviceToken((await headers()).get("authorization"));
     if (!user) throw new HttpError(401, "Bitte melde dich an.");
-    if (action === "admin-summary") {
-      // Checked on every call: the admin group of the device's session now.
-      if (!isInstanceAdmin(user)) throw new HttpError(403, "Administrator-Gruppe erforderlich.");
-      const update = await updateStatus().catch(() => null);
-      return NextResponse.json(await mobileAdminSummary(Date.now(), update), { headers: { "Cache-Control": "no-store" } });
-    }
     const query = new URL(req.url).searchParams;
     return NextResponse.json(await mobileSummary(user, query.get("today"), query.get("zone")), {
       headers: { "Cache-Control": "no-store" },

@@ -16,7 +16,6 @@ import { createPage } from "./seed";
 import { hiddenRecordPageIds } from "./record-pages";
 import { htmlState, cleanHtml } from "./document-server";
 import { relationPairs, insertRelationPair } from "./relation-sync";
-import { copyDashboard, dashboardTiles } from "./dashboard";
 import { copyPageMeta } from "./page-properties-server";
 import { readableTemplateCells } from "./row-documents";
 import type { Identity, Page, Field, Row } from "./types";
@@ -248,12 +247,8 @@ export async function duplicatePages(
           owner.id,
         );
       }
-      if (p.kind === "dashboard") {
-        await copyDashboard(await dashboardTiles(p.id), target, pageIds);
-        // Tile titles and texts for search, as saved with the tiles.
-        await run("UPDATE documents SET html=(SELECT html FROM documents WHERE page_id=?) WHERE page_id=?", p.id, target);
-      } else if (p.kind === "notebook") {
-        // Notebooks removed.
+      if (p.kind === "dashboard" || p.kind === "notebook") {
+        // Removed page kinds.
       } else if (p.kind === "document" || p.kind === "journal") {
         const source = await one<{ html: string }>(
           "SELECT html FROM documents WHERE page_id=?",

@@ -1,33 +1,16 @@
 import { requestLocale, serverT } from "@/lib/i18n-server";
 import { localeTag } from "@/lib/i18n";
 import { Temporal } from "@/lib/date-values";
-import { calendarWeekStart, weekdayLabels } from "@/lib/database-calendar";
+import { calendarWeekStart, scheduleFields, weekdayLabels } from "@/lib/database-calendar";
 import { PublicCalendarGrid } from "./public-calendar-grid";
 import { cellText } from "@/lib/database";
-import {
-  chartAggregates,
-  chartConfigError,
-  chartFlowUnit,
-  chartFlows,
-  chartPalettes,
-  chartPoints,
-  chartSeries,
-  defaultChart,
-} from "@/lib/database-chart";
-import { dateDay, scheduleFields } from "@/lib/database-timeline";
-import { flowSvg } from "@/lib/flow-diagram";
-import { publicTimelineData } from "@/lib/public-timeline";
-import { PublicTimelineGrid } from "./public-timeline-lazy";
 import {
   occurrenceDates,
   parseRecurrence,
   shiftDateValue,
 } from "@/lib/recurrence";
-import { publicField, publicFieldIds } from "@/lib/shared-content";
+import { publicField } from "@/lib/shared-content";
 import type { Field, Row, View } from "@/lib/types";
-
-// Read-only, server-rendered calendar, timeline and chart views for
-// publications. They only use properties that are public anyway.
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 export function publicMonth(value: string | undefined) {
@@ -44,62 +27,30 @@ const monthLabel = (month: string, tag: string) =>
     timeZone: "UTC",
   });
 
-// Whether a view can be published without revealing hidden properties. A
-// study view: when the card mapping reads only public properties
-// (lib/shared-study.ts).
 export function publicLayout(view: View, fields: Field[], _study?: unknown) {
-  if (view.type === "study") return false;
-  const publicIds = publicFieldIds(fields);
-  const visible = (id?: string) => !!id && publicIds.has(id);
-  if (view.type === "calendar" || view.type === "timeline") {
+  if (view.type === "calendar") {
     const { start, end, invalidEnd } = scheduleFields(fields, view);
-    return (
-      !!start && !invalidEnd && publicField(start) && (!end || publicField(end))
-    );
+    return !!start && !invalidEnd && publicField(start) && (!end || publicField(end));
   }
-  if (view.type === "chart") {
-    const config = view.chart || defaultChart(fields);
-    return (
-      !chartConfigError(config, fields) &&
-      (!config.xField || visible(config.xField)) &&
-      (config.aggregate === "count" || visible(config.yField)) &&
-      (!config.seriesField || visible(config.seriesField)) &&
-      (config.measures || []).every((m) => visible(m.field))
-    );
-  }
-  return ["table", "board", "gallery", "list", "feed"].includes(view.type);
+  return ["table", "board", "gallery", "list"].includes(view.type);
 }
 
 type Span = { row: Row; start: string; end: string; occurrence: boolean };
-// Records and repeating occurrences whose dates touch [from, to].
-function spans(
-  rows: Row[],
-  fields: Field[],
-  view: View,
-  from: string,
-  to: string,
-) {
+function spans(rows: Row[], fields: Field[], view: View, from: string, to: string) {
   const { start, end } = scheduleFields(fields, view);
   if (!start) return [];
   const result: Span[] = [];
   for (const row of rows) {
     const first = row.cells[start.id],
       last = end ? row.cells[end.id] : undefined;
-    if (typeof first !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(first))
-      continue;
+    if (typeof first !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(first)) continue;
     const a = first.slice(0, 10),
-      b =
-        typeof last === "string" && /^\d{4}-\d{2}-\d{2}/.test(last)
-          ? last.slice(0, 10)
-          : a;
+      b = typeof last === "string" && /^\d{4}-\d{2}-\d{2}/.test(last) ? last.slice(0, 10) : a;
     if (b < a) continue;
-    const length = Temporal.PlainDate.from(a).until(
-      Temporal.PlainDate.from(b),
-    ).days;
+    const length = Temporal.PlainDate.from(a).until(Temporal.PlainDate.from(b)).days;
     const add = (s: string, occurrence: boolean) => {
       const e = Temporal.PlainDate.from(s).add({ days: length }).toString();
-      if (e >= from && s <= to)
-        result.push({ row, start: s, end: e, occurrence });
+      if (e >= from && s <= to) result.push({ row, start: s, end: e, occurrence });
     };
     add(a, false);
     const rule = parseRecurrence(row.recurrence);
@@ -111,37 +62,18 @@ function spans(
         to,
         200,
       ))
-        add(
-          shiftDateValue(
-            a,
-            Temporal.PlainDate.from(a).until(Temporal.PlainDate.from(date))
-              .days,
-          ),
-          true,
-        );
+        add(shiftDateValue(a, Temporal.PlainDate.from(a).until(Temporal.PlainDate.from(date)).days), true);
   }
-  return result.sort(
-    (x, y) => x.start.localeCompare(y.start) || x.end.localeCompare(y.end),
-  );
+  return result.sort((x, y) => x.start.localeCompare(y.start) || x.end.localeCompare(y.end));
 }
 
-async function MonthNav({
-  month,
-  link,
-}: {
-  month: string;
-  link: (month: string) => string;
-}) {
+async function MonthNav({ month, link }: { month: string; link: (month: string) => string }) {
   const t = await serverT();
   return (
     <nav className="public-month" aria-label={t("Zeitraum", "Period")}>
-      <a href={link(shiftMonth(month, -1))} aria-label={t("Vorheriger Monat", "Previous month")}>
-        ←
-      </a>
+      <a href={link(shiftMonth(month, -1))} aria-label={t("Vorheriger Monat", "Previous month")}>←</a>
       <strong>{monthLabel(month, localeTag(await requestLocale()))}</strong>
-      <a href={link(shiftMonth(month, 1))} aria-label={t("Nächster Monat", "Next month")}>
-        →
-      </a>
+      <a href={link(shiftMonth(month, 1))} aria-label={t("Nächster Monat", "Next month")}>→</a>
     </nav>
   );
 }
@@ -165,7 +97,6 @@ export async function PublicCalendar({
   month: string;
   monthLink: (month: string) => string;
   recordLink: (row: Row) => string;
-  // Edit links may move entries; the date fields must be writable.
   editable?: boolean;
   token?: string;
   pageId?: string;
@@ -177,17 +108,12 @@ export async function PublicCalendar({
   const locale = await requestLocale();
   const sunday = calendarWeekStart(config, locale) === "sunday",
     weekends = config.showWeekends !== false;
-  const offset = (d: Temporal.PlainDate) =>
-    sunday ? d.dayOfWeek % 7 : d.dayOfWeek - 1;
+  const offset = (d: Temporal.PlainDate) => (sunday ? d.dayOfWeek % 7 : d.dayOfWeek - 1);
   const gridStart = first.subtract({ days: offset(first) });
   const lastDay = first.add({ months: 1 }).subtract({ days: 1 });
   const gridEnd = lastDay.add({ days: 6 - offset(lastDay) });
   const days: string[] = [];
-  for (
-    let d = gridStart;
-    Temporal.PlainDate.compare(d, gridEnd) <= 0;
-    d = d.add({ days: 1 })
-  )
+  for (let d = gridStart; Temporal.PlainDate.compare(d, gridEnd) <= 0; d = d.add({ days: 1 }))
     if (weekends || d.dayOfWeek < 6) days.push(d.toString());
   const entries = spans(records, fields, view, days[0], days[days.length - 1]);
   return (
@@ -216,216 +142,20 @@ export async function PublicCalendar({
   );
 }
 
-// The app's timeline, read-only (#390): the window and zoom the view
-// stores, its sorting, dependency arrows and critical path when the
-// dependency property is public. Records without a bar in the window stay
-// as empty rows.
-export async function PublicTimeline({
-  pageId,
-  records,
-  fields,
-  view,
-  recordLink,
-}: {
+export async function PublicTimeline(_props: {
   pageId: string;
   records: Row[];
   fields: Field[];
   view: View;
   recordLink: (row: Row) => string;
 }) {
-  const t = await serverT();
-  const tag = localeTag(await requestLocale());
-  const { rows, ...data } = publicTimelineData(pageId, records, fields, view, t);
-  return (
-    <section className="public-timeline timeline-view" aria-label={t("Timeline", "Timeline")}>
-      <PublicTimelineGrid
-        id={view.id}
-        entries={rows.map(({ row, ...range }) => ({
-          id: row.id,
-          title: title(row, fields, t("Ohne Titel", "Untitled")),
-          href: recordLink(row),
-          ...range,
-        }))}
-        {...data}
-        today={dateDay(Temporal.Now.plainDateISO("UTC").toString())!}
-        tag={tag}
-      />
-    </section>
-  );
+  return null;
 }
 
-export async function PublicChart({
-  records,
-  fields,
-  view,
-}: {
+export async function PublicChart(_props: {
   records: Row[];
   fields: Field[];
   view: View;
 }) {
-  const t = await serverT();
-  const config = view.chart || defaultChart(fields);
-  const points = chartPoints(records, fields, config).slice(0, 100);
-  // Series (by a property or further values): one bar per series and group.
-  const { series, values } = config.kind === "donut" ? { series: [], values: new Map() } : chartSeries(points, fields, config);
-  const seriesMax = Math.max(
-    0,
-    ...[...values.values()].flatMap((row) => [...row.values()].map((v) => Math.abs(v.value || 0))),
-  );
-  const tag = localeTag(await requestLocale());
-  const max = Math.max(0, ...points.map((p) => Math.abs(p.value || 0)));
-  const colors = chartPalettes[config.palette || "default"];
-  const format = (value: number | null) =>
-    value === null
-      ? "—"
-      : value.toLocaleString(tag, { maximumFractionDigits: 2 });
-  const measure =
-    config.aggregate === "count"
-      ? t(chartAggregates.count)
-      : t(`${chartAggregates[config.aggregate]} von ${fields.find((f) => f.id === config.yField)?.name || ""}`, `${t(chartAggregates[config.aggregate])} of ${fields.find((f) => f.id === config.yField)?.name || ""}`);
-  // Flow diagrams (#427): the SVG (escaped text) and a table of the flows.
-  if (config.kind === "flow") {
-    const { flows, graph } = chartFlows(records, fields, config);
-    return (
-      <section className="public-chart" aria-label={t(`Sankey-Diagramm: ${measure}`, `Sankey diagram: ${measure}`)}>
-        {/* At least 520 px wide: it scrolls sideways in its own box, not the page (#685). */}
-        <div className="public-chart-scroll">
-          <div
-            className="chart-flow"
-            dangerouslySetInnerHTML={{ __html: flowSvg(graph, { unit: chartFlowUnit(config), locale: tag, palette: colors, t, label: measure }) }}
-          />
-        </div>
-        <table className="data-table public-chart-table">
-          <caption className="muted">{measure}</caption>
-          <thead>
-            <tr>
-              <th>{t("Quelle", "Source")}</th>
-              <th>{t("Ziel", "Target")}</th>
-              <th>{t("Wert", "Value")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {flows.slice(0, 200).map((f) => (
-              <tr key={JSON.stringify([f.source, f.target])}>
-                <td>{f.source}</td>
-                <td>{f.target}</td>
-                <td>{format(f.value)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-    );
-  }
-  const total = points.reduce((sum, p) => sum + Math.max(0, p.value || 0), 0);
-  let angle = 0;
-  const donut =
-    config.kind === "donut" && total
-      ? `conic-gradient(${points
-          .map((p, i) => {
-            const from = angle;
-            angle += (Math.max(0, p.value || 0) / total) * 360;
-            return `${colors[i % colors.length]} ${from}deg ${angle}deg`;
-          })
-          .join(", ")})`
-      : undefined;
-  return (
-    <section className="public-chart" aria-label={t(`Diagramm: ${measure}`, `Chart: ${measure}`)}>
-      {donut ? (
-        <div
-          className="public-donut"
-          style={{ background: donut }}
-          role="img"
-          aria-label={measure}
-        />
-      ) : (
-        <div className="public-bars" role="img" aria-label={measure}>
-          {series.length > 0 && (
-            <p className="public-chart-legend">
-              {series.map((sr: { key: string; label: string }, i: number) => (
-                <span key={sr.key}>
-                  <i style={{ background: colors[i % colors.length] }} />
-                  {sr.label}
-                </span>
-              ))}
-            </p>
-          )}
-          {series.length > 0 && points.map((p) => (
-            <div key={p.key} className="public-bar-row">
-              <span className="public-bar-label">{p.label}</span>
-              <span className="public-bar-stack">
-                {series.map((sr: { key: string; label: string }, i: number) => {
-                  const v = values.get(p.key)?.get(sr.key)?.value ?? null;
-                  return (
-                    <span key={sr.key} className="public-bar-track" title={`${sr.label}: ${format(v)}`}>
-                      <span
-                        className="public-bar"
-                        style={{
-                          width: `${seriesMax ? (Math.abs(v || 0) / seriesMax) * 100 : 0}%`,
-                          background: colors[i % colors.length],
-                        }}
-                      />
-                    </span>
-                  );
-                })}
-              </span>
-            </div>
-          ))}
-          {!series.length && points.map((p, i) => (
-            <div key={p.key} className="public-bar-row">
-              <span className="public-bar-label">{p.label}</span>
-              <span className="public-bar-track">
-                <span
-                  className="public-bar"
-                  style={{
-                    width: `${max ? (Math.abs(p.value || 0) / max) * 100 : 0}%`,
-                    background:
-                      colors[config.palette === "mono" ? 2 : i % colors.length],
-                  }}
-                />
-              </span>
-              {config.showValues && (
-                <span className="public-bar-value">{format(p.value)}</span>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      <table className="data-table public-chart-table">
-        <caption className="muted">{measure}</caption>
-        <thead>
-          <tr>
-            <th>{t("Gruppe", "Group")}</th>
-            {series.length ? (
-              series.map((sr: { key: string; label: string }) => <th key={sr.key}>{sr.label}</th>)
-            ) : (
-              <th>{t("Wert", "Value")}</th>
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((p, i) => (
-            <tr key={p.key}>
-              <td>
-                {donut && (
-                  <span
-                    className="public-legend"
-                    style={{ background: colors[i % colors.length] }}
-                  />
-                )}
-                {p.label}
-              </td>
-              {series.length ? (
-                series.map((sr: { key: string; label: string }) => (
-                  <td key={sr.key}>{format(values.get(p.key)?.get(sr.key)?.value ?? null)}</td>
-                ))
-              ) : (
-                <td>{format(p.value)}</td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
+  return null;
 }
