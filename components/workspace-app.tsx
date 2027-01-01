@@ -288,10 +288,11 @@ import {
 import type { ShareLink } from "@/lib/share-links";
 import { catalogFor } from "@/lib/template-catalogs";
 import { templateCategories } from "@/lib/template-categories";
-import { Books, ChartLineUp, Cloud, CloudCheck, Compass, Lightning, ListChecks, LockKey, Robot, Storefront } from "@phosphor-icons/react";
+import { Books, ChartLineUp, Cloud, CloudCheck, Compass, Flask, Lightning, ListChecks, LockKey, Robot, Storefront } from "@phosphor-icons/react";
 import { parseDriveHash, type DriveViewMode } from "@/lib/drive-shared";
 import { agentsHashUrl, parseAgentsHash, type AgentsPlace } from "@/lib/agents-shared";
 import { icHashUrl, parseIcHash, type IcPlace } from "@/lib/ic-shared";
+import { parseQuantLabHash, quantLabHashUrl, type QuantLabPlace } from "@/lib/quant-lab-shared";
 import { parseSchwabHash, schwabHashUrl, type SchwabPlace } from "@/lib/schwab-shared";
 import { PRIVATE_CAPABILITIES, type PrivateCapabilityId } from "@/lib/privacy-capabilities";
 import { PrivacyUnlockDialog, PrivacyVaultControl, capabilityIcon } from "./privacy/privacy-vault";
@@ -371,6 +372,7 @@ const DriveWorkspace = dynamic(() => loadView(() => import("./drive/drive-worksp
 const AgentsWorkspace = dynamic(() => loadView(() => import("./agents/agents-workspace").then((m) => ({ default: m.AgentsWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const IcWorkspace = dynamic(() => loadView(() => import("./ic/ic-workspace").then((m) => ({ default: m.IcWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const SchwabWorkspace = dynamic(() => loadView(() => import("./schwab/schwab-workspace").then((m) => ({ default: m.SchwabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
+const QuantLabWorkspace = dynamic(() => loadView(() => import("./quant-lab/quant-lab-workspace").then((m) => ({ default: m.QuantLabWorkspace }))), { ssr: false, loading: () => <ListSkeleton rows={6} /> });
 const ResumeStudioOverlay = dynamic(() => loadView(() => import("./resume/resume-studio-overlay").then((m) => ({ default: m.ResumeStudioOverlay }))), { ssr: false });
 const InspirationStudioOverlay = dynamic(
   () => loadView(() => import("./studio/inspiration-studio-overlay").then((m) => ({ default: m.InspirationStudioOverlay }))),
@@ -465,7 +467,9 @@ type Screen =
   // Standalone Investment Committee & Real Portfolio Desk (components/ic/ic-workspace.tsx): #ic.
   | "ic"
   // Standalone Schwab Live SPY 0DTE Options Desk (components/schwab/schwab-workspace.tsx): #schwab.
-  | "schwab";
+  | "schwab"
+  // Standalone Quant Lab Backtest & Data Hub (components/quant-lab/quant-lab-workspace.tsx): #quant-lab.
+  | "quant-lab";
 export default function WorkspaceApp({
   initial,
   useTemplate,
@@ -543,6 +547,7 @@ export default function WorkspaceApp({
     [agentsPlace, setAgentsPlace] = useState<AgentsPlace | null>(null),
     [icPlace, setIcPlace] = useState<IcPlace | null>(null),
     [schwabPlace, setSchwabPlace] = useState<SchwabPlace | null>(null),
+    [quantLabPlace, setQuantLabPlace] = useState<QuantLabPlace | null>(null),
     // Owner-only "隐私能力" (Private Capabilities): locked by default in memory, unlocked via password switch.
     [privacyToken, setPrivacyToken] = useState<string | null>(null),
     [privacyModalOpen, setPrivacyModalOpen] = useState(false),
@@ -1799,6 +1804,19 @@ export default function WorkspaceApp({
             { kind: "page" },
           );
         } else if (!keepNav) setMobile(false);
+      } else if (parseQuantLabHash(fragment)) {
+        const parsedQuantLab = parseQuantLabHash(fragment)!;
+        setQuantLabPlace(parsedQuantLab);
+        if (screenRef.current !== "quant-lab") {
+          screenRef.current = "quant-lab";
+          transitionView(
+            () => {
+              setScreen("quant-lab");
+              if (!keepNav) setMobile(false);
+            },
+            { kind: "page" },
+          );
+        } else if (!keepNav) setMobile(false);
       } else if (parseDriveHash(fragment)) {
         const parsedDrive = parseDriveHash(fragment)!;
         setDrivePlace(parsedDrive);
@@ -2256,6 +2274,18 @@ export default function WorkspaceApp({
               : undefined;
       return { title: t("Schwab Live", "Schwab Live"), detail: tabLabel, icon: <Lightning size={16} /> };
     }
+    const quantLab = parseQuantLabHash(hash);
+    if (quantLab) {
+      const tabLabel =
+        quantLab.tab === "datasets"
+          ? t("Datensätze", "Datasets")
+          : quantLab.tab === "backtests"
+            ? t("Backtests", "Backtests")
+            : quantLab.tab === "config"
+              ? t("Schlüssel & Umgebung", "Keys & Env")
+              : undefined;
+      return { title: t("Quant Lab", "Quant Lab"), detail: tabLabel, icon: <Flask size={16} /> };
+    }
     if (parseAgentsHash(hash)) return screenLook(t("Remote Agents", "Remote Agents"), Robot);
     if (parseDriveHash(hash)) return screenLook(t("Cloud Drive", "Drive"), Cloud);
     const [base, id] = hash.split("/");
@@ -2285,6 +2315,8 @@ export default function WorkspaceApp({
         return screenLook(t("Investment-Desk", "Investment Desk"), ChartLineUp);
       case "schwab":
         return screenLook(t("Schwab Live", "Schwab Live"), Lightning);
+      case "quant-lab":
+        return screenLook(t("Quant Lab", "Quant Lab"), Flask);
       case "trash":
         return screenLook(t("Papierkorb", "Trash"), Trash);
       default:
@@ -3756,6 +3788,7 @@ export default function WorkspaceApp({
       { label: t("Remote Agents", "Remote Agents"), keywords: t("agent codex hakimi remote ki", "agent codex hakimi agy remote dispatch ai 远程 派单"), icon: Robot, run: () => go("agents") },
       { label: t("Investment-Desk", "Investment Desk"), keywords: t("ic aktien portfolio trading 投委会 实盘 持仓 股票 新闻", "ic stock portfolio trading desk news 投委会 实盘 持仓 股票 新闻"), icon: ChartLineUp, run: () => go("ic") },
       { label: t("Schwab Live", "Schwab Live"), keywords: t("schwab spy 0dte optionen live v7218 嘉信 期权 实盘 策略 止损", "schwab spy 0dte options live v7218 嘉信 期权 实盘 策略 止损"), icon: Lightning, run: () => go("schwab") },
+      { label: t("Quant Lab", "Quant Lab"), keywords: t("quant lab backtest databento alpaca parquet spy 0dte 回测 工坊 数据 同步 密钥", "quant lab backtest databento alpaca parquet spy 0dte 回测 工坊 数据 同步 密钥"), icon: Flask, run: () => go("quant-lab") },
       { label: t("Tags", "Tags"), keywords: t("tags schlagwörter eigenschaften", "tags labels properties schlagwörter"), icon: TagIcon, run: () => go("tags") },
       { label: t("Medien", "Media"), keywords: t("bilder dateien", "bilder dateien images files media"), icon: ImageSquare, run: () => go("media") },
       { label: t("Graph der Verlinkungen", "Graph of links"), keywords: "graph netz verbindungen links karte", icon: Graph, run: () => go("graph"), place: "graph" },
@@ -4208,6 +4241,15 @@ export default function WorkspaceApp({
             >
               <Lightning size={19} />
               <span className="main-nav-label">{t("Schwab Live", "Schwab Live")}</span>
+            </button>
+            <button title={navCompact ? t("Quant Lab", "Quant Lab") : undefined}
+              className={screen === "quant-lab" ? "selected" : ""}
+              data-open-place=""
+              onClick={(e) => !(tabs.on && openModeOf(e) !== "here" && tabs.openPlace("quant-lab", openModeOf(e))) && go("quant-lab")}
+              onAuxClick={(e) => e.button === 1 && tabs.on && tabs.openPlace("quant-lab", openModeOf(e))}
+            >
+              <Flask size={19} />
+              <span className="main-nav-label">{t("Quant Lab", "Quant Lab")}</span>
             </button>
             <button
               className="main-nav-toggle"
@@ -4813,6 +4855,7 @@ export default function WorkspaceApp({
                     agents: t("Remote Agents", "Remote Agents"),
                     ic: t("Investment-Desk", "Investment Desk"),
                     schwab: t("Schwab Live", "Schwab Live"),
+                    "quant-lab": t("Quant Lab", "Quant Lab"),
                     settings: t("Einstellungen", "Settings"),
                     page: missingPage && missingPage.id === pageId && !busy ? t("Seite nicht gefunden", "Page not found") : t("Seite", "Page"),
                   }[screen]
@@ -5725,6 +5768,21 @@ export default function WorkspaceApp({
               initialPlace={schwabPlace}
               onNavigateHash={(place) => {
                 const nextHash = `#${schwabHashUrl(place)}`;
+                if (location.hash !== nextHash) {
+                  location.replace(nextHash);
+                }
+              }}
+              notify={notify}
+              notifyError={notifyError}
+            />
+          )}
+          {screen === "quant-lab" && (
+            <QuantLabWorkspace
+              workspaceId={boot.workspace.id}
+              canEdit={canCreate}
+              initialPlace={quantLabPlace}
+              onNavigateHash={(place) => {
+                const nextHash = `#${quantLabHashUrl(place)}`;
                 if (location.hash !== nextHash) {
                   location.replace(nextHash);
                 }

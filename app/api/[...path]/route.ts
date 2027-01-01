@@ -28,6 +28,7 @@ import * as mobileWidgetsAction from "../mobile/widgets/[action]/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
 import * as privacyStudio from "../privacy/studio/[...path]/handler";
+import * as quantLab from "../quant-lab/[...path]/handler";
 import * as related from "../related/handler";
 import * as shareTokenFilesFileIdHtml from "../share/[token]/files/[fileId]/html/handler";
 import * as shareTokenFilesFileIdOffice from "../share/[token]/files/[fileId]/office/handler";
@@ -71,6 +72,7 @@ const routes = apiRoutes([
   ["print/[token]", printToken],
   ["print", print],
   ["privacy/studio/[...path]", privacyStudio],
+  ["quant-lab/[...path]", quantLab],
   ["related", related],
   ["share/[token]/files/[fileId]/html", shareTokenFilesFileIdHtml],
   ["share/[token]/files/[fileId]/office", shareTokenFilesFileIdOffice],

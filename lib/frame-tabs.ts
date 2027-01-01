@@ -10,6 +10,7 @@ import { stepOf } from "./history-nav";
 import { parseAgentsHash } from "./agents-shared";
 import { parseDriveHash } from "./drive-shared";
 import { parseIcHash } from "./ic-shared";
+import { parseQuantLabHash } from "./quant-lab-shared";
 import { parseSchwabHash } from "./schwab-shared";
 import { parsePageLocation } from "./page-location";
 
@@ -181,6 +182,7 @@ const placeIdentity = (place: string) => {
   const ic = parseIcHash(place);
   if (ic) return ic.track ? `ic?track=${encodeURIComponent(ic.track)}` : "ic";
   if (parseSchwabHash(place)) return "schwab";
+  if (parseQuantLabHash(place)) return "quant-lab";
   if (parseAgentsHash(place)) return "agents";
   if (parseDriveHash(place)) return "drive";
   return place;

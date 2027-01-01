@@ -26,6 +26,7 @@ import { parseSettingsHash, settingsHash } from "./settings-sections";
 import { agentsHashUrl, parseAgentsHash } from "./agents-shared";
 import { parseDriveHash } from "./drive-shared";
 import { icHashUrl, parseIcHash } from "./ic-shared";
+import { parseQuantLabHash, quantLabHashUrl } from "./quant-lab-shared";
 import { parseSchwabHash, schwabHashUrl } from "./schwab-shared";
 import { HISTORY_TITLES_KEY, RECENT_PLACES_KEY } from "./tab-storage";
 
@@ -58,6 +59,8 @@ export function stepOf(fragment: string): string | null {
   if (ic) return icHashUrl(ic);
   const schwab = parseSchwabHash(hash);
   if (schwab) return schwabHashUrl(schwab);
+  const quantLab = parseQuantLabHash(hash);
+  if (quantLab) return quantLabHashUrl(quantLab);
   const agents = parseAgentsHash(hash);
   if (agents) return agentsHashUrl(agents);
   const drive = parseDriveHash(hash);
