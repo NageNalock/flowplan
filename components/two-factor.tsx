@@ -12,10 +12,6 @@ import {
   SignOut,
   SpinnerGap,
 } from "@phosphor-icons/react";
-import {
-  browserSupportsWebAuthn,
-  startRegistration,
-} from "@simplewebauthn/browser";
 import { AuthScreen, type AuthFrame } from "./auth-screen";
 import { AppProfilesLink } from "./app-profiles-link";
 import { useT } from "./i18n";
@@ -453,39 +449,6 @@ export function TwoFactorSettings({
 // Signed in, but the instance requires a second factor first.
 export function TwoFactorRequired({ name, ...frame }: AuthFrame & { name: string }) {
   const t = useT();
-  const [passkeys, setPasskeys] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  useEffect(() => setPasskeys(browserSupportsWebAuthn()), []);
-  const addPasskey = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const options = await post<
-        Parameters<typeof startRegistration>[0]["optionsJSON"]
-      >("passkey-register-options");
-      let response;
-      try {
-        response = await startRegistration({ optionsJSON: options });
-      } catch {
-        throw new Error(
-          t("Passkey wurde nicht angelegt.", "The passkey was not created."),
-        );
-      }
-      const device =
-        navigator.userAgent.match(
-          /iPhone|iPad|Mac|Android|Windows|Linux/,
-        )?.[0] || "";
-      await post("passkey-register", {
-        response,
-        name: device ? `Passkey · ${device}` : "Passkey",
-      });
-      location.reload();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  };
   return (
     <AuthScreen
       {...frame}
@@ -494,30 +457,14 @@ export function TwoFactorRequired({ name, ...frame }: AuthFrame & { name: string
       intro={
         <p>
           {t(
-            `Hallo ${name}, auf dieser Instanz meldest du dich mit zwei Faktoren an. Richte eine Authenticator-App ein – oder lege einen Passkey an.`,
-            `Hello ${name}, this instance requires two-factor sign-in. Set up an authenticator app – or add a passkey.`,
+            `Hallo ${name}, auf dieser Instanz meldest du dich mit zwei Faktoren an. Richte eine Authenticator-App ein.`,
+            `Hello ${name}, this instance requires two-factor sign-in. Set up an authenticator app.`,
           )}
         </p>
       }
       after={<AppProfilesLink />}
     >
-      {error && (
-        <div role="alert" className="error">
-          {error}
-        </div>
-      )}
       <TwoFactorSettings enforced onDone={() => location.reload()} />
-      {passkeys && (
-        <button
-          type="button"
-          className="button wide"
-          disabled={busy}
-          onClick={() => void addPasskey()}
-        >
-          {busy ? <SpinnerGap className="spin" /> : <Fingerprint size={19} />}
-          {t("Stattdessen Passkey anlegen", "Add a passkey instead")}
-        </button>
-      )}
       <button
         type="button"
         className="text-button"

@@ -8,7 +8,6 @@ import { CSV_FORMULA } from "./cell-text";
 import { all, id, one, run, sql } from "./db";
 import { HttpError, adminUserIds } from "./auth";
 import { clientAddress } from "./client-address";
-import { setUserDisabled } from "./account-deletion";
 import { mailConfig } from "./mail";
 import { metricsAuthorized } from "./instance-ops";
 import { alertSettingsForAdmin } from "./admin-ops";
@@ -28,7 +27,6 @@ import { incidentThreshold, notificationPrefs } from "./notification-prefs";
 import type { Identity } from "./types";
 import { dropLiveProjections } from "./shared-live";
 import { ct } from "./content-locale";
-import { proxyAuthConfig, wideTrustedProxies } from "./proxy-auth-config";
 
 const HOUR = 3_600_000,
   DAY = 24 * HOUR;
@@ -470,7 +468,6 @@ async function setup(now: number) {
   );
   const alerts = await alertSettingsForAdmin();
   const otlp = otlpLogsEndpoint();
-  const proxyAuth = proxyAuthConfig();
   let otlpHost = "";
   try {
     otlpHost = otlp ? new URL(otlp).host : "";
@@ -487,9 +484,7 @@ async function setup(now: number) {
     addressMissing: recent >= 3 && withAddress === 0,
     // SMTP/LDAP certificates not verified (*_TLS_REJECT_UNAUTHORIZED=false, #286).
     tlsUnverified: unverifiedTls(),
-    // Sign-in through a reverse proxy trusting more than this machine
-    // (AUTH_PROXY_TRUSTED_PROXIES, lib/proxy-auth-config.ts).
-    proxyAuthWide: proxyAuth ? wideTrustedProxies(proxyAuth) : [],
+    proxyAuthWide: [] as string[],
   };
 }
 
@@ -652,7 +647,8 @@ export async function securityAction(admin: Identity, input: unknown, requestHea
     case "user.disable":
       if (b.userId === admin.id) throw new HttpError(409, "Das eigene Konto kann nicht gesperrt werden.");
       if (!(await one("SELECT 1 FROM users WHERE id=?", b.userId))) throw new HttpError(404, "Konto nicht gefunden.");
-      await setUserDisabled(b.userId, true);
+      await run("UPDATE users SET disabled=1 WHERE id=?", b.userId);
+      await run("DELETE FROM sessions WHERE user_id=?", b.userId);
       securityEvent("admin.user", { actorId: admin.id, headers: requestHeaders, detail: `disabled ${b.userId}` });
       break;
     case "token.revoke":

@@ -47,7 +47,6 @@ import { InstanceBanners } from "./instance-banners";
 import { MaintenanceBanner } from "./maintenance-banner";
 import type { MaintenanceNotice } from "@/lib/admin-ops";
 import { LimitsNotice } from "./limits-notice";
-import { UnconfirmedDeletionNotice } from "./unconfirmed-deletion-notice";
 import { AppPromo } from "./app-promo";
 import { actionLabel, KeyboardShortcuts } from "./keyboard-shortcuts";
 import { SplitDivider, SplitPane, SplitUnsupported, clampSplit } from "./split-pane";
@@ -62,7 +61,6 @@ import { useForwardSwipe } from "./forward-swipe";
 import { OVERLAY_MAX, OVERLAY_MIN, readOverlayWidth, writeOverlayWidth } from "@/lib/edge-swipe";
 import { useKeyboardHints } from "@/lib/keyboard-hints";
 import { activeKeymap, matchAction, shortcutLetter, preferredCombo, setKeymapOverrides, shortcutHint, subscribeKeymap, type KeymapOverrides, type ShortcutAction } from "@/lib/keymap";
-import { openPageReview } from "./page-review";
 import { TagView } from "./tag-view";
 import { CollectionView } from "./collection-view";
 import { BookNav, BookNext } from "./book-nav";
@@ -5487,8 +5485,6 @@ export default function WorkspaceApp({
         <InstanceBanners initial={boot.instance?.banners || []} />
         {/* Storage or the AI quota at 80 % / 100 % (Speicher & KI). */}
         <LimitsNotice boot={boot} />
-        {/* Marked for deletion, address unconfirmed (#436). */}
-        {boot.pendingDeletion && <UnconfirmedDeletionNotice due={boot.pendingDeletion.due} />}
         {offlineNotice}
         {appOfflineNotice}
         {signedOut && (
@@ -6002,10 +5998,6 @@ export default function WorkspaceApp({
                       )}
                     </PageMenu.Section>
                     <PageMenu.Section label={t("Verwaltung", "Manage")}>
-                      <PageMenu.Item className="dropdown-item" onSelect={() => openPageReview(data.page.id)}>
-                        <UserCheck />
-                        {t("Besitzer und Prüfung …", "Owner and review …")}
-                      </PageMenu.Item>
                       {!data.encrypted && (
                         <PageMenu.Item
                           className="dropdown-item"

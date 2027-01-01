@@ -127,7 +127,6 @@ const config: NextConfig = {
     "yjs",
     "pdf-lib",
     "happy-dom",
-    "@simplewebauthn/server",
     "emojibase-data",
   ],
   outputFileTracingIncludes: {

@@ -12,7 +12,6 @@ import { scheduledBackupStatus } from "./scheduled-backup";
 import { markdownExportStatus } from "./scheduled-markdown-export";
 import { encryptionKeyStatus } from "./encryption";
 import { storageStatus } from "./storage";
-import { ldapStatus } from "./ldap-auth";
 import { localLoginEnabled } from "./local-auth";
 import { instanceAiSettings } from "./ai/settings";
 import { activeAlerts, opsEventSummary, requireOpsAdmin, storedMaintenance, workerStatuses } from "./admin-ops";
@@ -42,7 +41,7 @@ export async function adminSummary(now = Date.now(), update: UpdateStatus | null
   const exports = await markdownExportStatus();
   const lastExport = exports.runs.reduce<(typeof exports.runs)[number] | null>((a, r) => (!a || r.at > a.at ? r : a), null);
   const key = encryptionKeyStatus();
-  const ldap = await ldapStatus();
+  const ldap = { configured: false, lastSync: null as { ok: boolean; at: number; error?: string } | null };
   let ai = { enabled: false, provider: null as string | null, access: "everyone" as "everyone" | "selected" };
   try {
     const s = await instanceAiSettings();

@@ -8,7 +8,6 @@ import { createHash } from "node:crypto";
 import { all, one } from "./db";
 import { HttpError, hash } from "./auth";
 import { isLocalAccount } from "./local-auth";
-import { isLdapAccount } from "./ldap-auth";
 import { twoFactorStatus } from "./two-factor";
 import { notificationPrefs } from "./notification-prefs";
 import { deviceLabel } from "./device-name";
@@ -33,7 +32,7 @@ export async function mySecurity(user: Identity, currentToken: string | undefine
   if (user.apiScope) throw new HttpError(403, "Mit einem API-Token nicht möglich.");
   if (user.demo) throw new HttpError(403, "In der Demo nicht verfügbar.");
   const local = await isLocalAccount(user.id);
-  const ldap = await isLdapAccount(user.id);
+  const ldap = false;
   const factor = local ? (await twoFactorStatus(user.id)) : null;
   const passkeys = local ? Number((await one<{ n: number }>("SELECT COUNT(*) n FROM passkeys WHERE user_id=?", user.id))?.n || 0) : 0;
   const unconfirmed = local && !!(await one("SELECT 1 FROM local_accounts WHERE user_id=? AND email_verified=0", user.id));

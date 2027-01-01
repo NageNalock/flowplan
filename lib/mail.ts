@@ -460,11 +460,6 @@ export function startMailWorker() {
       } catch (error) {
         console.error("E-Mail-Zusammenfassung fehlgeschlagen", error);
       }
-      // The weekly digest (Monday 07:00 in each person's time zone) goes into
-      // the same queue; loaded lazily, it imports this module.
-      await import("./weekly-digest")
-        .then((digest) => digest.queueWeeklyDigests())
-        .catch((error) => console.error("Wöchentliche Zusammenfassung fehlgeschlagen", error));
     });
     void dispatchMail();
   }, 60_000);

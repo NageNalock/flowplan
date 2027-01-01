@@ -36,10 +36,8 @@ import { openSecret, sealSecret } from "./secret-box";
 import { secretKeyIds, secretsKeySource } from "./ai/secrets";
 import { mailConfig, smtpOptions, smtpTlsHint } from "./mail";
 import { bucketFetch, storageConfig, localCacheMode, localUploadNames, openUpload, withUploadFile } from "./storage";
-import { confirmsWithPassword } from "./account-deletion";
 import { passwordLogin } from "./local-auth";
 import { sessionStartedAt } from "./step-up";
-import { verifyLdapPassword } from "./ldap-auth";
 import type { Locale } from "./i18n";
 import { INCOMING_KEY, MOVE_KEY, readOnlyState } from "./instance-read-only";
 import { instanceNoticesChanged } from "./workspace-live";
@@ -534,15 +532,7 @@ export async function reachability(): Promise<PreflightItem[]> {
       transport.close();
     }
   }
-  if (!process.env.OIDC_ISSUER) items.push({ id: "reach.oidc", level: "ok", code: "reach.oidc.off" });
-  else
-    try {
-      const { oidcConfig } = await import("./oidc");
-      await Promise.race([oidcConfig(), new Promise((_, reject) => setTimeout(() => reject(new Error("Zeitüberschreitung.")), 10_000))]);
-      items.push({ id: "reach.oidc", level: "ok", code: "reach.oidc.ok", target: new URL(process.env.OIDC_ISSUER).host });
-    } catch (e) {
-      items.push({ id: "reach.oidc", level: "error", code: "reach.oidc.error", message: failure(e) });
-    }
+  items.push({ id: "reach.oidc", level: "ok", code: "reach.oidc.off" });
   return items;
 }
 
@@ -750,23 +740,19 @@ export const moveJobDone = () => jobs.flowplanMoveJob?.promise ?? Promise.resolv
 // must have signed in within the last 15 minutes. API tokens never may.
 export const STEP_UP_MINUTES = 15;
 export async function stepUpKind(user: Identity): Promise<"password" | "recent-sign-in"> {
-  return await confirmsWithPassword(user.id) || await one("SELECT 1 FROM ldap_accounts WHERE user_id=?", user.id) ? "password" : "recent-sign-in";
+  const local = await one<{ password_hash: string }>("SELECT password_hash FROM local_accounts WHERE user_id=?", user.id);
+  return local?.password_hash ? "password" : "recent-sign-in";
 }
 export async function requireStepUp(user: Identity, req: Request, password: unknown, locale: Locale) {
   if (user.apiScope) throw new HttpError(403, "Mit einem API-Token nicht erlaubt.");
   if (user.demo) throw new HttpError(403, "Im Demo-Modus nicht verfügbar.");
   const pass = typeof password === "string" ? password : "";
-  if (await confirmsWithPassword(user.id)) {
+  const local = await one<{ email: string; password_hash: string }>("SELECT email,password_hash FROM local_accounts WHERE user_id=?", user.id);
+  if (local?.password_hash) {
     if (!pass) throw new HttpError(403, "Bitte bestätige mit deinem Passwort.");
-    const email = (await one<{ email: string }>("SELECT email FROM local_accounts WHERE user_id=?", user.id))!.email;
-    const { userId } = await passwordLogin({ email, password: pass }, clientAddress(req.headers), locale);
+    const { userId } = await passwordLogin({ email: local.email, password: pass }, clientAddress(req.headers), locale);
     if (userId !== user.id) throw new HttpError(403, "E-Mail-Adresse oder Passwort stimmt nicht.");
     return "password";
-  }
-  if (await one("SELECT 1 FROM ldap_accounts WHERE user_id=?", user.id)) {
-    if (!pass) throw new HttpError(403, "Bitte bestätige mit deinem Passwort.");
-    if (!(await verifyLdapPassword(user.id, pass))) throw new HttpError(403, "Das Passwort stimmt nicht.");
-    return "ldap";
   }
   let token = "";
   for (const part of (req.headers.get("cookie") || "").split(";")) {

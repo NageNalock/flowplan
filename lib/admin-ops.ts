@@ -17,7 +17,6 @@ import { instanceMetrics, workspaceUsage } from "./instance-ops";
 import { mailStatus } from "./mail";
 import { scheduledBackupStatus } from "./scheduled-backup";
 import { markdownExportStatus } from "./scheduled-markdown-export";
-import { ldapStatus } from "./ldap-auth";
 import { instanceAiSettings } from "./ai/settings";
 import { instanceSettings } from "./instance-settings";
 import { anonymousBytesToday } from "./anonymous-budget";
@@ -151,14 +150,6 @@ export async function workerStatuses(now = Date.now()): Promise<WorkerStatus[]> 
   const issues = await workerRow("issue-sync");
   const maps = Number((await one<{ n: number }>("SELECT COUNT(*) n FROM issue_sync_maps"))?.n || 0);
   result.push({ key: "issue-sync", active: maps > 0, lastRun: issues?.last_run ?? null, error: issues?.last_error ?? null, errorAt: issues?.error_at ?? null });
-  const ldap = await ldapStatus();
-  result.push({
-    key: "ldap-sync",
-    active: ldap.configured,
-    lastRun: ldap.lastSync?.at ?? null,
-    error: ldap.lastSync && !ldap.lastSync.ok ? ldap.lastSync.error || "LDAP" : null,
-    errorAt: ldap.lastSync && !ldap.lastSync.ok ? ldap.lastSync.at : null,
-  });
   return result;
 }
 

@@ -24,7 +24,6 @@ import { existsSync } from "node:fs";
 import { apiRoutes, matchApiRoute, routeMethod, type RouteModule } from "@/lib/api-routes";
 import { blockedRequest } from "@/lib/security-events";
 import * as general from "./handler";
-import * as adminDirectory from "../admin/directory/handler";
 import * as adminInstanceBackup from "../admin/instance-backup/handler";
 import * as adminInstanceMove from "../admin/instance-move/handler";
 import * as adminMonitoring from "../admin/monitoring/handler";
@@ -60,7 +59,6 @@ import * as movePath from "../move/[...path]/handler";
 import * as printToken from "../print/[token]/handler";
 import * as print from "../print/handler";
 import * as related from "../related/handler";
-import * as scimV2Path from "../scim/v2/[...path]/handler";
 import * as setupRestore from "../setup/restore/handler";
 import * as shareTokenFilesFileIdHtml from "../share/[token]/files/[fileId]/html/handler";
 import * as shareTokenFilesFileIdOffice from "../share/[token]/files/[fileId]/office/handler";
@@ -83,7 +81,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const routes = apiRoutes([
-  ["admin/directory", adminDirectory],
   ["admin/instance-backup", adminInstanceBackup],
   ["admin/instance-move", adminInstanceMove],
   ["admin/monitoring", adminMonitoring],
@@ -119,7 +116,6 @@ const routes = apiRoutes([
   ["print/[token]", printToken],
   ["print", print],
   ["related", related],
-  ["scim/v2/[...path]", scimV2Path],
   ["setup/restore", setupRestore],
   ["share/[token]/files/[fileId]/html", shareTokenFilesFileIdHtml],
   ["share/[token]/files/[fileId]/office", shareTokenFilesFileIdOffice],

@@ -22,7 +22,6 @@
 // up to date here first (lib/text-links.ts).
 import { pageData } from "./api";
 import { requirePage } from "./permissions";
-import { notePresence, pagePresence } from "./page-presence";
 import { withActivity } from "./page-activity";
 import { lockingJournal } from "./journal-extras";
 import { isEncryptedPage } from "./e2ee-server";
@@ -51,8 +50,8 @@ export async function openedDatabaseJson(user: Identity, pageId: string, present
 export async function openDatabase(user: Identity, pageId: string, presence: boolean): Promise<OpenedDatabase | null> {
   const page = await requirePage(user, pageId);
   if (page.kind !== "database" || (await lockingJournal(user, page)) || (await isEncryptedPage(page))) return null;
-  const present = await pagePresence(pageId, Date.now(), user.id);
-  if (presence) await notePresence(pageId, user.id);
+  const present: { id: string; name: string; avatar_version?: number }[] = [];
+  void presence;
   const { page: _page, ...activity } = (await withActivity(user, { page }, true)) as Record<string, unknown>;
   // The backlinks' table brought up to date here (it writes; the worker
   // takes it as it is).

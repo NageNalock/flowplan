@@ -18,7 +18,6 @@ import { securityEvent } from "./security-events";
 import { HttpError, adminUserIds, appUrl } from "./auth";
 import { addressKey } from "./client-address";
 import { checkAttempt, localGroups, verifyPassword } from "./local-auth";
-import { ldapGroups, verifyLdapPassword } from "./ldap-auth";
 import { openSecret, sealSecret, signValue, validSignature } from "./secret-box";
 import { matchTotp, newTotpSecret, otpauthUri } from "./totp";
 import { qrModules, qrPath } from "./qr";
@@ -47,9 +46,9 @@ async function account(userId: string) {
   );
 }
 // The groups a sign-in after the second step carries.
-const signInGroups = async (userId: string) => ((await account(userId))?.ldap ? (await ldapGroups(userId)) : (await localGroups(userId)));
-async function passwordMatches(userId: string, password: string, local: { password_hash: string; ldap?: number }) {
-  return local.ldap ? verifyLdapPassword(userId, password) : verifyPassword(password, local.password_hash);
+const signInGroups = async (userId: string) => await localGroups(userId);
+async function passwordMatches(_userId: string, password: string, local: { password_hash: string; ldap?: number }) {
+  return verifyPassword(password, local.password_hash);
 }
 async function requireLocal(userId: string, t: Tr) {
   const local = await account(userId);

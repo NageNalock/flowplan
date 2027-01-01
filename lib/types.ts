@@ -434,7 +434,7 @@ export type Bootstrap = {
   notificationPrefs?: import("./notification-kinds").NotificationPrefs;
   // Administrators: from which severity incidents of the instance arrive.
   incidentThreshold?: import("./notification-kinds").IncidentThreshold;
-  weeklyDigest?: import("./weekly-digest").WeeklyDigestPrefs;
+  weeklyDigest?: Record<string, unknown>;
   // Own keyboard shortcuts, only those that differ from the defaults.
   shortcuts?: import("./keymap").KeymapOverrides;
   // Folded and unfolded in the sidebar (#97, lib/sidebar-folds.ts); null: nothing yet.

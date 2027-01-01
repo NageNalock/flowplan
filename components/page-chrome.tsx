@@ -12,7 +12,6 @@ import type { ReactNode } from "react";
 import { CoverFrame } from "./cover-frame";
 import { useT } from "./i18n";
 import { OfflineMark } from "./offline-mark";
-import { PageReview } from "./page-review";
 import { PagePropertyBar } from "./page-properties";
 import { PageTitleField } from "./page-title-field";
 import { RelatedPages } from "./related-pages";
@@ -139,7 +138,6 @@ export function PageMetaBar(props: {
   const { page, members, editable, act } = props;
   return (
     <>
-      <PageReview page={page} members={members} editable={editable} act={act} />
       <PagePropertyBar page={page} taxonomy={props.taxonomy} meta={props.meta} collapsedChoice={props.collapsedChoice} members={members} editable={editable} act={act} spaces={props.spaces} />
     </>
   );

@@ -12,7 +12,6 @@ import { SettingGroup } from "../../settings-ui";
 import { useAdminData } from "../admin-context";
 import { LOCALE_TAG } from "@/lib/locale-tag";
 import type { SecretPath, SettingsChange, SettingsImportResult, SettingsIssue } from "@/lib/settings-file";
-import { changeText, issueText } from "./limits-file";
 
 type T = ReturnType<typeof useT>;
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -28,7 +27,7 @@ function valueText(t: T, v: unknown): string {
   return json.length > 160 ? `${json.slice(0, 157)}…` : json;
 }
 export function settingsChangeText(t: T, c: SettingsChange): string {
-  if (c.section === "limits") return t(`Grenzen: ${changeText(t, c.change)}`, `Limits: ${changeText(t, c.change)}`);
+  if (c.section === "limits") return t("Grenzen", "Limits");
   if (c.before === null && c.after !== null) return t(`${c.path}: neu, ${valueText(t, c.after)}`, `${c.path}: new, ${valueText(t, c.after)}`);
   if (c.after === null && c.before !== null && typeof c.before === "object") return t(`${c.path}: entfernt (war ${valueText(t, c.before)})`, `${c.path}: removed (was ${valueText(t, c.before)})`);
   return `${c.path}: ${valueText(t, c.before)} → ${valueText(t, c.after)}`;
@@ -66,14 +65,14 @@ export function settingsIssueText(t: T, e: SettingsIssue): string {
     case "too_small":
       return t(`${where}: zu klein (mindestens ${(e.min ?? 0).toLocaleString(LOCALE_TAG)})`, `${where}: too small (at least ${(e.min ?? 0).toLocaleString(LOCALE_TAG)})`);
     case "invalid":
-      return e.allowed?.length ? t(`${where}: ungültig – erlaubt: ${list}`, `${where}: invalid – allowed: ${list}`) : issueText(t, e);
+      return e.allowed?.length ? t(`${where}: ungültig – erlaubt: ${list}`, `${where}: invalid – allowed: ${list}`) : `${where}: ${e.code}`;
     case "needs_secret":
       return t(
         `${where}: nicht übernommen – auf dieser Instanz fehlt das Geheimnis für die Anmeldung (${e.value}). Richte das SFTP-Ziel unter Speicher & Sicherung ein.`,
         `${where}: not taken over – this instance lacks the secret to sign in (${e.value}). Set up the SFTP target under Storage & backup.`,
       );
     default:
-      return issueText(t, e);
+      return `${where}: ${e.code}`;
   }
 }
 

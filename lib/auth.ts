@@ -11,7 +11,6 @@ import { noteActive } from "./metrics";
 import { noteRequestCaller, noteRequestUpstream } from "./request-context";
 import { readOnlyRefusal } from "./instance-read-only";
 import { rememberPolicy, rememberedEnd, sessionTerms } from "./session-policy";
-import { proxySessionEnds } from "./proxy-auth-config";
 import { NOTIFICATION_FIELDS, NOTIFICATION_FIELD_VALUES, notificationFields } from "./notification-fields";
 export const cookieName = "flowplan_session";
 export const appUrl = () => process.env.APP_URL || "http://localhost:3000";
@@ -84,10 +83,6 @@ export async function identityFromToken(token: string, requestHeaders?: Headers)
     now,
   );
   if (!s) return null;
-  if (s.proxy_user && requestHeaders && proxySessionEnds(s.proxy_user, requestHeaders)) {
-    await db.run("DELETE FROM sessions WHERE token=?", hash(token));
-    return null;
-  }
   const groups = JSON.parse(s.groups_json) as string[];
   await touchSession({ token: hash(token), expires: s.expires, created_at: s.created_at_s, remember: s.remember, sso: s.sso, app: s.app, last_seen: s.last_seen, demo_until: s.demo_until }, now);
   // Active people per hour (lib/metrics.ts): counted in memory, never stored.

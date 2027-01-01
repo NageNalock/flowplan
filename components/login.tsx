@@ -322,24 +322,7 @@ export default function Login({
       });
   };
   const signInWithPasskey = async () => {
-    const options = await post("passkey-options");
-    const { startAuthentication } = await import("@simplewebauthn/browser");
-    let response;
-    try {
-      response = await startAuthentication({ optionsJSON: options });
-    } catch {
-      throw new Error(t("Anmeldung mit Passkey abgebrochen.", "Passkey sign-in was cancelled."));
-    }
-    const result = await post("passkey", { ...response, remember: stay });
-    usedWay.current = "passkey";
-    // Only if the person asked for a code after the passkey as well.
-    if (result?.twoFactor) {
-      setBusy("");
-      setRecovery(false);
-      setMode("totp");
-      return;
-    }
-    done();
+    throw new Error(t("Passkeys sind deaktiviert.", "Passkeys are disabled."));
   };
   const passkey = () =>
     run("passkey", async () => {

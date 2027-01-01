@@ -3,7 +3,6 @@
 // app, chat apps, the weekly digest and push on this device. Every switch saves at once; the state
 // shows next to it.
 import { NotificationSettings } from "../../notification-settings";
-import { WeeklyDigestSettings } from "../../weekly-digest-settings";
 import { NotificationSoundSettings } from "../../notification-sound-settings";
 import PushSettings from "../../push-settings";
 import { useUserSettings } from "../user-context";
@@ -26,7 +25,6 @@ export default function NotificationsSection() {
         />
       )}
       <NotificationSoundSettings save={mutate} />
-      <WeeklyDigestSettings prefs={boot.weeklyDigest} ai={boot.ai} mail={!!boot.instance?.mail} save={mutate} />
       <PushSettings group />
     </>
   );

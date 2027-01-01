@@ -50,7 +50,6 @@ import { AdminLoading } from "./shell";
 // carries none of them, the landing page only the tiles. The outline
 // (AdminLoading) stands in while a section loads.
 const Loading = () => <AdminLoading />;
-const UsageSection = dynamic(() => loadView(() => import("./user/usage")), { ssr: false, loading: Loading });
 const AccountSection = dynamic(() => loadView(() => import("./user/account")), { ssr: false, loading: Loading });
 const MySecuritySection = dynamic(() => loadView(() => import("./user/security")), { ssr: false, loading: Loading });
 const AppearanceSection = dynamic(() => loadView(() => import("./user/appearance")), { ssr: false, loading: Loading });
@@ -63,16 +62,11 @@ const WorkspaceLookSection = dynamic(() => loadView(() => import("./user/workspa
 const LinkRulesSection = dynamic(() => loadView(() => import("./user/link-rules")), { ssr: false, loading: Loading });
 const PrintSection = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.PrintSection }))), { ssr: false, loading: Loading });
 const WorkspacePrintSection = dynamic(() => loadView(() => import("./user/print").then((m) => ({ default: m.WorkspacePrintSection }))), { ssr: false, loading: Loading });
-const MembersSection = dynamic(() => loadView(() => import("./user/members")), { ssr: false, loading: Loading });
-const GroupsSection = dynamic(() => loadView(() => import("./user/groups")), { ssr: false, loading: Loading });
 const SpacesSection = dynamic(() => loadView(() => import("./user/spaces")), { ssr: false, loading: Loading });
 const TagsSection = dynamic(() => loadView(() => import("./user/tags")), { ssr: false, loading: Loading });
 const DataSection = dynamic(() => loadView(() => import("./user/data")), { ssr: false, loading: Loading });
 const TimeSection = dynamic(() => loadView(() => import("./user/time")), { ssr: false, loading: Loading });
 const AboutSection = dynamic(() => loadView(() => import("./user/about")), { ssr: false, loading: Loading });
-const UsersSection = dynamic(() => loadView(() => import("./admin/users")), { ssr: false, loading: Loading });
-const SigninSection = dynamic(() => loadView(() => import("./admin/signin")), { ssr: false, loading: Loading });
-const WorkspacesSection = dynamic(() => loadView(() => import("./admin/workspaces")), { ssr: false, loading: Loading });
 const StorageSection = dynamic(() => loadView(() => import("./admin/storage")), { ssr: false, loading: Loading });
 const ExportSection = dynamic(() => loadView(() => import("./admin/export")), { ssr: false, loading: Loading });
 const MailSection = dynamic(() => loadView(() => import("./admin/mail")), { ssr: false, loading: Loading });
@@ -83,7 +77,6 @@ const SecurityCenterSection = dynamic(() => loadView(() => import("./admin/secur
 const AuditSection = dynamic(() => loadView(() => import("./admin/audit")), { ssr: false, loading: Loading });
 const MonitoringSection = dynamic(() => loadView(() => import("./admin/monitoring")), { ssr: false, loading: Loading });
 const GeneralSection = dynamic(() => loadView(() => import("./admin/general")), { ssr: false, loading: Loading });
-const LimitsSection = dynamic(() => loadView(() => import("./admin/limits")), { ssr: false, loading: Loading });
 const MaintenanceSection = dynamic(() => loadView(() => import("./admin/maintenance")), { ssr: false, loading: Loading });
 
 export const ICONS: Record<string, Icon> = {
@@ -125,7 +118,6 @@ export const ICONS: Record<string, Icon> = {
 };
 
 const USER_COMPONENTS: Record<string, ComponentType> = {
-  usage: UsageSection,
   account: AccountSection,
   security: MySecuritySection,
   appearance: AppearanceSection,
@@ -138,8 +130,6 @@ const USER_COMPONENTS: Record<string, ComponentType> = {
   autolinks: LinkRulesSection,
   print: PrintSection,
   printpresets: WorkspacePrintSection,
-  members: MembersSection,
-  groups: GroupsSection,
   spaces: SpacesSection,
   tags: TagsSection,
   data: DataSection,
@@ -148,9 +138,6 @@ const USER_COMPONENTS: Record<string, ComponentType> = {
 };
 
 const ADMIN_COMPONENTS: Record<string, ComponentType> = {
-  users: UsersSection,
-  signin: SigninSection,
-  workspaces: WorkspacesSection,
   storage: StorageSection,
   export: ExportSection,
   mail: MailSection,
@@ -161,7 +148,6 @@ const ADMIN_COMPONENTS: Record<string, ComponentType> = {
   audit: AuditSection,
   monitoring: MonitoringSection,
   general: GeneralSection,
-  limits: LimitsSection,
   maintenance: MaintenanceSection,
 };
 

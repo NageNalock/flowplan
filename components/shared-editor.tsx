@@ -56,7 +56,6 @@ import { TextTurnShortcut, turnIntoText } from "@/lib/block-turn";
 import { EditableCodeBlock } from "./code-block";
 import { BlockCaptions } from "./block-captions-view";
 import { embedProvider } from "@/lib/embed-providers";
-import { guestCursors } from "@/lib/guest-cursors";
 import { PageLinkIcons } from "./page-link-icons";
 export type GuestUpload = { url: string; name: string; mime: string };
 export default function SharedEditor({
@@ -161,7 +160,6 @@ export default function SharedEditor({
       // Captions below images, tables and code (lib/block-captions.ts).
       BlockCaptions,
       ...(ydoc ? [Collaboration.configure({ document: ydoc }), RemoteSelection] : []),
-      ...(ydoc && presence ? [guestCursors(presence)] : []),
     ],
     ...(ydoc ? {} : { content: html }),
     editable: !disabled,

@@ -11,8 +11,7 @@ import { z } from "zod";
 import { one } from "./db";
 import { HttpError, hash } from "./auth";
 import { addressKey } from "./client-address";
-import { checkAttempt, passkeyConfirm, verifyPassword } from "./local-auth";
-import { verifyLdapPassword } from "./ldap-auth";
+import { checkAttempt, verifyPassword } from "./local-auth";
 import { confirmSecondFactor } from "./two-factor";
 import { signInMethods, ssoOnlyAccount } from "./identities";
 import { translate, type Locale } from "./i18n";
@@ -60,20 +59,13 @@ export async function confirmStep(
   const keys = [...addressKey("ip", context.address), `totp:${userId}`];
   if (step.code && methods.code) return await confirmSecondFactor(userId, step.code, context.address, context.locale);
   const tooMany = t("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", "Too many attempts. Please try again in 15 minutes.");
-  if (step.passkey && methods.passkey)
-    return await checkAttempt(
-      keys,
-      async () => await passkeyConfirm(userId, context.passkeyToken, step.passkey),
-      tooMany,
-      t("Der Passkey konnte nicht bestätigt werden.", "The passkey could not be confirmed."),
-    );
   const password = step.password;
   if (password !== undefined && methods.password)
     return await checkAttempt(
       keys,
       async () => {
         const local = await one<{ password_hash: string }>("SELECT password_hash FROM local_accounts WHERE user_id=?", userId);
-        return local?.password_hash ? await verifyPassword(password, local.password_hash) : await verifyLdapPassword(userId, password);
+        return local?.password_hash ? await verifyPassword(password, local.password_hash) : false;
       },
       tooMany,
       t("Das Passwort stimmt nicht.", "The password is wrong."),

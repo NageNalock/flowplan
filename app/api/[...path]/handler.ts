@@ -9,7 +9,6 @@ import { bootstrapResponse } from "@/lib/bootstrap-pages";
 import { keepAnswer, keptNotModified, trackedAnswer } from "@/lib/kept-answers";
 import { linkTargets } from "@/lib/link-targets";
 import { contentLocale, withRequestLocale } from "@/lib/content-locale";
-import { notePresence } from "@/lib/page-presence";
 import { domainAllowed, domainRobots, domainSettings, domainSitemap, verifyDomain } from "@/lib/custom-domains";
 import { aiAllowedUsers, instanceAiSettings } from "@/lib/ai/settings";
 import { recordTime, timeReport } from "@/lib/time-tracking";
@@ -36,7 +35,6 @@ import { resolveEmbed } from "@/lib/oembed";
 import { instanceSettings } from "@/lib/instance-settings";
 import { pendingRestore } from "@/lib/instance-backup";
 import { linkedDatabaseData } from "@/lib/linked-databases";
-import { editorLeft, editorPresence } from "@/lib/editor-presence";
 import { inlineThreads, inlineMentionCandidates } from "@/lib/inline-comments";
 import { imageMimes } from "@/lib/page-appearance";
 import { after } from "next/server";
@@ -58,7 +56,6 @@ import { requireRow, rowDocumentData } from "@/lib/row-documents";
 import { documentKey, publishCursor, publishPresence, watchDocument } from "@/lib/document-live";
 import { watchWorkspace } from "@/lib/workspace-live";
 import { listApiTokens } from "@/lib/api-tokens";
-import { listSsoMappings, ssoSources } from "@/lib/sso-mappings";
 import { mailStatus, sendTestMail } from "@/lib/mail";
 import { runScheduledBackup, scheduledBackupStatus } from "@/lib/scheduled-backup";
 import { encryptExisting, encryptionOverview } from "@/lib/encryption-status";
@@ -245,7 +242,6 @@ import {
   verifyPrivacyAccess,
 } from "@/lib/privacy-auth";
 import { localAccountInfo, localLoginEnabled } from "@/lib/local-auth";
-import { unconfirmedOverview } from "@/lib/unconfirmed-deletion";
 import { listSyncedBlocks } from "@/lib/synced-blocks";
 import { pageGraph, unlinkedMentions } from "@/lib/page-graph";
 import { clipArticle } from "@/lib/web-clip";
@@ -284,13 +280,7 @@ import {
 import { filterAsync, mapAsync } from "../../../lib/each-async";
 import { onShutdown } from "@/lib/cluster/runtime";
 import { withReadMemo } from "@/lib/read-memo";
-import { inviteLinksEnabled, inviteLinksForcedOff, listInviteLinks } from "@/lib/invite-links";
 import { starterSpaceChoices, starterSpaceStatus } from "@/lib/starter-content";
-import { emergencyForcedOff, emergencyContent, emergencyExport, emergencyKeys, emergencyLog, emergencyOverview, emergencyPage } from "@/lib/emergency-access";
-import { emergencyDenied, emergencyDenyPage } from "@/lib/emergency-deny-page";
-import { deadmanForcedOff, deadmanOverview } from "@/lib/dead-man-switch";
-import { deadmanHere, deadmanHerePage } from "@/lib/dead-man-page";
-import { ssoGroupReports } from "@/lib/sso-group-report";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function error(e: unknown) {
@@ -380,14 +370,6 @@ async function handleGET(
         if (path.length === 5 && path[4] === "sheet") return await sheetPreviewResponse(req, file);
       }
     }
-    // Denying a request for emergency access from the e-mail (#281,
-    // lib/emergency-access.ts): the signed link is the authorization; this
-    // page only asks, the button below sends the denial.
-    if (path.length === 2 && path[0] === "emergency" && path[1] === "deny") return await emergencyDenyPage(url.searchParams.get("token") || "");
-    // "Ich bin da" from a warning about the inactivity message (#282,
-    // lib/dead-man-switch.ts): the signed link is the authorization; this
-    // page only asks, its button checks in.
-    if (path.length === 2 && path[0] === "deadman" && path[1] === "here") return await deadmanHerePage(url.searchParams.get("token") || "");
     // Pulse portfolio snapshot: accepts narrow-scope `fpp_…` token OR signed-in / `fp_…` user.
     if (path.length === 2 && path[0] === "pulse" && path[1] === "portfolio") {
       const noStore = { headers: { "Cache-Control": "no-store" } };
@@ -1194,7 +1176,6 @@ async function handleGET(
       if (key) {
         const unchanged = keptNotModified(key, req.headers.get("if-none-match"));
         if (unchanged) {
-          if (presence) await notePresence(path[1], user.id);
           return unchanged;
         }
       }
@@ -1223,9 +1204,8 @@ async function handleGET(
           wid,
         )).map((i) => ({ ...i, pages: JSON.parse(i.pages || "[]") as string[] }));
         })(),
-        // Invitation links for several people (#320, lib/invite-links.ts).
-        inviteLinks: await listInviteLinks(wid),
-        inviteLinksEnabled: await inviteLinksEnabled(),
+        inviteLinks: [],
+        inviteLinksEnabled: false,
         groups: await all("SELECT * FROM groups WHERE workspace_id=?", wid),
         groupMembers: await all(
           "SELECT gm.* FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE g.workspace_id=?",
@@ -1235,10 +1215,9 @@ async function handleGET(
           "SELECT g.resource_id,g.user_id,g.group_id,g.role FROM grants g WHERE g.workspace_id=?",
           wid,
         ),
-        // SSO groups mapped to membership and groups, and what they granted.
-        sso: !!process.env.OIDC_ISSUER,
-        ssoMappings: await listSsoMappings(wid),
-        ssoSources: await ssoSources(wid),
+        sso: false,
+        ssoMappings: [],
+        ssoSources: [],
       });
     }
     // The quick search with nothing typed (#243): the person's own
@@ -1493,16 +1472,7 @@ async function handleGET(
       const allowed = streamGuard(session, check);
       const encoder = new TextEncoder();
       let stop = () => {};
-      // The tab closed the channel: its cursor goes with it, also when its
-      // own departure request is lost (lib/editor-presence.ts, editorLeft).
-      let gone = false;
-      const left = () => {
-        if (gone) return;
-        gone = true;
-        void editorLeft(session, clientId)
-          .then((gone) => gone && publishCursor(gone.key, { id: gone.id, cursor: null }, clientId, true))
-          .catch(() => {});
-      };
+      const left = () => {};
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const send = (chunk: string) => controller.enqueue(encoder.encode(chunk));
@@ -1595,37 +1565,26 @@ async function handleGET(
           "SELECT a.*,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 100",
         ),
         adminGroup: adminGroup(),
-        oidcConfigured: !!process.env.OIDC_ISSUER,
-        // SSO group mappings of every workspace, with the groups to pick from.
-        ssoMappings: await listSsoMappings(),
+        oidcConfigured: false,
+        ssoMappings: [],
         workspaceGroups: await all("SELECT id,workspace_id,name FROM groups ORDER BY name"),
         metrics: await instanceMetrics(),
         usage: await workspaceUsage(),
         settings: await instanceSettings(),
-        // Starter content for new accounts (#381): the spaces this
-        // administrator may choose, and how the chosen one stands.
         starterSpaces: await starterSpaceChoices(user),
         starter: await starterSpaceStatus(),
         marketplaceOrigin: null,
-        // How long sessions last, and what the environment would give (#133).
         sessionPolicy: await sessionSettings(),
         localAccounts: await localAccountInfo(),
-        // Unconfirmed addresses and accounts marked for deletion (#436).
-        unconfirmed: await unconfirmedOverview(user),
-        // Connected SSO identities of every account (#101).
-        identities: await all<{ user_id: string; id: string; issuer: string; email: string; created_at: number; last_used_at: number | null }>(
-          "SELECT user_id,id,issuer,email,created_at,last_used_at FROM user_identities ORDER BY created_at",
-        ),
-        ldapAccounts: (await all<{ user_id: string }>("SELECT user_id FROM ldap_accounts")).map((r) => r.user_id),
-        // Groups the SSO provider sent at each account's latest sign-in (#289).
-        ssoGroups: await ssoGroupReports(user),
-        // Administrators of every kind of sign-in (SSO groups included).
+        unconfirmed: [],
+        identities: [],
+        ldapAccounts: [],
+        ssoGroups: [],
         adminIds: await adminUserIds(),
         localLogin: localLoginEnabled(),
-        emergencyForcedOff: emergencyForcedOff(),
-        // FLOWPLAN_INVITE_LINKS=off (#320): the switch cannot turn them on.
-        inviteLinksForcedOff: inviteLinksForcedOff(),
-        deadManForcedOff: deadmanForcedOff(),
+        emergencyForcedOff: true,
+        inviteLinksForcedOff: true,
+        deadManForcedOff: true,
         restorePending: pendingRestore(),
         // Who may use AI when the administration chose "selected people".
         aiPolicy: { access: (await instanceAiSettings()).access, enabled: (await instanceAiSettings()).enabled, allowed: await aiAllowedUsers() },
@@ -1646,40 +1605,6 @@ async function handleGET(
         return NextResponse.json(await documentLog(user, z.uuid().parse(path[2]), after));
       }
       throw new HttpError(404, "Nicht gefunden.");
-    }
-    // Emergency access (#281): the overview of the settings and, for a
-    // contact whose access is granted, the holder's content to read and
-    // export. In the browser only, never with an API token.
-    if (path[0] === "emergency") {
-      if (user.apiScope) throw new HttpError(403, "Mit einem API-Token nicht erlaubt.");
-      const headers = { "Cache-Control": "private, no-store" };
-      if (path.length === 1) return NextResponse.json(await emergencyOverview(user), { headers });
-      if (path.length === 3 && path[2] === "content") return NextResponse.json(await emergencyContent(user, path[1]), { headers });
-      if (path.length === 3 && path[2] === "keys") return NextResponse.json(await emergencyKeys(user, path[1]), { headers });
-      if (path.length === 4 && path[2] === "pages") return NextResponse.json(await emergencyPage(user, path[1], path[3]), { headers });
-      if (path.length === 5 && path[2] === "pages" && path[4] === "log") {
-        const after = z.coerce.number().int().min(0).parse(url.searchParams.get("after") || "0");
-        return NextResponse.json(await emergencyLog(user, path[1], path[3], after), { headers });
-      }
-      if (path.length === 3 && path[2] === "export") {
-        const result = await emergencyExport(user, path[1], z.uuid().parse(url.searchParams.get("space")));
-        const name = encodeURIComponent(result.name).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-        return new Response(new Uint8Array(result.bytes), {
-          headers: {
-            ...headers,
-            "Content-Type": result.mime,
-            "Content-Disposition": `attachment; filename="flowplan.zip"; filename*=UTF-8''${name}`,
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
-      }
-      throw new HttpError(404, "Nicht gefunden.");
-    }
-    // The inactivity message (#282): the overview for the settings, in the
-    // browser only.
-    if (path.length === 1 && path[0] === "deadman") {
-      if (user.apiScope) throw new HttpError(403, "Mit einem API-Token nicht erlaubt.");
-      return NextResponse.json(await deadmanOverview(user), { headers: { "Cache-Control": "private, no-store" } });
     }
     if (path.length === 2 && path[0] === "avatars") {
       const picture = await avatarFor(user, z.uuid().parse(path[1]));
@@ -1796,16 +1721,6 @@ async function handlePOST(
     // Other bodies are counted while they are read – also a chunked one
     // without Content-Length (lib/request-body.ts).
     else if (maxBody < Number.MAX_SAFE_INTEGER) req = limitedRequest(req, maxBody);
-    // The denial from the e-mail's confirmation page (#281): no sign-in,
-    // the signed link decides. The form holds only the token.
-    if (path.length === 2 && path[0] === "emergency" && path[1] === "deny") {
-      const form = await readFormData(limitedRequest(req, 16_384));
-      return await emergencyDenied(String(form.get("token") || ""));
-    }
-    if (path.length === 2 && path[0] === "deadman" && path[1] === "here") {
-      const form = await readFormData(limitedRequest(req, 16_384));
-      return await deadmanHere(String(form.get("token") || ""));
-    }
     // Public Drive share passcode unlock (unauthenticated visitor).
     if (path.length === 3 && path[0] === "drive-share" && path[2] === "unlock") {
       const body = (await req.json().catch(() => ({}))) as { passcode?: string };
@@ -2171,22 +2086,7 @@ async function handlePOST(
       } catch {
         throw new HttpError(400, "Ungültige Cursoranfrage.");
       }
-      const presence = await editorPresence(
-        user,
-        hash((await cookies()).get(cookieName)?.value || ""),
-        data,
-      );
-      // The cursor reaches the others' editors with the signal: they draw
-      // it without asking (lib/collaboration-cursors.ts). Guests of share
-      // links hear of a change and ask for their projection.
-      if (presence.peer) publishCursor(presence.key, presence.peer, presence.clientId, presence.textChanged);
-      else if (presence.textChanged) publishPresence(presence.key, presence.clientId);
-      return NextResponse.json(
-        { peers: presence.peers },
-        {
-          headers: { "Cache-Control": "no-store" },
-        },
-      );
+      return NextResponse.json({ peers: [] }, { headers: { "Cache-Control": "no-store" } });
     }
     // An image from the image search, stored like an upload.
     if (path.length === 2 && path[0] === "images" && path[1] === "import") {

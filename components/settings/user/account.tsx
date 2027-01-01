@@ -16,13 +16,10 @@ import { TwoFactorSettings } from "../../two-factor";
 import { DeleteOwnAccount } from "../../delete-own-account";
 import { MySessions } from "../../my-sessions";
 import { E2eeKeySettings, E2eeResetRow } from "../../e2ee";
-import { EmergencyAccessSettings } from "../../emergency-access";
-import { DeadManSwitchSettings } from "../../dead-man-switch";
 import { SignInMethods } from "../../sign-in-methods";
 import { authRequest } from "../../auth-screen";
 import { copyRefusedText, copyToClipboard } from "../../clipboard-fallback";
 import { useUserSettings } from "../user-context";
-import { UsageMovedNote } from "./usage";
 
 // One's own profile picture (#559), for local accounts: sent as the raw
 // body to /api/avatars (the server checks the type by its content, at most
@@ -166,13 +163,6 @@ export default function AccountSection() {
       )}
 
       {!demo && <E2eeKeySettings userId={boot.user.id} onError={onError} />}
-
-      {!demo && <EmergencyAccessSettings userId={boot.user.id} onError={onError} />}
-
-      {!demo && <DeadManSwitchSettings onError={onError} />}
-
-      {/* "Deine Grenzen" moved to Speicher & KI (0.11.3). */}
-      <UsageMovedNote />
 
       {!demo && (
         <DangerZone id="danger" description={t("Was du hier tust, lässt sich nicht rückgängig machen.", "What you do here cannot be undone.")}>

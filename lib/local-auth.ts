@@ -12,18 +12,9 @@
 import { promisify } from "node:util";
 import { randomBytes, scrypt as scryptCb, scryptSync, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server";
 import { all, id, inTransaction, lockFor, one, run } from "./db";
 import { db } from "./db-driver";
 import { HttpError, acceptInvites, currentUser, acceptPendingInvites, adminGroup, appUrl, endOtherSessions, hash, inviteTokenShape, rememberPolicy } from "./auth";
-import { acceptInviteLink, inviteLinkOpensSignup, inviteLinkPreview } from "./invite-links";
 import { instanceSettings } from "./instance-settings";
 import { loopbackHost, plainHttpInstance } from "./instance-https";
 import { mailConfig, queueLinkMail } from "./mail";
@@ -33,8 +24,6 @@ import { addressKey } from "./client-address";
 import { recordOpsEvent } from "./ops-events";
 import { blockedAddress, securityEvent } from "./security-events";
 import { translate, type Locale } from "./i18n";
-import { ldapConfigured } from "./ldap";
-import { proxyAuthConfig } from "./proxy-auth-config";
 import { mapAsync, someAsync } from "./each-async";
 import { demoSignInAllowed } from "./e2e-build";
 
@@ -161,8 +150,8 @@ export async function invitedEmail(token?: string) {
 // An invitation link for several people (?join=…, lib/invite-links.ts)
 // opens sign-up for any address while it is valid – not before the
 // instance is set up and not without password sign-in.
-async function joinOpensSignup(join?: string) {
-  return !!join && localLoginEnabled() && !(await firstAccount()) && (await inviteLinkOpensSignup(join));
+async function joinOpensSignup(_join?: string) {
+  return false;
 }
 export async function signupOpen(setup?: string, invite?: string, join?: string) {
   return (
@@ -254,10 +243,6 @@ export async function register(input: unknown, locale: Locale, address = "") {
     { lock: "flowplan:first-account" },
   );
   const user = (await db.one<User>("SELECT * FROM users WHERE id=?", uid))!;
-  // Joined through the link right away: the link is the proof, as with an
-  // invitation's own link (app/page.tsx). With e-mail set up the person
-  // still confirms the address before the first sign-in.
-  if (parsed.data.join && joining) await acceptInviteLink(user, parsed.data.join, address);
   if (confirm) await sendVerification(user, locale);
   return { user, groups: first ? [adminGroup()] : [], pending: confirm };
 }
@@ -628,33 +613,11 @@ async function recentlySent(userId: string) {
 export async function confirmAddress(userId: string) {
   await run("UPDATE local_accounts SET email_verified=1 WHERE user_id=?", userId);
   await run("UPDATE users SET email_verified=1 WHERE id=?", userId);
-  // A pending deletion for the unconfirmed address ends (#436).
-  await (await import("./unconfirmed-deletion")).keepConfirmed(userId);
   const user = await one<User>("SELECT * FROM users WHERE id=?", userId);
   if (user) await acceptInvites(user, true);
 }
-// The link from the e-mail: confirms the address; returns who it was.
-// `registrant` is the account the opening browser signed up (the
-// flowplan_verify cookie). Opened anywhere else, the link proves only that
-// its reader owns the address – not that they chose the password: someone
-// may have signed up for another person's (invited) address. Then nothing
-// set before the confirmation survives, and the owner sets the password
-// with a fresh one-time link (`setPassword`); invitations wait for that.
-//
-// The link of the warning before deleting an unconfirmed account (#436,
-// lib/unconfirmed-deletion.ts) confirms the same way; that account may have
-// been in use for a while, so a browser signed in to it (`signedIn`) counts
-// like the one that signed up (`signedIn`: that account's id; undefined:
-// the session of the current request). The answer then says `signedIn`.
-export async function verifyEmail(token: string, registrant?: string | null, signedIn?: string | null): Promise<{ userId: string; setPassword?: string; signedIn?: true } | null> {
-  let userId = await takeToken(token, "verify");
-  let here = false;
-  if (!userId) {
-    userId = await (await import("./unconfirmed-deletion")).takeKeepToken(token);
-    if (userId && signedIn === undefined) signedIn = (await currentUser().catch(() => null))?.id ?? null;
-    here = !!userId && signedIn === userId;
-    if (here) registrant = userId;
-  }
+export async function verifyEmail(token: string, registrant?: string | null, _signedIn?: string | null): Promise<{ userId: string; setPassword?: string; signedIn?: true } | null> {
+  const userId = await takeToken(token, "verify");
   if (!userId) return null;
   const account = await accountOf(userId);
   if (account && !account.email_verified && registrant !== userId) {
@@ -665,11 +628,10 @@ export async function verifyEmail(token: string, registrant?: string | null, sig
       for (const table of ["sessions", "passkeys", "api_tokens", "mobile_devices", "app_devices", "user_totp", "user_identities"])
         await run(`DELETE FROM ${table} WHERE user_id=?`, userId);
     });
-    await (await import("./unconfirmed-deletion")).keepConfirmed(userId);
     return { userId, setPassword: await issueToken(userId, "reset") };
   }
   await confirmAddress(userId);
-  return here ? { userId, signedIn: true } : { userId };
+  return { userId };
 }
 // The link once more, for "Link erneut senden" (same answer for every address).
 export async function resendVerification(input: unknown, locale: Locale) {
@@ -757,252 +719,30 @@ export async function localAccountInfo() {
   );
 }
 
-// ---- Passkeys ----
-
-const rp = () => {
-  const url = new URL(appUrl());
-  return { id: url.hostname, origin: url.origin };
-};
-type ChallengeKind = "register" | "login" | "confirm";
-async function storeChallenge(challenge: string, kind: ChallengeKind, userId: string | null) {
-  const token = randomBytes(32).toString("base64url");
-  await run("DELETE FROM auth_challenges WHERE expires<?", Date.now());
-  await run("INSERT INTO auth_challenges(id,challenge,user_id,kind,expires) VALUES(?,?,?,?,?)", hash(token), challenge, userId, kind, Date.now() + 5 * 60_000);
-  return token;
-}
-async function takeChallenge(token: string | undefined, kind: ChallengeKind) {
-  if (!token) return null;
-  const row = await one<{ challenge: string; user_id: string | null; expires: number }>(
-    "SELECT challenge,user_id,expires FROM auth_challenges WHERE id=? AND kind=?",
-    hash(token),
-    kind,
-  );
-  await run("DELETE FROM auth_challenges WHERE id=?", hash(token));
-  return row && row.expires >= Date.now() ? row : null;
-}
-export async function listPasskeys(userId: string) {
-  return await all<{ id: string; name: string; created_at: number; last_used_at: number | null }>(
-    "SELECT id,name,created_at,last_used_at FROM passkeys WHERE user_id=? ORDER BY created_at",
-    userId,
-  );
-}
-export async function passkeyRegistrationOptions(user: User, locale: Locale) {
-  const t = tr(locale);
-  if (!(await accountOf(user.id))) throw new HttpError(400, t("Passkeys gibt es für Konten mit E-Mail und Passwort; SSO-Konten melden sich beim Anbieter an.", "Passkeys are for accounts with e-mail and password; SSO accounts sign in with their provider."));
-  const options = await generateRegistrationOptions({
-    rpName: (await instanceSettings()).name || "Flowplan",
-    rpID: rp().id,
-    userName: user.email,
-    userDisplayName: user.name,
-    userID: new TextEncoder().encode(user.id),
-    attestationType: "none",
-    excludeCredentials: (await listPasskeys(user.id)).map((p) => ({ id: p.id })),
-    authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
-  });
-  return { options, token: await storeChallenge(options.challenge, "register", user.id) };
-}
-export async function finishPasskeyRegistration(user: Pick<User, "id">, token: string | undefined, input: unknown, locale: Locale) {
-  const t = tr(locale);
-  const { response, name } = z.object({ response: z.unknown(), name: z.string().trim().max(60).optional() }).parse(input);
-  const challenge = await takeChallenge(token, "register");
-  if (!challenge || challenge.user_id !== user.id) throw new HttpError(400, t("Die Anfrage ist abgelaufen. Bitte erneut versuchen.", "The request has expired. Please try again."));
-  const { verified, registrationInfo } = await verifyRegistrationResponse({
-    response: response as RegistrationResponseJSON,
-    expectedChallenge: challenge.challenge,
-    expectedOrigin: rp().origin,
-    expectedRPID: rp().id,
-    requireUserVerification: false,
-  }).catch(() => ({ verified: false, registrationInfo: undefined }));
-  if (!verified || !registrationInfo) throw new HttpError(400, t("Der Passkey konnte nicht geprüft werden.", "The passkey could not be verified."));
-  const credential = registrationInfo.credential;
-  await run(
-    "INSERT INTO passkeys(id,user_id,public_key,counter,transports,name,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id,public_key=excluded.public_key,counter=excluded.counter,transports=excluded.transports,name=excluded.name,created_at=excluded.created_at,last_used_at=excluded.last_used_at",
-    credential.id,
-    user.id,
-    Buffer.from(credential.publicKey),
-    credential.counter,
-    JSON.stringify(credential.transports || []),
-    name || t("Passkey", "Passkey"),
-    Date.now(),
-  );
-  securityEvent("account.passkey_added", { actorId: user.id, detail: name || "" });
-  return credential.id;
-}
-// Whether a passkey was removed (the route then ends the other sessions).
-export async function deletePasskey(userId: string, passkeyId: string) {
-  if (!(await run("DELETE FROM passkeys WHERE id=? AND user_id=?", passkeyId, userId)).changes) return false;
-  securityEvent("account.passkey_removed", { actorId: userId });
-  return true;
-}
-// ---- Adding a passkey in the app's sign-in sheet (lib/app-passkey.ts) ----
-//
-// The sheet has none of the app's cookies: a one-time token stands in for
-// the session, for this one step only. Adding a passkey asks for no more
-// than a browser session today (no step-up, like passkey-register-options),
-// and the link asks for the same: issued only to a signed-in browser session
-// (never an API token or a demo), for an account with e-mail and password.
-// It is kept hashed, lasts five minutes, replaces the account's previous one
-// and is used up by the first exchange for a ceremony, whatever follows.
-// Used, it stays as "passkey-app-used" for the ceremony's five minutes, so
-// the session that asked for it can tell "used" from "waiting" (the desktop
-// app, which opens it in the default browser and hears nothing back).
-export const APP_PASSKEY_LINK_MS = TOKEN_HOURS["passkey-app"] * 3600_000;
-export const APP_PASSKEY_LINKS = { max: 5, windowMs: 15 * 60_000 } as const;
-export async function issueAppPasskeyToken(user: Pick<User, "id">, locale: Locale, now = Date.now()) {
-  const t = tr(locale);
-  if (!(await accountOf(user.id))) throw new HttpError(400, t("Passkeys gibt es für Konten mit E-Mail und Passwort; SSO-Konten melden sich beim Anbieter an.", "Passkeys are for accounts with e-mail and password; SSO accounts sign in with their provider."));
-  if (!allow(`passkey-app:${user.id}`, APP_PASSKEY_LINKS.max, APP_PASSKEY_LINKS.windowMs, now))
-    throw new HttpError(429, t("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", "Too many attempts. Please try again in 15 minutes."));
-  const token = await issueToken(user.id, "passkey-app");
-  securityEvent("account.passkey_app_link", { actorId: user.id });
-  return token;
-}
-const appLinkExpired = (t: Tr) =>
-  new HttpError(400, t("Der Link ist abgelaufen oder wurde schon benutzt. Tippe in der App noch einmal auf „Passkey hinzufügen“.", "The link has expired or was already used. Tap “Add a passkey” in the app again."));
-// For the page: whose link it is, without using it up (null: unknown,
-// expired or used).
-export async function appPasskeyTokenAccount(token: unknown) {
-  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return (
-    (await one<{ name: string; email: string }>(
-      "SELECT u.name,u.email FROM auth_tokens t JOIN users u ON u.id=t.user_id JOIN local_accounts a ON a.user_id=u.id WHERE t.id=? AND t.kind='passkey-app' AND t.expires>=? AND u.disabled=0",
-      hash(token),
-      Date.now(),
-    )) ?? null
-  );
-}
-// The token for the ceremony of its account (the same as
-// passkeyRegistrationOptions for a session).
-async function takeAppPasskeyToken(token: string, now = Date.now()) {
-  const row = await one<{ user_id: string }>("SELECT user_id FROM auth_tokens WHERE id=? AND kind='passkey-app' AND expires>=?", hash(token), now);
-  if (!row) return null;
-  // Once: of two requests at the same moment, only the one that changes it.
-  const used = await run("UPDATE auth_tokens SET kind='passkey-app-used',expires=? WHERE id=? AND kind='passkey-app' AND expires>=?", now + APP_PASSKEY_LINK_MS, hash(token), now);
-  return used.changes ? row.user_id : null;
-}
-// Whether the link of this account was used (its ceremony started),
-// is still waiting, or is gone (expired, replaced, another account's).
-export async function appPasskeyLinkStatus(userId: string, token: unknown, now = Date.now()): Promise<"waiting" | "used" | "gone"> {
-  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return "gone";
-  const row = await one<{ kind: string; expires: number }>("SELECT kind,expires FROM auth_tokens WHERE id=? AND user_id=? AND kind IN ('passkey-app','passkey-app-used')", hash(token), userId);
-  if (!row || row.expires < now) return "gone";
-  return row.kind === "passkey-app" ? "waiting" : "used";
-}
-export async function appPasskeyRegistrationOptions(token: unknown, locale: Locale) {
-  const t = tr(locale);
-  const userId = typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token) ? await takeAppPasskeyToken(token) : null;
-  const user = userId ? await one<User & { disabled: number }>("SELECT * FROM users WHERE id=?", userId) : undefined;
-  if (!user || user.disabled) throw appLinkExpired(t);
-  securityEvent("account.passkey_app_link_used", { actorId: user.id });
-  return await passkeyRegistrationOptions(user, locale);
-}
-// Finishes the ceremony for the account it was made for.
-export async function finishAppPasskeyRegistration(token: string | undefined, input: unknown, locale: Locale) {
-  const t = tr(locale);
-  const row = token ? await one<{ user_id: string | null }>("SELECT user_id FROM auth_challenges WHERE id=? AND kind='register'", hash(token)) : undefined;
-  if (!row?.user_id) throw new HttpError(400, t("Die Anfrage ist abgelaufen. Bitte erneut versuchen.", "The request has expired. Please try again."));
-  return await finishPasskeyRegistration({ id: row.user_id }, token, input, locale);
-}
-export async function passkeyLoginOptions() {
-  if (!localLoginEnabled()) throw new HttpError(403, "Passkeys sind ausgeschaltet.");
-  const options = await generateAuthenticationOptions({ rpID: rp().id, userVerification: "preferred" });
-  return { options, token: await storeChallenge(options.challenge, "login", null) };
-}
-type StoredPasskey = { id: string; user_id: string; public_key: Uint8Array; counter: number; transports: string };
-// Checks a passkey's answer to a challenge; the passkey on success (its
-// counter and last use are updated), else null.
-async function verifyAssertion(challenge: string, response: AuthenticationResponseJSON) {
-  const passkey = await one<StoredPasskey>("SELECT * FROM passkeys WHERE id=?", response.id);
-  if (!passkey) return null;
-  const result = await verifyAuthenticationResponse({
-    response,
-    expectedChallenge: challenge,
-    expectedOrigin: rp().origin,
-    expectedRPID: rp().id,
-    credential: {
-      id: passkey.id,
-      publicKey: new Uint8Array(passkey.public_key),
-      counter: passkey.counter,
-      transports: JSON.parse(passkey.transports),
-    },
-    requireUserVerification: false,
-  }).catch(() => null);
-  if (!result?.verified) return null;
-  await run("UPDATE passkeys SET counter=?,last_used_at=? WHERE id=?", result.authenticationInfo.newCounter, Date.now(), passkey.id);
-  return passkey;
-}
-export async function passkeyLogin(token: string | undefined, input: unknown, address: string, locale: Locale) {
-  const t = tr(locale);
-  const keys = addressKey("ip", address);
-  const attempt = await beginAttempt(keys);
-  if (!attempt) throw new HttpError(429, t("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", "Too many attempts. Please try again in 15 minutes."));
-  let passkey: StoredPasskey | null;
-  try {
-    const response = z.object({ id: z.string().max(1000) }).passthrough().parse(input) as unknown as AuthenticationResponseJSON;
-    const challenge = await takeChallenge(token, "login");
-    if (!challenge) throw new HttpError(400, t("Die Anfrage ist abgelaufen. Bitte erneut versuchen.", "The request has expired. Please try again."));
-    passkey = await verifyAssertion(challenge.challenge, response);
-    if (!passkey) {
-      await attempt.failed();
-      throw new HttpError(401, t("Dieser Passkey ist hier nicht bekannt.", "This passkey is not known here."));
-    }
-  } finally {
-    await attempt.end();
-  }
-  const account = await one<{ disabled: number }>("SELECT disabled FROM users WHERE id=?", passkey.user_id);
-  if (!account || account.disabled) throw new HttpError(403, t("Dieses Konto ist deaktiviert.", "This account is disabled."));
-  return { userId: passkey.user_id, groups: await localGroups(passkey.user_id) };
-}
-
-// Confirming a sensitive step with one of the account's own passkeys
-// (lib/step-up.ts): a challenge bound to the account, five minutes.
-export async function passkeyConfirmOptions(userId: string, locale: Locale) {
-  const passkeys = await listPasskeys(userId);
-  if (!passkeys.length) throw new HttpError(400, tr(locale)("Für dieses Konto gibt es keinen Passkey.", "This account has no passkey."));
-  const options = await generateAuthenticationOptions({ rpID: rp().id, userVerification: "preferred", allowCredentials: passkeys.map((p) => ({ id: p.id })) });
-  return { options, token: await storeChallenge(options.challenge, "confirm", userId) };
-}
-export async function passkeyConfirm(userId: string, token: string | undefined, input: unknown) {
-  const challenge = await takeChallenge(token, "confirm");
-  if (!challenge || challenge.user_id !== userId) return false;
-  const parsed = z.object({ id: z.string().max(1000) }).passthrough().safeParse(input);
-  if (!parsed.success) return false;
-  const passkey = await verifyAssertion(challenge.challenge, parsed.data as unknown as AuthenticationResponseJSON);
-  return passkey?.user_id === userId;
+// ---- Passkeys removed (single-owner uses password + TOTP 2FA) ----
+export async function listPasskeys(_userId: string) {
+  return [] as { id: string; name: string; created_at: number; last_used_at: number | null }[];
 }
 
 // What the sign-in page offers on this instance.
-export async function loginOptions(setup?: string, invite?: string, join?: string, address = "") {
-  // An invitation link for several people: the workspace it leads to, or why
-  // it does not open (lib/invite-links.ts).
-  const joinLink = join ? await inviteLinkPreview(join, address) : null;
+export async function loginOptions(setup?: string, invite?: string, _join?: string, _address = "") {
   const first = await firstAccount();
-  // Sign-in through a reverse proxy (lib/proxy-auth.ts): its portal's button
-  // when AUTH_PROXY_LOGIN_URL is set; AUTH_PROXY_ONLY=true shows nothing
-  // else of the instance's own sign-in (password, passkeys, sign-up).
-  const proxy = proxyAuthConfig();
-  const local = localLoginEnabled() && !proxy?.only;
+  const local = localLoginEnabled();
   return {
-    configured: !!process.env.OIDC_ISSUER,
+    configured: false,
     localLogin: local,
-    signupOpen: !proxy?.only && await signupOpen(setup, invite, joinLink?.ok ? join : undefined),
-    joinWorkspace: joinLink?.ok ? joinLink.workspace : "",
-    joinError: joinLink && !joinLink.ok ? joinLink.reason : "",
-    // Opened through an invitation link: the account is created for its address.
-    invitedEmail: await invitedEmail(invite) || "",
+    signupOpen: await signupOpen(setup, invite),
+    joinWorkspace: "",
+    joinError: "",
+    invitedEmail: (await invitedEmail(invite)) || "",
     firstAccount: local && first && setupAllowed(setup),
-    // The first account can be created without a setup link although the
-    // address is not this machine: a note recommends FLOWPLAN_SETUP_TOKEN.
     unprotectedSetup: local && first && unprotectedSetup(),
-    proxyName: proxy?.loginUrl ? proxy.name : "",
-    proxyOnly: !!proxy?.only,
+    proxyName: "",
+    proxyOnly: false,
     mail: !!mailConfig(),
     demo: demoSignInAllowed(),
-    // "Stay signed in on this device" (SESSION_REMEMBER=true).
     remember: !!(await rememberPolicy()),
-    // The password form also signs in with the LDAP directory (LDAP_URL).
-    ldap: ldapConfigured() && !proxy?.only,
-    // APP_URL is plain http on another machine: a calm note about HTTPS (#62).
+    ldap: false,
     plainHttp: plainHttpInstance(appUrl()),
   };
 }

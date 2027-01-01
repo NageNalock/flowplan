@@ -1,13 +1,5 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    // Sign-in through a reverse proxy (AUTH_PROXY_USER_HEADER): the address
-    // of each request's connection, which Next.js does not pass on, is
-    // stamped into the request (lib/proxy-auth-config.ts). As early as
-    // possible; requests before it count as coming from an unknown peer.
-    if (process.env.AUTH_PROXY_USER_HEADER?.trim()) {
-      const [{ installPeerStamp }, http] = await Promise.all([import("./lib/proxy-auth-config"), import("node:http")]);
-      installPeerStamp(http.Server);
-    }
     // Before anything reads it: Node.js's localStorage without a file
     // (lib/node-web-storage.ts, #194).
     const { quietUnconfiguredLocalStorage } = await import("./lib/node-web-storage");
@@ -86,15 +78,6 @@ export async function register() {
     await startReminderWorker(() => void dispatchPush());
     const { startTaskWorker } = await import("./lib/doc-tasks");
     await startTaskWorker(() => void dispatchPush());
-    // Page owners are reminded once a review date has passed.
-    const { startReviewWorker } = await import("./lib/page-review");
-    startReviewWorker(() => void dispatchPush());
-    // Emergency access (#281): waiting periods that end, reminders, expiry.
-    const { startEmergencyWorker } = await import("./lib/emergency-access");
-    startEmergencyWorker(() => void dispatchPush());
-    // The inactivity message (#282): warnings, sending, re-arming.
-    const { startDeadmanWorker } = await import("./lib/dead-man-switch");
-    startDeadmanWorker(() => void dispatchPush());
     const { startSearchWorker } = await import("./lib/search-index");
     startSearchWorker();
     const { startFileTextWorker } = await import("./lib/file-text");
@@ -109,14 +92,6 @@ export async function register() {
     // and Litestream's memory, every minute (lib/litestream-health.ts).
     const { startLitestreamWorker } = await import("./lib/litestream-health");
     startLitestreamWorker();
-    const { startInactiveWorker } = await import("./lib/inactive-accounts");
-    startInactiveWorker();
-    // Accounts with an unconfirmed address marked for deletion (#436), hourly.
-    const { startUnconfirmedWorker } = await import("./lib/unconfirmed-deletion");
-    startUnconfirmedWorker();
-    // LDAP groups and account state, hourly (only with LDAP_URL).
-    const { startLdapSyncWorker } = await import("./lib/ldap-auth");
-    startLdapSyncWorker();
     // AI properties (automatic updates, queued values) and the semantic index.
     const { startAiWorker } = await import("./lib/ai/database");
     startAiWorker();

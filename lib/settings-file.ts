@@ -68,7 +68,9 @@ import { afterSchema, checkedAfter, cleanLimits, hasLimit, instanceModelOptions,
 import { MODEL_NAME, modelRules } from "./ai/model-policy";
 import { MODEL_DEFAULTS, QUOTA_ROLES, type ModelDefault, type QuotaLimits, type QuotaSettings } from "./ai/quota-shared";
 import { directoryKey, directoryName, isDirectoryKey, MAX_DIRECTORY_NAME } from "./group-keys";
-import { exportLimitsFile, importLimitsFile, type FileIssue, type LimitsChange } from "./limits-file";
+
+export type FileIssue = { path: string; code: string; value?: unknown; allowed?: readonly string[]; max?: number };
+export type LimitsChange = { area: string; [key: string]: unknown };
 
 export const SETTINGS_FILE_FORMAT = "flowplan-settings";
 export const SETTINGS_FILE_VERSION = 1;
@@ -248,8 +250,7 @@ export async function exportSettingsFile(user: Identity) {
   const { instance, ai } = await currentSections();
   if (instance.maintenance === null) delete instance.maintenance;
   if (instance.sftpBackup === null) delete instance.sftpBackup;
-  const limits = (await exportLimitsFile(user)) as Obj;
-  delete limits._exportedAt;
+  const limits: Obj = {};
   return { format: SETTINGS_FILE_FORMAT, version: SETTINGS_FILE_VERSION, _exportedAt: new Date().toISOString(), instance, ai, limits };
 }
 
@@ -568,15 +569,6 @@ export async function importSettingsFile(user: Identity, input: { file?: unknown
       for (const section of ["instance", "ai"] as const) diff(section, section, before[section], after[section], changes);
       // Secrets the file has and this instance (now) lacks.
       if (parsed.secrets.get("ai.apiKey")?.set && !(after.ai.apiKey as SecretMarker).set) missing.add("ai.apiKey");
-      // The limits file, against the AI settings just set.
-      if (parsed.limits) {
-        const check = await importLimitsFile(user, { file: parsed.limits, dryRun: true });
-        errors.push(...prefixed(check.errors));
-        notes.push(...prefixed(check.notes));
-        if (errors.length) throw new Rollback();
-        changes.push(...check.changes.map((change) => ({ section: "limits" as const, change })));
-        if (!dryRun && check.changes.length) await importLimitsFile(user, { file: parsed.limits, dryRun: false });
-      }
       if (dryRun || !changes.length) throw new Rollback();
       await audit(user.id, AUDIT_ACTION, "instance", JSON.stringify({ sections: (["instance", "ai", "limits"] as const).filter((s) => parsed[s]), changes: changes.length, paths: changes.map((c) => ("path" in c ? c.path : `limits.${c.change.area}`)).slice(0, 50) }).slice(0, 2000));
     });

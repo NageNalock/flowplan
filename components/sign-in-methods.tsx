@@ -9,7 +9,6 @@ import { serverMessage } from "@/lib/server-message";
 import { LOCALE_TAG } from "@/lib/locale-tag";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Fingerprint, IdentificationCard, Key, LinkSimple, Plus, SpinnerGap, Trash } from "@phosphor-icons/react";
-import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
 import type { SignInOverview } from "@/lib/identities";
 import type { StepUpMethods } from "@/lib/step-up";
 import { useT } from "./i18n";
@@ -230,7 +229,7 @@ export function StepUpDialog({ pending, methods, onClose, onDone }: { pending: P
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
     [useCode, setUseCode] = useState(!methods.password && methods.code);
-  const passkeys = methods.passkey && typeof window !== "undefined" && browserSupportsWebAuthn();
+  const passkeys = false;
   const go = async (key: string, confirm: () => Promise<Confirm>, form?: HTMLFormElement) => {
     setBusy(key);
     setError("");
@@ -259,15 +258,7 @@ export function StepUpDialog({ pending, methods, onClose, onDone }: { pending: P
       form,
     );
   };
-  const passkey = () =>
-    go("passkey", async () => {
-      const options = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("confirm-passkey-options");
-      try {
-        return { passkey: await startAuthentication({ optionsJSON: options }) };
-      } catch {
-        throw new Error(t("Der Passkey wurde nicht bestätigt.", "The passkey was not confirmed."));
-      }
-    });
+  const passkey = () => {};
   const asks = (methods.password && !useCode) || (methods.code && useCode);
   return (
     <Modal open onClose={() => !busy && onClose()} title={pending.title} className="step-up-dialog">
@@ -342,20 +333,5 @@ export function StepUpDialog({ pending, methods, onClose, onDone }: { pending: P
     </Modal>
   );
   // A new password (or address) confirmed by a passkey: the form's fields go along.
-  function passkeyWithForm() {
-    const form = document.querySelector<HTMLFormElement>(".step-up-form");
-    if (form && !form.reportValidity()) return;
-    void go(
-      "passkey",
-      async () => {
-        const options = await post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("confirm-passkey-options");
-        try {
-          return { passkey: await startAuthentication({ optionsJSON: options }) };
-        } catch {
-          throw new Error(t("Der Passkey wurde nicht bestätigt.", "The passkey was not confirmed."));
-        }
-      },
-      form || undefined,
-    );
-  }
+  function passkeyWithForm() {}
 }

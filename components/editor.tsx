@@ -107,7 +107,6 @@ import { moduleShownIn, SLASH_MODULE } from "@/lib/feature-modules";
 import { useHiddenModules } from "@/lib/feature-modules-client";
 import { TOOLBAR_DIVIDER, isToolbarBlock, isToolbarGroup, slashIdOf, toolbarEntries, type GroupableButton, type GroupableItem, type ToolbarBlock, type ToolbarButton, type ToolbarItem } from "@/lib/toolbar-layout";
 import { toolbarGroupLabel } from "@/lib/toolbar-layout-labels";
-import { collaborationCursors } from "@/lib/collaboration-cursors";
 import { AUDIENCE_EVENT, audienceOthers, CURSOR_EVENT, setAudience, setLiveState, THREADS_EVENT, threadsKey, type LiveCursor, type LiveState } from "@/lib/live-state";
 import { sameAsServer } from "@/lib/yjs-compare";
 import { RemoteSelection } from "@/lib/remote-selection";
@@ -994,7 +993,6 @@ export default function DocumentEditor({
         HeadingFolds.configure({ pageId, rowId, enabled: !embedded }),
         Collaboration.configure({ document: doc }),
         RemoteSelection,
-        collaborationCursors({ pageId, rowId, generation }, liveId),
         inlineCommentExtension(generation),
         Authorship.configure({ onShares: (result) => authorSharesRef.current(result) }),
         // Marks the text the writing assistant works on (lib/ai/target.ts) and

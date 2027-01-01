@@ -6,7 +6,6 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { ThemeChoice } from "@/lib/theme";
 import type { Bootstrap } from "@/lib/types";
 import { api } from "../ui";
-import type { SsoMappingRow } from "../sso-mappings";
 
 export type InviteLinkRow = {
   id: string;
@@ -32,7 +31,7 @@ export type WorkspaceSettingsData = {
   grants: { resource_id: string; user_id: string; group_id: string; role: string }[];
   // SSO groups mapped to membership and groups (lib/sso-mappings.ts).
   sso?: boolean;
-  ssoMappings?: SsoMappingRow[];
+  ssoMappings?: unknown[];
   ssoSources?: { user_id: string; target: string; sso_group: string }[];
 };
 

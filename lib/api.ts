@@ -34,8 +34,6 @@ import { bannersFor } from "./instance-banners";
 import type { TransactionHook } from "./idempotency";
 import { addDomain, removeDomain, savePublicationTheme } from "./custom-domains";
 import { afterEncryptedPageCreate, e2eeCommand, encryptedPageData, guardEncryptedCommand, isEncryptedPage, makeSpaceEncrypted, requirePlaintext } from "./e2ee-server";
-import { emergencyCommand } from "./emergency-access";
-import { deadmanCommand } from "./dead-man-switch";
 import { saveInstanceAi, saveUserAiPrefs, saveUserAiProvider, setUserAiPolicy } from "./ai/settings";
 import { saveQuotaConfig } from "./ai/quota";
 import { saveAiRule } from "./ai/admin-rule";
@@ -47,13 +45,8 @@ import { legalLinks } from "./legal-links";
 import { aboutInfo } from "./about";
 import { backendDiagnostics } from "./diagnostics";
 import { knownUpdate } from "./update-check";
-import { deleteAccount, deleteOwnAccount, deletionPlan, ownDeletionPlan, setUserDisabled } from "./account-deletion";
-import { mergeAccounts, mergePreview } from "./account-merge";
 import { confirmAddress } from "./local-auth";
-import { cancelUnconfirmed, markUnconfirmed, pendingDeletionOf, resendKeepLink, unconfirmedPlan } from "./unconfirmed-deletion";
-import { addToDirectoryGroup, directoryGroupMembers, directoryGroupNames, personDirectoryGroups, removeFromDirectoryGroup } from "./directory-groups";
 import { assertMayCreateWorkspace, limitGroupNames, ownedWorkspaces, setGroupLimits, setUserLimits, userBytes, userLimitDetails, userStorageCheckpoint } from "./user-limits";
-import { exportLimitsFile, importLimitsFile } from "./limits-file";
 import { exportSettingsFile, importSettingsFile } from "./settings-file";
 import { instanceSettingsChanged } from "./instance-settings-events";
 import { fixedLanguage, setFixedLanguage } from "./user-locale";
@@ -85,7 +78,6 @@ import { captureRecord, setCaptureTarget } from "./capture";
 import { pageToRecord } from "./page-to-record";
 import { recordToPage } from "./record-to-page";
 import { textBacklinks } from "./text-backlinks";
-import { notePresence, pagePresence } from "./page-presence";
 import { hiddenFileIds } from "./row-files";
 import { addBookmarks, bookmarksDatabase, parseBookmarksHtml } from "./web-clip";
 import { transcriptionEnabled } from "./transcribe";
@@ -119,11 +111,8 @@ import { setCompletedMine } from "./journal-completed";
 import { templateFromSaved } from "./journal-saved-template";
 import { transferPages } from "./page-transfer";
 import { adminResetLink, isLocalAccount, setLocalAdmin } from "./local-auth";
-import { adminCreateAccount, adminResendWelcome } from "./account-create";
-import { adminChangeEmail } from "./email-change";
 import { cleanDefaults, creationTime, withDefaults } from "./field-defaults";
 import { cleanRequired } from "./field-required";
-import { isLdapAccount } from "./ldap-auth";
 import { validWorkspaceIcon } from "./workspace-icon";
 import { cleanRecordLayout, parseRecordLayout, recordLayoutSchema } from "./record-layout";
 import {
@@ -195,7 +184,6 @@ import { detachOccurrence } from "./recurrence-detach";
 import { instanceSettings, saveInstanceSettings } from "./instance-settings";
 import { starterSettingsInput } from "./starter-content";
 import { incidentThreshold, notificationPrefs, resetNotificationPrefs, setEmailForAll, setNotificationPref } from "./notification-prefs";
-import { setWeeklyDigest, weeklyDigestPrefs } from "./weekly-digest";
 import { saveShortcuts, userShortcuts } from "./user-shortcuts";
 import { homeLayout, resetHomeLayout, saveHomeConfig, saveHomeLayout, saveHomeNote, setTeamDefault } from "./home-layout";
 import { sharePage, updatePageShare } from "./page-share";
@@ -277,7 +265,6 @@ import { restoreVersionSettings } from "./database-version-settings";
 import { securityEvent } from "./security-events";
 import { noteDangerousHtml } from "./security-events";
 import { HttpError, acceptInvite, acceptPendingInvites, inviteToken, type Invite } from "./auth";
-import { createInviteLink, revokeInviteLink } from "./invite-links";
 import { documentRevision } from "./document-revision";
 import { upgradePageChips } from "./page-chip-upgrade";
 import {
@@ -413,7 +400,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     // password; whether an SSO identity is connected.
     hasPassword: !!(await one("SELECT 1 FROM local_accounts WHERE user_id=? AND password_hash<>''", user.id)),
     ssoLinked: !!(await one("SELECT 1 FROM user_identities WHERE user_id=?", user.id)),
-    ldapAccount: await isLdapAccount(user.id),
+    ldapAccount: false,
     workspaces,
     workspace,
     // The workspace's look (#196, lib/workspace-theme.ts) and whether this
@@ -475,8 +462,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     // "Titel des Tages" of journals whose new days get another form than
     // the long one, and their custom patterns (#560, #571).
     ...(await journalDayTitleFormats(workspace.id).then(({ formats, patterns }) => ({ journalDayTitle: formats, journalDayTitleCustom: patterns }))),
-    // Pages owned by me whose review date has passed (lib/page-review.ts).
-    reviewsDue: reviewsDue(user, pages),
+    reviewsDue: [],
     // The workspace as a library (#564, lib/workspace-navigation.ts): every
     // space shown as one, its own choice in own_library; the sidebar's
     // places the workspace hides.
@@ -508,7 +494,6 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     ...(await taskBadges(user, workspace.id).then((b) => ({ dueTasks: b.due, newTasks: b.fresh }))),
     notificationPrefs: await notificationPrefs(user),
     ...(user.isAdmin ? { incidentThreshold: await incidentThreshold(user.id) } : {}),
-    weeklyDigest: await weeklyDigestPrefs(user),
     // Own keyboard shortcuts (lib/keymap.ts), only those that differ.
     shortcuts: await userShortcuts(user),
     // What this person folded and unfolded in the sidebar (#97,
@@ -534,9 +519,7 @@ export async function bootstrap(user: Identity, wid?: string, agent?: string | n
     // What applies to me: limits with my usage, and my fixed language.
     myLimits: await myLimits(user, workspaces),
     language: await fixedLanguage(user.id),
-    // Marked for deletion because the address is unconfirmed (#436): the
-    // notice after signing in, with the day.
-    pendingDeletion: user.demo || user.apiScope ? null : await pendingDeletionOf(user.id),
+    pendingDeletion: null,
     // New accounts see the introduction once (components/onboarding.tsx).
     onboarding: !user.demo && !(await one<{ onboarded_at: number | null }>("SELECT onboarded_at FROM users WHERE id=?", user.id))?.onboarded_at,
     // The checklist "Erste Schritte" after the introduction (null: none)
@@ -676,9 +659,8 @@ async function pageContent(user: Identity, pid: string, options: { presence?: bo
     "SELECT id,title,created_at,kind FROM snapshots WHERE page_id=? ORDER BY created_at DESC,seq DESC LIMIT 50",
     pid,
   );
-  // Who else has the page open (lib/page-presence.ts: in memory, #383).
-  const present = await pagePresence(pid, Date.now(), user.id);
-  if (options.presence !== false) await notePresence(pid, user.id);
+  const present: { id: string; name: string; avatar_version?: number }[] = [];
+  void options;
   if (p.kind === "database") {
     const data = await database(pid);
     // This database's own rows are already in rows (the client adds them);
@@ -1001,21 +983,6 @@ async function runCommand(
       case "emergency.designate":
       case "emergency.accept":
       case "emergency.leave":
-      case "emergency.remove":
-      case "emergency.request":
-      case "emergency.cancel":
-      case "emergency.deny":
-      case "emergency.revoke":
-      case "emergency.keys":
-        result = await emergencyCommand(user, action, b);
-        break;
-      // Inactivity message per workspace ("dead man's switch", #282).
-      case "deadman.save":
-      case "deadman.remove":
-      case "deadman.checkin":
-      case "deadman.preview":
-        result = await deadmanCommand(user, action, b);
-        break;
       case "workspace.create":
         if (!(await instanceSettings()).allowWorkspaceCreation && !user.isAdmin)
           throw new HttpError(
@@ -1081,10 +1048,6 @@ async function runCommand(
         break;
       case "notification.email":
         result = await setEmailForAll(user, b.email);
-        break;
-      // The weekly digest e-mail (lib/weekly-digest.ts).
-      case "notification.weekly":
-        result = await setWeeklyDigest(user, b);
         break;
       // Own keyboard shortcuts (lib/user-shortcuts.ts).
       case "shortcuts.save":
@@ -1226,33 +1189,6 @@ async function runCommand(
       case "profile.language":
         result = { language: await setFixedLanguage(user.id, b.language) };
         break;
-      case "account.deletePlan":
-        result = await ownDeletionPlan(user);
-        break;
-      case "account.delete":
-        result = await deleteOwnAccount(user, b);
-        break;
-      case "admin.deletePlan":
-        requireAdmin(user);
-        result = await deletionPlan(z.uuid().parse(b.userId));
-        break;
-      case "admin.deleteUser":
-        requireAdmin(user);
-        result = await deleteAccount(user, z.uuid().parse(b.userId));
-        break;
-      // Two accounts of one person (#101, lib/account-merge.ts): the
-      // preview, then the merge in this transaction.
-      case "admin.mergePlan":
-        requireAdmin(user);
-        result = await mergePreview(user, z.uuid().parse(b.sourceId), z.uuid().parse(b.targetId));
-        break;
-      case "admin.mergeUsers": {
-        requireAdmin(user);
-        const merged = await mergeAccounts(user, z.uuid().parse(b.sourceId), z.uuid().parse(b.targetId));
-        afterCommit.push(...merged.publish);
-        result = merged.preview;
-        break;
-      }
       case "admin.confirmEmail":
         requireAdmin(user);
         await confirmAddress(z.uuid().parse(b.userId));
@@ -1261,35 +1197,9 @@ async function runCommand(
         requireAdmin(user);
         result = await setUserLimits(z.uuid().parse(b.userId), b.limits);
         break;
-      // Directory groups by hand (#451, lib/directory-groups.ts): a
-      // person's groups, a group's members, adding and removing.
-      case "admin.directoryGroups":
-        requireAdmin(user);
-        result = { groups: await personDirectoryGroups(z.uuid().parse(b.userId)), ...(await directoryGroupNames()) };
-        break;
-      case "admin.directoryGroupMembers":
-        requireAdmin(user);
-        result = await directoryGroupMembers(b.name);
-        break;
-      case "admin.directoryGroupAdd":
-        requireAdmin(user);
-        result = await addToDirectoryGroup(user.id, z.uuid().parse(b.userId), b.name);
-        break;
-      case "admin.directoryGroupRemove":
-        requireAdmin(user);
-        result = await removeFromDirectoryGroup(user.id, z.uuid().parse(b.userId), b.name);
-        break;
-      // Limits per group (lib/user-limits.ts): one workspace or directory group.
       case "admin.groupLimits":
         requireAdmin(user);
         result = await setGroupLimits(user.id, b);
-        break;
-      // Export / import of the limits and AI settings as one file (lib/limits-file.ts).
-      case "admin.limitsExport":
-        result = await exportLimitsFile(user);
-        break;
-      case "admin.limitsImport":
-        result = await importLimitsFile(user, { file: b.file, dryRun: b.dryRun });
         break;
       // The instance settings file (#447, lib/settings-file.ts): instance,
       // AI and limits in one file, without secrets.
@@ -3462,12 +3372,6 @@ async function runCommand(
       case "row.repeat":
         result = await setRowRepeat(user, b);
         break;
-      case "page.owner":
-        result = await setPageOwner(user, b);
-        break;
-      case "page.review":
-        result = await setPageReview(user, b);
-        break;
       case "page.aliases":
         result = await setPageAliases(user, b);
         break;
@@ -3655,17 +3559,6 @@ async function runCommand(
         }
         break;
       }
-      // Invitation links for several people (#320, lib/invite-links.ts).
-      case "inviteLink.create":
-        await lockMembership(wid());
-        await requireMember(user, wid(), "owner");
-        result = await createInviteLink(user, wid(), b);
-        break;
-      case "inviteLink.revoke":
-        await lockMembership(wid());
-        await requireMember(user, wid(), "owner");
-        result = await revokeInviteLink(user, wid(), uuid.parse(b.linkId));
-        break;
       // Open invitations: withdraw (with the pages waiting for them) or send again.
       case "invite.cancel":
       case "invite.resend": {
@@ -3742,28 +3635,6 @@ async function runCommand(
         }
         break;
       }
-      // SSO groups → membership and groups of this workspace (lib/sso-mappings.ts).
-      // Only instance admins map SSO groups: a mapping brings people of the
-      // whole instance into a workspace (and shows their addresses there).
-      case "sso.mapping.add":
-        await requireMember(user, wid(), "owner");
-        requireAdmin(user);
-        result = await addSsoMapping(wid(), b, user.id);
-        break;
-      case "sso.mapping.delete":
-        await requireMember(user, wid(), "owner");
-        requireAdmin(user);
-        await deleteSsoMapping(wid(), b.id, user.id);
-        break;
-      // The same for any workspace, from the administration.
-      case "admin.ssoMapping.add":
-        requireAdmin(user);
-        result = await addSsoMapping(wid(), b, user.id);
-        break;
-      case "admin.ssoMapping.delete":
-        requireAdmin(user);
-        await deleteSsoMapping(wid(), b.id, user.id);
-        break;
       case "member.guest": {
         await lockMembership(wid());
         await requireMember(user, wid(), "owner");
@@ -4104,7 +3975,8 @@ async function runCommand(
             400,
             "Eigenes Konto kann nicht deaktiviert werden.",
           );
-        await setUserDisabled(uid, !!b.disabled);
+        await run("UPDATE users SET disabled=? WHERE id=?", b.disabled ? 1 : 0, uid);
+        if (b.disabled) await run("DELETE FROM sessions WHERE user_id=?", uid);
         securityEvent("admin.user", { actorId: user.id, detail: `${b.disabled ? "disabled" : "enabled"} ${uid}` });
         break;
       }
@@ -4136,44 +4008,10 @@ async function runCommand(
         await adminResetTwoFactor(uuid.parse(b.userId));
         securityEvent("admin.user", { actorId: user.id, detail: `two-factor reset ${b.userId}` });
         break;
-      // Without e-mail (#405, lib/email-change.ts): the address of an
-      // account with e-mail and password, in the activity log with both.
-      case "admin.changeEmail":
-        requireAdmin(user);
-        result = await adminChangeEmail(user, uuid.parse(b.userId), b, contentLocale());
-        break;
       case "admin.resetLink":
         requireAdmin(user);
         result = { url: await adminResetLink(uuid.parse(b.userId)) };
         securityEvent("admin.user", { actorId: user.id, detail: `password reset link ${b.userId}` });
-        break;
-      // "Konto anlegen" (#433, lib/account-create.ts): an account with
-      // e-mail and password for someone else, and its link once more.
-      case "admin.createAccount":
-        requireAdmin(user);
-        result = await adminCreateAccount(user, b, contentLocale());
-        break;
-      case "admin.accountLink":
-        requireAdmin(user);
-        result = await adminResendWelcome(user, uuid.parse(b.userId), contentLocale());
-        break;
-      // Accounts with an unconfirmed address (#436,
-      // lib/unconfirmed-deletion.ts): the dialog's numbers, marking for
-      // deletion and cancelling; the person's own link once more.
-      case "admin.unconfirmedPlan":
-        requireAdmin(user);
-        result = await unconfirmedPlan(user, b, contentLocale());
-        break;
-      case "admin.unconfirmedMark":
-        requireAdmin(user);
-        result = await markUnconfirmed(user, b, contentLocale());
-        break;
-      case "admin.unconfirmedCancel":
-        requireAdmin(user);
-        await cancelUnconfirmed(user, uuid.parse(b.userId));
-        break;
-      case "account.keepLink":
-        result = await resendKeepLink(user, contentLocale());
         break;
       case "admin.revoke":
         requireAdmin(user);
@@ -4457,7 +4295,6 @@ import {
 } from "./inline-comment-archive";
 import { ensureRowDocument } from "./row-documents";
 import { createApiToken, revokeApiToken } from "./api-tokens";
-import { addSsoMapping, deleteSsoMapping } from "./sso-mappings";
 import { dispatchMail, mailConfig, queueInviteMail } from "./mail";
 import { documentChanged, documentKey, publishDocumentUpdate, threadsChanged } from "./document-live";
 import { notificationsChanged, pagesChanged } from "./workspace-live";
@@ -4465,7 +4302,6 @@ import { listDateReminders, setDateReminder } from "./date-reminders";
 import { setRowAppearance, setRowRecurrence } from "./row-appearance";
 import { setRowRepeat } from "./repeat-records";
 import { parseRepeat } from "./recurrence";
-import { reviewsDue, setPageOwner, setPageReview } from "./page-review";
 import { parseAliases, setPageAliases } from "./page-aliases";
 import {
   applyPortableMeta,
