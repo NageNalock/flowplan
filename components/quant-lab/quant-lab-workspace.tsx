@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@/app/quant-lab.css";
 import {
   ArrowClockwise,
+  ArrowRight,
   ArrowsClockwise,
+  CaretDown,
+  CaretUp,
   ChartLine,
-  CheckCircle,
   Clock,
   Copy,
   Database,
@@ -16,10 +18,11 @@ import {
   Key,
   PushPin,
   ShieldCheck,
+  SlidersHorizontal,
   TerminalWindow,
   Trash,
   UploadSimple,
-  WarningCircle,
+  X,
 } from "@phosphor-icons/react";
 import { api } from "../ui";
 import type {
@@ -63,7 +66,26 @@ function getDesktopQuantLab(): DesktopQuantLabBridge | null {
   return fd?.quantLab ?? null;
 }
 
-const CHART_COLORS = ["#2563eb", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#e11d48"];
+function readSavedLocalDir(workspaceId: string): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(`quant-lab:localDir:${workspaceId}`) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeSavedLocalDir(workspaceId: string, dir: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (dir) window.localStorage.setItem(`quant-lab:localDir:${workspaceId}`, dir);
+    else window.localStorage.removeItem(`quant-lab:localDir:${workspaceId}`);
+  } catch {}
+}
+
+type ChartMode = "equity" | "return" | "drawdown";
+
+const CHART_COLORS = ["#3b3fd8", "#2f7d4f", "#d97706", "#9333ea", "#0891b2", "#dc2626"];
 
 function fmtUsd(v: number | null | undefined, digits = 2): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
@@ -106,15 +128,35 @@ function fmtUtcToLocal(iso: string | null | undefined): string {
   }
 }
 
+function fmtShortTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${mm}-${dd} ${hh}:${mi}`;
+  } catch {
+    return iso;
+  }
+}
+
+function shortenPath(raw: string): string {
+  if (!raw) return "~/quant-lab";
+  return raw.replace(/^\/Users\/[^/]+/, "~");
+}
+
 function freshnessMeta(level: DatasetFreshnessLevel, daysBehind: number | null): { cls: string; label: string } {
   if (level === "fresh") {
-    return { cls: "ql-pill ql-pill-green", label: daysBehind === 0 ? "当日最新" : `最新 (T-${daysBehind})` };
+    return { cls: "ql-pill ql-pill-green", label: daysBehind === 0 ? "当日最新" : `最新 T-${daysBehind}` };
   }
   if (level === "lagging") {
     return { cls: "ql-pill ql-pill-amber", label: `滞后 ${daysBehind ?? "?"} 天` };
   }
   if (level === "stale") {
-    return { cls: "ql-pill ql-pill-red", label: `过旧 (${daysBehind ?? "?"} 天)` };
+    return { cls: "ql-pill ql-pill-red", label: `过旧 ${daysBehind ?? "?"} 天` };
   }
   return { cls: "ql-pill ql-pill-neutral", label: "未拉取" };
 }
@@ -124,9 +166,11 @@ function EquityOverlayChart({
   mode,
 }: {
   runs: QuantLabRunSummary[];
-  mode: "equity" | "return";
+  mode: ChartMode;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverSeriesId, setHoverSeriesId] = useState<string | null>(null);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
 
   const seriesData = useMemo(() => {
     const valid = runs.filter((r) => r.equity_curve.length >= 2).slice(0, 6);
@@ -136,79 +180,122 @@ function EquityOverlayChart({
       for (const p of r.equity_curve) dateSet.add(p.date);
     }
     const dates = [...dateSet].sort();
-    const series = valid.map((r, idx) => {
+    const allSeries = valid.map((r, idx) => {
       const base = r.summary.initial_cash || r.equity_curve[0]?.equity || 5000;
       const map = new Map(r.equity_curve.map((p) => [p.date, p.equity]));
       let lastVal = base;
+      let peak = base;
       const values = dates.map((d) => {
         const raw = map.get(d);
         if (raw !== undefined) lastVal = raw;
-        return mode === "return" ? ((lastVal / base) - 1) * 100 : lastVal;
+        if (lastVal > peak) peak = lastVal;
+        if (mode === "return") return (lastVal / base - 1) * 100;
+        if (mode === "drawdown") return peak > 0 ? (lastVal / peak - 1) * 100 : 0;
+        return lastVal;
       });
-      return { id: r.id, name: r.name, color: CHART_COLORS[idx % CHART_COLORS.length], values };
+      return {
+        id: r.id,
+        name: r.name,
+        color: CHART_COLORS[idx % CHART_COLORS.length],
+        values,
+        hidden: hiddenIds.has(r.id),
+      };
     });
+
+    const visible = allSeries.filter((s) => !s.hidden);
+    const activeSet = visible.length > 0 ? visible : allSeries;
 
     let minY = Infinity;
     let maxY = -Infinity;
-    for (const s of series) {
+    for (const s of activeSet) {
       for (const v of s.values) {
         if (v < minY) minY = v;
         if (v > maxY) maxY = v;
       }
     }
     if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return null;
-    if (minY === maxY) {
+    if (mode === "drawdown") {
+      maxY = 0;
+      if (minY > -5) minY = -5;
+    } else if (minY === maxY) {
       minY -= 1;
       maxY += 1;
     }
-    const pad = (maxY - minY) * 0.08;
+    const pad = (maxY - minY) * (mode === "drawdown" ? 0.06 : 0.08);
     minY -= pad;
-    maxY += pad;
-    return { dates, series, minY, maxY };
-  }, [runs, mode]);
+    if (mode !== "drawdown") maxY += pad;
+    return { dates, allSeries, visible: activeSet, minY, maxY };
+  }, [runs, mode, hiddenIds]);
+
+  const toggleSeries = (id: string) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   if (!seriesData) {
     return <div className="ql-empty">勾选至少一条含权益曲线的回测即可在此叠加对比。</div>;
   }
 
-  const W = 920;
-  const H = 280;
+  const W = 940;
+  const H = 268;
   const ML = 64;
-  const MR = 18;
-  const MT = 16;
-  const MB = 28;
+  const MR = 16;
+  const MT = 14;
+  const MB = 26;
   const pw = W - ML - MR;
   const ph = H - MT - MB;
-  const { dates, series, minY, maxY } = seriesData;
+  const { dates, allSeries, visible, minY, maxY } = seriesData;
   const xOf = (i: number) => ML + (dates.length > 1 ? (i / (dates.length - 1)) * pw : 0);
   const yOf = (v: number) => MT + ph - ((v - minY) / (maxY - minY)) * ph;
 
   const ticks = 4;
   const yTicks = Array.from({ length: ticks + 1 }, (_, i) => minY + ((maxY - minY) * i) / ticks);
-  const xTickIdx = [0, Math.floor(dates.length * 0.33), Math.floor(dates.length * 0.66), dates.length - 1].filter(
+  const xTickIdx = [0, Math.floor(dates.length * 0.25), Math.floor(dates.length * 0.5), Math.floor(dates.length * 0.75), dates.length - 1].filter(
     (v, i, arr) => v >= 0 && v < dates.length && arr.indexOf(v) === i,
   );
+
+  const fmtAxisY = (tv: number) => {
+    if (mode === "return" || mode === "drawdown") return `${tv.toFixed(0)}%`;
+    if (Math.abs(tv) >= 1000) return `$${(tv / 1000).toFixed(tv >= 10000 ? 0 : 1)}k`;
+    return `$${Math.round(tv).toLocaleString("en-US")}`;
+  };
+
+  const fmtVal = (v: number) => {
+    if (mode === "return") return fmtPct(v, 1);
+    if (mode === "drawdown") return `${v.toFixed(1)}%`;
+    return fmtUsd(v, 0);
+  };
+
+  const primarySeries = visible.find((s) => s.id === hoverSeriesId) || visible[0];
+  const zeroY = mode === "return" && minY < 0 && maxY > 0 ? yOf(0) : null;
 
   return (
     <div>
       <div className="ql-chart-legend">
-        {series.map((s) => {
+        {allSeries.map((s) => {
           const val = hoverIdx !== null ? s.values[hoverIdx] : s.values[s.values.length - 1];
+          const isDimmed = s.hidden || (hoverSeriesId !== null && hoverSeriesId !== s.id);
           return (
-            <span key={s.id} className="ql-legend-item">
+            <button
+              key={s.id}
+              type="button"
+              className={`ql-legend-chip ${isDimmed ? "dimmed" : ""}`}
+              title={`${s.name}（点击显隐该曲线）`}
+              onClick={() => toggleSeries(s.id)}
+              onMouseEnter={() => setHoverSeriesId(s.id)}
+              onMouseLeave={() => setHoverSeriesId(null)}
+            >
               <span className="ql-legend-dot" style={{ background: s.color }} />
-              <strong>{s.name}</strong>
-              <span style={{ color: "var(--ql-muted)" }}>
-                {mode === "return" ? fmtPct(val, 1) : fmtUsd(val, 0)}
-              </span>
-            </span>
+              <span className="ql-legend-name">{s.name}</span>
+              <span className="ql-legend-val">{fmtVal(val)}</span>
+            </button>
           );
         })}
-        {hoverIdx !== null && (
-          <span style={{ marginLeft: "auto", color: "var(--ql-muted)", fontWeight: 600 }}>
-            {dates[hoverIdx]}
-          </span>
-        )}
+        {hoverIdx !== null && <span className="ql-legend-date">{dates[hoverIdx]}</span>}
       </div>
 
       <svg
@@ -222,33 +309,84 @@ function EquityOverlayChart({
         }}
         onMouseLeave={() => setHoverIdx(null)}
       >
+        <defs>
+          <linearGradient id="qlAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={primarySeries.color} stopOpacity="0.14" />
+            <stop offset="100%" stopColor={primarySeries.color} stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+
         {yTicks.map((tv, i) => {
           const y = yOf(tv);
           return (
             <g key={i}>
               <line x1={ML} x2={W - MR} y1={y} y2={y} stroke="var(--ql-border)" strokeDasharray="3 3" />
-              <text x={ML - 8} y={y + 4} textAnchor="end" fontSize="11" fill="var(--ql-muted)">
-                {mode === "return" ? `${tv.toFixed(0)}%` : `$${Math.round(tv).toLocaleString("en-US")}`}
+              <text x={ML - 8} y={y + 3.5} textAnchor="end" fontSize="11" fill="var(--ql-muted)" style={{ fontFamily: "var(--ql-mono)" }}>
+                {fmtAxisY(tv)}
               </text>
             </g>
           );
         })}
+
+        {zeroY !== null && (
+          <line x1={ML} x2={W - MR} y1={zeroY} y2={zeroY} stroke="var(--ql-muted)" strokeWidth="1" strokeOpacity="0.45" />
+        )}
+
         {xTickIdx.map((idx) => (
-          <text key={idx} x={xOf(idx)} y={H - 6} textAnchor="middle" fontSize="11" fill="var(--ql-muted)">
+          <text key={idx} x={xOf(idx)} y={H - 5} textAnchor="middle" fontSize="11" fill="var(--ql-muted)" style={{ fontFamily: "var(--ql-mono)" }}>
             {dates[idx]}
           </text>
         ))}
-        {series.map((s) => {
-          const d = s.values
-            .map((v, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`)
-            .join(" ");
-          return <path key={s.id} d={d} fill="none" stroke={s.color} strokeWidth="2.1" strokeLinejoin="round" />;
+
+        {/* Soft area fill for primary/hovered series */}
+        {primarySeries && mode !== "drawdown" && (
+          <path
+            d={
+              primarySeries.values.map((v, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ") +
+              ` L${xOf(dates.length - 1).toFixed(1)},${(MT + ph).toFixed(1)} L${xOf(0).toFixed(1)},${(MT + ph).toFixed(1)} Z`
+            }
+            fill="url(#qlAreaGrad)"
+          />
+        )}
+
+        {visible.map((s) => {
+          const d = s.values.map((v, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+          const emphasized = hoverSeriesId === null || hoverSeriesId === s.id;
+          return (
+            <path
+              key={s.id}
+              d={d}
+              fill="none"
+              stroke={s.color}
+              strokeWidth={hoverSeriesId === s.id ? "2.6" : "2.0"}
+              strokeOpacity={emphasized ? 1 : 0.25}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          );
         })}
+
         {hoverIdx !== null && (
           <g>
-            <line x1={xOf(hoverIdx)} x2={xOf(hoverIdx)} y1={MT} y2={MT + ph} stroke="var(--ql-muted)" strokeDasharray="2 2" />
-            {series.map((s) => (
-              <circle key={s.id} cx={xOf(hoverIdx)} cy={yOf(s.values[hoverIdx])} r="4" fill={s.color} stroke="var(--ql-card)" strokeWidth="1.5" />
+            <line
+              x1={xOf(hoverIdx)}
+              x2={xOf(hoverIdx)}
+              y1={MT}
+              y2={MT + ph}
+              stroke="var(--ql-muted)"
+              strokeDasharray="2 3"
+              strokeOpacity="0.7"
+            />
+            {visible.map((s) => (
+              <circle
+                key={s.id}
+                cx={xOf(hoverIdx)}
+                cy={yOf(s.values[hoverIdx])}
+                r="3.8"
+                fill={s.color}
+                stroke="var(--ql-card)"
+                strokeWidth="1.5"
+              />
             ))}
           </g>
         )}
@@ -279,7 +417,7 @@ export function QuantLabWorkspace({
 
   // Backtest comparison & detail state
   const [selectedRunIds, setSelectedRunIds] = useState<string[]>([]);
-  const [chartMode, setChartMode] = useState<"equity" | "return">("equity");
+  const [chartMode, setChartMode] = useState<ChartMode>("equity");
   const [activeRunId, setActiveRunId] = useState<string | null>(initialPlace?.run || null);
   const [activeRunDetail, setActiveRunDetail] = useState<QuantLabRunDetail | null>(null);
   const [loadingRunDetail, setLoadingRunDetail] = useState(false);
@@ -288,8 +426,9 @@ export function QuantLabWorkspace({
 
   // Desktop one-click sync state
   const desktopBridge = useMemo(() => getDesktopQuantLab(), []);
-  const [localDir, setLocalDir] = useState<string>("");
+  const [localDir, setLocalDir] = useState<string>(() => readSavedLocalDir(workspaceId));
   const [desktopStatus, setDesktopStatus] = useState<DesktopQuantLabStatus | null>(null);
+  const [syncOptsOpen, setSyncOptsOpen] = useState(false);
   const [syncSecrets, setSyncSecrets] = useState(true);
   const [syncEnv, setSyncEnv] = useState(true);
   const [syncData, setSyncData] = useState(true);
@@ -333,7 +472,7 @@ export function QuantLabWorkspace({
       setPipIndexInput(data.envSpec.pip_index_url || "");
       setNoProxyInput(data.envSpec.no_proxy_for_mirror);
       setDefaultDirInput(data.envSpec.default_local_dir || "~/quant-lab");
-      setLocalDir((prev) => prev || data.envSpec.default_local_dir || "~/quant-lab");
+      setLocalDir((prev) => prev || readSavedLocalDir(workspaceId) || data.envSpec.default_local_dir || "~/quant-lab");
       setSelectedRunIds((prev) => {
         if (prev.length > 0) return prev.filter((id) => data.runs.some((r) => r.id === id));
         return data.runs.slice(0, 4).map((r) => r.id);
@@ -353,12 +492,15 @@ export function QuantLabWorkspace({
     async (dirOverride?: string) => {
       if (!desktopBridge) return;
       try {
-        const st = await desktopBridge.getStatus(dirOverride ?? (localDir || undefined));
+        const target = dirOverride ?? (localDir || readSavedLocalDir(workspaceId) || undefined);
+        const st = await desktopBridge.getStatus(target);
         setDesktopStatus(st);
-        if (st.localDir && !dirOverride) setLocalDir(st.localDir);
+        if (st.localDir && !dirOverride) {
+          setLocalDir(st.localDir);
+        }
       } catch {}
     },
-    [desktopBridge, localDir],
+    [desktopBridge, localDir, workspaceId],
   );
 
   useEffect(() => {
@@ -405,6 +547,7 @@ export function QuantLabWorkspace({
     const res = await desktopBridge.pickDir(localDir || undefined);
     if (!res.cancelled && res.path) {
       setLocalDir(res.path);
+      writeSavedLocalDir(workspaceId, res.path);
       void refreshDesktopStatus(res.path);
     }
   };
@@ -422,6 +565,7 @@ export function QuantLabWorkspace({
         syncData,
       });
       if (res.ok) {
+        if (res.localDir) writeSavedLocalDir(workspaceId, res.localDir);
         notify(
           `同步完成：下载 ${res.downloadedFiles ?? 0} 个文件（${fmtBytes(res.downloadedBytes)}），跳过 ${res.skippedFiles ?? 0} 个已最新文件`,
         );
@@ -563,18 +707,37 @@ export function QuantLabWorkspace({
     return 8;
   }, [syncProgress]);
 
+  const enabledSyncCount = (syncSecrets ? 1 : 0) + (syncEnv ? 1 : 0) + (syncData ? 1 : 0);
+  const displayDir = desktopStatus?.localDir || localDir || defaultDirInput;
+  const updaterIso = overview?.datasets.updater?.last_run_utc || overview?.datasets.updated_at_utc;
+
+  const renderChartModeSwitch = () => (
+    <div className="ql-segmented" role="group" aria-label="图表视图模式">
+      <button type="button" className={`ql-seg-btn ${chartMode === "equity" ? "active" : ""}`} onClick={() => setChartMode("equity")}>
+        净值 ($)
+      </button>
+      <button type="button" className={`ql-seg-btn ${chartMode === "return" ? "active" : ""}`} onClick={() => setChartMode("return")}>
+        收益率 (%)
+      </button>
+      <button type="button" className={`ql-seg-btn ${chartMode === "drawdown" ? "active" : ""}`} onClick={() => setChartMode("drawdown")}>
+        回撤 (%)
+      </button>
+    </div>
+  );
+
   return (
     <div className="ql-root">
+      {/* Header */}
       <div className="ql-header">
         <div className="ql-title-wrap">
           <div className="ql-title-icon">
-            <Flask size={22} weight="duotone" />
+            <Flask size={20} weight="duotone" />
           </div>
           <div>
-            <h1 className="ql-title">Quant Lab · 回测工坊</h1>
-            <p className="ql-subtitle">
-              独立量化数据中心 · 远程加密密钥 / 环境配置 / Parquet 行情一键同步与回测可视化（与 A 股投委会及嘉信实盘完全隔离）
-            </p>
+            <div className="ql-title-row">
+              <h1 className="ql-title">Quant Lab</h1>
+              <span className="ql-subtitle">SPY 0DTE 本地行情同步与回测可视化</span>
+            </div>
           </div>
         </div>
         <div className="ql-header-actions">
@@ -589,11 +752,12 @@ export function QuantLabWorkspace({
               e.target.value = "";
             }}
           />
-          <button className="ql-btn" onClick={() => fileInputRef.current?.click()}>
-            <UploadSimple size={15} />
-            导入回测 JSON
+          <button type="button" className="ql-btn" onClick={() => fileInputRef.current?.click()}>
+            <UploadSimple size={14} />
+            导入 JSON
           </button>
           <button
+            type="button"
             className="ql-btn"
             disabled={loading}
             onClick={() => {
@@ -602,209 +766,283 @@ export function QuantLabWorkspace({
               void refreshDesktopStatus();
             }}
           >
-            <ArrowClockwise size={15} />
+            <ArrowClockwise size={14} className={loading ? "ql-spin" : ""} />
             刷新
           </button>
         </div>
       </div>
 
+      {/* Tabs */}
       <div className="ql-tabs" role="tablist">
-        <button className={`ql-tab ${tab === "overview" ? "active" : ""}`} onClick={() => switchTab("overview")}>
-          <ArrowsClockwise size={16} />
-          总览与一键同步
+        <button type="button" className={`ql-tab ${tab === "overview" ? "active" : ""}`} onClick={() => switchTab("overview")}>
+          <ArrowsClockwise size={15} />
+          总览
         </button>
-        <button className={`ql-tab ${tab === "datasets" ? "active" : ""}`} onClick={() => switchTab("datasets")}>
-          <Database size={16} />
-          数据集与新鲜度
+        <button type="button" className={`ql-tab ${tab === "backtests" ? "active" : ""}`} onClick={() => switchTab("backtests")}>
+          <ChartLine size={15} />
+          回测对比
+          <span className="ql-tab-count">{overview?.runs.length ?? 0}</span>
         </button>
-        <button className={`ql-tab ${tab === "backtests" ? "active" : ""}`} onClick={() => switchTab("backtests")}>
-          <ChartLine size={16} />
-          回测可视化 ({overview?.runs.length ?? 0})
+        <button type="button" className={`ql-tab ${tab === "datasets" ? "active" : ""}`} onClick={() => switchTab("datasets")}>
+          <Database size={15} />
+          数据分片
+          <span className="ql-tab-count">{overview?.datasets.file_count ?? 0}</span>
         </button>
-        <button className={`ql-tab ${tab === "config" ? "active" : ""}`} onClick={() => switchTab("config")}>
-          <GearSix size={16} />
-          密钥与环境配置
+        <button type="button" className={`ql-tab ${tab === "config" ? "active" : ""}`} onClick={() => switchTab("config")}>
+          <GearSix size={15} />
+          密钥与环境
         </button>
       </div>
 
       {loading && !overview ? (
-        <div className="ql-card ql-empty">正在加载 Quant Lab 数据中心…</div>
+        <div className="ql-card ql-empty">正在加载 Quant Lab…</div>
       ) : !overview ? (
         <div className="ql-card ql-empty">无法加载 Quant Lab 数据，请检查权限或重试。</div>
       ) : (
         <>
-          {/* ==================== TAB 1: OVERVIEW & ONE-CLICK SYNC ==================== */}
+          {/* ==================== TAB 1: OVERVIEW ==================== */}
           {tab === "overview" && (
             <>
-              <div className="ql-sync-hero">
-                <div className="ql-sync-top">
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <strong style={{ fontSize: 15 }}>一键同步本地回测环境与行情数据</strong>
-                      {desktopBridge ? (
-                        <span className="ql-pill ql-pill-green">
-                          <CheckCircle size={12} weight="fill" /> NekoDeck 桌面直连已就绪
-                        </span>
-                      ) : (
-                        <span className="ql-pill ql-pill-neutral">
-                          <TerminalWindow size={12} /> 网页模式（使用 NekoDeck 客户端可一键直连）
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: "var(--ql-muted)" }}>
-                      把远程加密存储的 API 密钥、Python 依赖（国内镜像免代理加速）和增量 Parquet 数据按 SHA-256 校验同步到本机；绝不远程遥控执行策略。
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {desktopBridge && (
+              {/* Slim Single-Row Sync Bar */}
+              <div className="ql-sync-bar">
+                <div className="ql-sync-main">
+                  <div className="ql-sync-left">
+                    <span className="ql-bridge-tag">
+                      <span className={`ql-dot ${desktopBridge ? "ql-dot-green" : ""}`} />
+                      {desktopBridge ? "桌面直连" : "网页 CLI 模式"}
+                    </span>
+
+                    <span className="ql-divider-v" />
+
+                    {desktopBridge ? (
                       <>
-                        <button className="ql-btn" onClick={handlePickLocalDir} disabled={syncing}>
-                          <FolderOpen size={15} />
-                          选择目录
+                        <button
+                          type="button"
+                          className="ql-path-btn"
+                          onClick={handlePickLocalDir}
+                          disabled={syncing}
+                          title={`点击切换本机回测目录：${displayDir}`}
+                        >
+                          <FolderOpen size={13} />
+                          <span>{shortenPath(displayDir)}</span>
                         </button>
+
+                        <div className="ql-status-inline">
+                          <span className={`ql-status-item ${desktopStatus?.envPresent ? "ok" : ""}`} title="API 密钥文件 .env">
+                            <span className={`ql-dot ${desktopStatus?.envPresent ? "ql-dot-green" : "ql-dot-amber"}`} />
+                            .env
+                          </span>
+                          <span className={`ql-status-item ${desktopStatus?.venvPresent ? "ok" : ""}`} title="Python 虚拟环境 .venv">
+                            <span className={`ql-dot ${desktopStatus?.venvPresent ? "ql-dot-green" : "ql-dot-amber"}`} />
+                            .venv
+                          </span>
+                          <span
+                            className={`ql-status-item ${
+                              (desktopStatus?.localFiles ?? 0) >= overview.datasets.file_count && overview.datasets.file_count > 0 ? "ok" : ""
+                            }`}
+                            title={`本机已同步 ${fmtBytes(desktopStatus?.localBytes)} / 远端 ${fmtBytes(overview.datasets.total_bytes)}`}
+                          >
+                            <span
+                              className={`ql-dot ${
+                                (desktopStatus?.localFiles ?? 0) >= overview.datasets.file_count && overview.datasets.file_count > 0
+                                  ? "ql-dot-green"
+                                  : "ql-dot-amber"
+                              }`}
+                            />
+                            {desktopStatus?.localFiles ?? 0}/{overview.datasets.file_count} 分片
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <span style={{ fontSize: 12.5, color: "var(--ql-muted)" }}>
+                        使用 NekoDeck 客户端可一键直连，或展开右侧 CLI 同步命令
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="ql-sync-right">
+                    {desktopBridge ? (
+                      <>
                         {desktopStatus?.dirExists && (
-                          <button className="ql-btn" onClick={() => void desktopBridge.openDir(localDir || undefined)}>
+                          <button
+                            type="button"
+                            className="ql-btn ql-btn-sm ql-btn-ghost"
+                            onClick={() => void desktopBridge.openDir(localDir || undefined)}
+                          >
                             打开目录
                           </button>
                         )}
                         <button
-                          className="ql-btn ql-btn-primary"
-                          disabled={syncing || (!syncSecrets && !syncEnv && !syncData)}
+                          type="button"
+                          className="ql-btn ql-btn-sm"
+                          onClick={() => setSyncOptsOpen((v) => !v)}
+                          aria-expanded={syncOptsOpen}
+                        >
+                          <SlidersHorizontal size={13} />
+                          同步项 {enabledSyncCount}/3
+                          {syncOptsOpen ? <CaretUp size={12} /> : <CaretDown size={12} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-sm ql-btn-primary"
+                          disabled={syncing || enabledSyncCount === 0}
                           onClick={handleDesktopSync}
                         >
-                          <ArrowsClockwise size={15} />
-                          {syncing ? "正在同步…" : "一键同步环境与数据"}
+                          <ArrowsClockwise size={13} className={syncing ? "ql-spin" : ""} />
+                          {syncing ? "同步中…" : "一键同步"}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-sm"
+                          onClick={() => setSyncOptsOpen((v) => !v)}
+                          aria-expanded={syncOptsOpen}
+                        >
+                          <TerminalWindow size={13} />
+                          {syncOptsOpen ? "收起命令" : "CLI 命令"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-sm ql-btn-primary"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(cliSyncCommand);
+                            notify("已复制同步命令");
+                          }}
+                        >
+                          <Copy size={13} />
+                          复制命令
                         </button>
                       </>
                     )}
                   </div>
                 </div>
 
-                {desktopBridge ? (
-                  <>
-                    <div className="ql-sync-meta">
-                      <span className="ql-path-chip" title={desktopStatus?.localDir || localDir}>
-                        目录: {desktopStatus?.localDir || localDir || defaultDirInput}
-                      </span>
-                      <span className={`ql-pill ${desktopStatus?.envPresent ? "ql-pill-green" : "ql-pill-amber"}`}>
-                        .env {desktopStatus?.envPresent ? "已就绪" : "未同步"}
-                      </span>
-                      <span className={`ql-pill ${desktopStatus?.venvPresent ? "ql-pill-green" : "ql-pill-amber"}`}>
-                        .venv {desktopStatus?.venvPresent ? "已就绪" : "未安装"}
-                      </span>
-                      <span className="ql-pill ql-pill-neutral">
-                        本机数据: {desktopStatus?.localFiles ?? 0} / {overview.datasets.file_count} 文件 (
-                        {fmtBytes(desktopStatus?.localBytes)} / {fmtBytes(overview.datasets.total_bytes)})
-                      </span>
-                    </div>
-
-                    <div className="ql-sync-opts">
-                      <label>
-                        <input type="checkbox" checked={syncSecrets} onChange={(e) => setSyncSecrets(e.target.checked)} disabled={syncing} />
-                        同步加密密钥 → 本地 <code>.env</code> (chmod 600)
-                      </label>
-                      <label>
-                        <input type="checkbox" checked={syncEnv} onChange={(e) => setSyncEnv(e.target.checked)} disabled={syncing} />
-                        同步 <code>pyproject.toml</code> 并安装 <code>.venv</code>
-                      </label>
-                      <label>
-                        <input type="checkbox" checked={syncData} onChange={(e) => setSyncData(e.target.checked)} disabled={syncing} />
-                        增量同步 Parquet 行情 ({fmtBytes(overview.datasets.total_bytes)}，仅拉取差异分片)
-                      </label>
-                    </div>
-
-                    {syncProgress && (
-                      <div className="ql-progress-wrap">
-                        <div className="ql-progress-track">
-                          <div
-                            className="ql-progress-fill"
-                            style={{
-                              width: `${progressPct}%`,
-                              background: syncProgress.phase === "error" ? "var(--ql-red)" : syncProgress.phase === "done" ? "var(--ql-green)" : "var(--ql-accent)",
-                            }}
-                          />
-                        </div>
-                        <div className="ql-progress-text">
-                          <span>{syncProgress.message}</span>
-                          <span>
-                            {syncProgress.total
-                              ? `${syncProgress.current ?? 0} / ${syncProgress.total}`
-                              : `${progressPct}%`}
-                          </span>
-                        </div>
+                {/* Collapsible Sync Options / CLI Command Drawer */}
+                {syncOptsOpen && (
+                  <div className="ql-sync-drawer">
+                    {desktopBridge ? (
+                      <div className="ql-sync-opts">
+                        <label className="ql-check">
+                          <input type="checkbox" checked={syncSecrets} onChange={(e) => setSyncSecrets(e.target.checked)} disabled={syncing} />
+                          <span>加密密钥 → <code>.env</code></span>
+                          <span className="ql-check-hint">(0600)</span>
+                        </label>
+                        <label className="ql-check">
+                          <input type="checkbox" checked={syncEnv} onChange={(e) => setSyncEnv(e.target.checked)} disabled={syncing} />
+                          <span>Python 依赖 → <code>.venv</code></span>
+                          <span className="ql-check-hint">(国内镜像)</span>
+                        </label>
+                        <label className="ql-check">
+                          <input type="checkbox" checked={syncData} onChange={(e) => setSyncData(e.target.checked)} disabled={syncing} />
+                          <span>Parquet 行情增量</span>
+                          <span className="ql-check-hint">({fmtBytes(overview.datasets.total_bytes)} · SHA-256 差异拉取)</span>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="ql-code-row">
+                        <div className="ql-code-box">{cliSyncCommand}</div>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-sm"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(cliSyncCommand);
+                            notify("已复制同步命令");
+                          }}
+                        >
+                          <Copy size={13} /> 复制
+                        </button>
                       </div>
                     )}
-                  </>
-                ) : (
-                  <div style={{ marginTop: 10 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--ql-muted)" }}>
-                      <span>浏览器模式下可用 CLI 一键同步（先在「密钥与环境配置」生成一次性 Sync Token）：</span>
-                      <button
-                        className="ql-btn ql-btn-sm"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(cliSyncCommand);
-                          notify("已复制同步命令");
+                  </div>
+                )}
+
+                {/* Progress Strip (visible only during/after sync) */}
+                {syncProgress && (
+                  <div className="ql-progress-wrap">
+                    <div className="ql-progress-track">
+                      <div
+                        className="ql-progress-fill"
+                        style={{
+                          width: `${progressPct}%`,
+                          background:
+                            syncProgress.phase === "error"
+                              ? "var(--ql-red)"
+                              : syncProgress.phase === "done"
+                                ? "var(--ql-green)"
+                                : "var(--ql-accent)",
                         }}
-                      >
-                        <Copy size={13} /> 复制命令
-                      </button>
+                      />
                     </div>
-                    <div className="ql-code-box">{cliSyncCommand}</div>
+                    <div className="ql-progress-text">
+                      <span>{syncProgress.message}</span>
+                      <span className="ql-mono">
+                        {syncProgress.total ? `${syncProgress.current ?? 0} / ${syncProgress.total}` : `${progressPct}%`}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* 4 KPI cards */}
+              {/* 4 Strictly Aligned KPI Cards */}
               <div className="ql-grid-4">
-                <div className="ql-card">
-                  <div className="ql-kpi-label">
-                    <span>SPY 正股 1m (Alpaca SIP)</span>
+                <div className="ql-card ql-kpi-card">
+                  <div className="ql-kpi-head">
+                    <span className="ql-kpi-label">SPY 正股 1m</span>
                     {(() => {
                       const f = freshnessMeta(spy?.equity_1m.freshness || "missing", spy?.equity_1m.calendar_days_behind ?? null);
                       return <span className={f.cls}>{f.label}</span>;
                     })()}
                   </div>
                   <div className="ql-kpi-value">{spy?.equity_1m.last_date || "—"}</div>
-                  <div className="ql-kpi-sub">
-                    区间：{spy?.equity_1m.first_date || "—"} ~ {spy?.equity_1m.last_date || "—"}
-                    <br />
-                    {spy?.equity_1m.months ?? 0} 个月 · {fmtBytes(spy?.equity_1m.bytes)} · 费用 $0.00
+                  <div className="ql-kpi-foot">
+                    <span className="ql-kpi-foot-line">
+                      Alpaca SIP · {spy?.equity_1m.months ?? 0} 月 · {fmtBytes(spy?.equity_1m.bytes)}
+                    </span>
+                    <span className="ql-kpi-foot-line">起自 {spy?.equity_1m.first_date || "—"} · 费用 $0</span>
                   </div>
                 </div>
 
-                <div className="ql-card">
-                  <div className="ql-kpi-label">
-                    <span>SPY 0DTE 期权 1m (OPRA)</span>
+                <div className="ql-card ql-kpi-card">
+                  <div className="ql-kpi-head">
+                    <span className="ql-kpi-label">SPY 期权 0DTE</span>
                     {(() => {
                       const f = freshnessMeta(spy?.options_0dte_1m.freshness || "missing", spy?.options_0dte_1m.calendar_days_behind ?? null);
                       return <span className={f.cls}>{f.label}</span>;
                     })()}
                   </div>
                   <div className="ql-kpi-value">{spy?.options_0dte_1m.last_date || "—"}</div>
-                  <div className="ql-kpi-sub">
-                    覆盖：{spy?.options_0dte_1m.first_date || "—"} ~ {spy?.options_0dte_1m.last_date || "—"}
-                    <br />
-                    {spy?.downloaded_option_days ?? 0} 交易日 · {fmtBytes(spy?.options_0dte_1m.bytes)}
+                  <div className="ql-kpi-foot">
+                    <span className="ql-kpi-foot-line">
+                      OPRA 1m · {(spy?.downloaded_option_days ?? 0).toLocaleString("en-US")} 日 · {fmtBytes(spy?.options_0dte_1m.bytes)}
+                    </span>
+                    <span className="ql-kpi-foot-line">起自 {spy?.options_0dte_1m.first_date || "—"}</span>
                   </div>
                 </div>
 
-                <div className="ql-card">
-                  <div className="ql-kpi-label">
-                    <span>Databento 赠金消耗</span>
+                <div className="ql-card ql-kpi-card">
+                  <div className="ql-kpi-head">
+                    <span className="ql-kpi-label">Databento 赠金</span>
                     <span className="ql-pill ql-pill-accent">{spendPct.toFixed(1)}%</span>
                   </div>
                   <div className="ql-kpi-value">
-                    {fmtUsd(spendUsd, 2)} <span style={{ fontSize: 13, fontWeight: 500, color: "var(--ql-muted)" }}>/ {fmtUsd(budgetUsd, 0)}</span>
+                    {fmtUsd(spendUsd, 2)}
+                    <span className="ql-kpi-unit">/ {fmtUsd(budgetUsd, 0)}</span>
                   </div>
-                  <div className="ql-progress-track" style={{ margin: "6px 0" }}>
-                    <div className="ql-progress-fill" style={{ width: `${spendPct}%` }} />
+                  <div className="ql-kpi-foot">
+                    <div className="ql-progress-track" style={{ height: 4 }}>
+                      <div className="ql-progress-fill" style={{ width: `${spendPct}%` }} />
+                    </div>
+                    <span className="ql-kpi-foot-line">
+                      余 {fmtUsd(Math.max(0, budgetUsd - spendUsd), 2)} · 增量约 $0.005/日
+                    </span>
                   </div>
-                  <div className="ql-kpi-sub">剩余赠金约 {fmtUsd(Math.max(0, budgetUsd - spendUsd), 2)} · T+1 日增量约 $0.005/天</div>
                 </div>
 
-                <div className="ql-card">
-                  <div className="ql-kpi-label">
-                    <span>服务端 T+1 自动更新</span>
+                <div className="ql-card ql-kpi-card">
+                  <div className="ql-kpi-head">
+                    <span className="ql-kpi-label">T+1 自动更新</span>
                     <span
                       className={`ql-pill ${
                         overview.datasets.updater?.status === "ok" || overview.datasets.updater?.status === "up_to_date"
@@ -823,38 +1061,84 @@ export function QuantLabWorkspace({
                             : "待首次运行"}
                     </span>
                   </div>
-                  <div className="ql-kpi-value" style={{ fontSize: 16, marginTop: 10 }}>
-                    {fmtUtcToLocal(overview.datasets.updater?.last_run_utc || overview.datasets.updated_at_utc)}
+                  <div className="ql-kpi-value" title={fmtUtcToLocal(updaterIso)}>
+                    {fmtShortTime(updaterIso)}
                   </div>
-                  <div className="ql-kpi-sub">
-                    {overview.datasets.updater?.message || `Manifest 文件 ${overview.datasets.file_count} 个 · ${fmtBytes(overview.datasets.total_bytes)}`}
+                  <div className="ql-kpi-foot">
+                    <span className="ql-kpi-foot-line" title={overview.datasets.updater?.message || ""}>
+                      {overview.datasets.updater?.message || "服务端每日定时拉取"}
+                    </span>
+                    <span className="ql-kpi-foot-line">
+                      共 {overview.datasets.file_count} 分片 · {fmtBytes(overview.datasets.total_bytes)}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* Quick Curve Preview */}
+              {/* Hero Equity Curve Card — Above the Fold */}
               <div className="ql-card ql-chart-card">
                 <div className="ql-card-title">
-                  <span>策略权益曲线对比预览</span>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      className={`ql-btn ql-btn-sm ${chartMode === "equity" ? "ql-btn-primary" : ""}`}
-                      onClick={() => setChartMode("equity")}
-                    >
-                      净值 ($)
-                    </button>
-                    <button
-                      className={`ql-btn ql-btn-sm ${chartMode === "return" ? "ql-btn-primary" : ""}`}
-                      onClick={() => setChartMode("return")}
-                    >
-                      收益率 (%)
-                    </button>
-                    <button className="ql-btn ql-btn-sm" onClick={() => switchTab("backtests")}>
-                      进入完整排行榜 →
+                  <span className="ql-card-title-left">
+                    <span>策略权益曲线对比</span>
+                    <span className="ql-pill ql-pill-neutral">{selectedRuns.length} 条</span>
+                  </span>
+                  <div className="ql-card-actions">
+                    {renderChartModeSwitch()}
+                    <button type="button" className="ql-btn ql-btn-sm ql-btn-ghost" onClick={() => switchTab("backtests")}>
+                      完整排行榜
+                      <ArrowRight size={13} />
                     </button>
                   </div>
                 </div>
                 <EquityOverlayChart runs={selectedRuns} mode={chartMode} />
+
+                {selectedRuns.length > 0 && (
+                  <div className="ql-mini-table-wrap">
+                    <table className="ql-table">
+                      <thead>
+                        <tr>
+                          <th>策略</th>
+                          <th>区间</th>
+                          <th className="ql-num">期末净值</th>
+                          <th className="ql-num">总收益</th>
+                          <th className="ql-num">年化</th>
+                          <th className="ql-num">最大回撤</th>
+                          <th className="ql-num">夏普</th>
+                          <th className="ql-num">笔数 / 胜率</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedRuns.map((r, idx) => (
+                          <tr
+                            key={r.id}
+                            style={{ cursor: "pointer" }}
+                            onClick={() => switchTab("backtests", r.id)}
+                          >
+                            <td>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                                <span className="ql-legend-dot" style={{ background: CHART_COLORS[idx % CHART_COLORS.length] }} />
+                                <strong>{r.name}</strong>
+                              </span>
+                            </td>
+                            <td className="ql-mono" style={{ fontSize: 11.5, color: "var(--ql-muted)", whiteSpace: "nowrap" }}>
+                              {r.summary.start_date || "—"} ~ {r.summary.end_date || "—"}
+                            </td>
+                            <td className="ql-num"><strong>{fmtUsd(r.summary.final_equity, 0)}</strong></td>
+                            <td className={`ql-num ${r.summary.total_ret_pct >= 0 ? "ql-pos" : "ql-neg"}`}>
+                              {fmtPct(r.summary.total_ret_pct, 1)}
+                            </td>
+                            <td className="ql-num">{fmtPct(r.summary.cagr_pct, 1)}</td>
+                            <td className="ql-num ql-neg">-{r.summary.max_dd_pct.toFixed(1)}%</td>
+                            <td className="ql-num">{r.summary.sharpe.toFixed(2)}</td>
+                            <td className="ql-num">
+                              {r.summary.trades} / {r.summary.win_rate !== null ? `${(r.summary.win_rate * 100).toFixed(1)}%` : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -862,11 +1146,11 @@ export function QuantLabWorkspace({
           {/* ==================== TAB 2: DATASETS & FRESHNESS ==================== */}
           {tab === "datasets" && (
             <>
-              <div className="ql-card" style={{ marginBottom: 16 }}>
+              <div className="ql-card" style={{ marginBottom: 14 }}>
                 <div className="ql-card-title">
-                  <span>远程行情数据集目录与新鲜度</span>
+                  <span>远程行情数据集与新鲜度</span>
                   <span className="ql-pill ql-pill-neutral">
-                    总计 {overview.datasets.file_count} 个 Parquet 文件 · {fmtBytes(overview.datasets.total_bytes)}
+                    {overview.datasets.file_count} 分片 · {fmtBytes(overview.datasets.total_bytes)}
                   </span>
                 </div>
                 <div className="ql-table-wrap">
@@ -878,7 +1162,7 @@ export function QuantLabWorkspace({
                         <th>起始日期</th>
                         <th>最新日期</th>
                         <th className="ql-num">覆盖量</th>
-                        <th className="ql-num">压缩体积</th>
+                        <th className="ql-num">体积</th>
                         <th>新鲜度</th>
                       </tr>
                     </thead>
@@ -897,8 +1181,8 @@ export function QuantLabWorkspace({
                             <tr key={`${s.symbol}-eq`}>
                               <td><strong>{s.symbol}</strong></td>
                               <td>Alpaca SIP 1m (RAW 正股)</td>
-                              <td>{s.equity_1m.first_date || "—"}</td>
-                              <td><strong>{s.equity_1m.last_date || "—"}</strong></td>
+                              <td className="ql-mono">{s.equity_1m.first_date || "—"}</td>
+                              <td className="ql-mono"><strong>{s.equity_1m.last_date || "—"}</strong></td>
                               <td className="ql-num">{s.equity_1m.months} 个月</td>
                               <td className="ql-num">{fmtBytes(s.equity_1m.bytes)}</td>
                               <td><span className={eqF.cls}>{eqF.label}</span></td>
@@ -906,9 +1190,9 @@ export function QuantLabWorkspace({
                             <tr key={`${s.symbol}-opt`}>
                               <td><strong>{s.symbol}</strong></td>
                               <td>Databento OPRA cbbo-1m (0DTE 期权)</td>
-                              <td>{s.options_0dte_1m.first_date || "—"}</td>
-                              <td><strong>{s.options_0dte_1m.last_date || "—"}</strong></td>
-                              <td className="ql-num">{s.options_0dte_1m.months} 个月 / {s.downloaded_option_days} 日</td>
+                              <td className="ql-mono">{s.options_0dte_1m.first_date || "—"}</td>
+                              <td className="ql-mono"><strong>{s.options_0dte_1m.last_date || "—"}</strong></td>
+                              <td className="ql-num">{s.options_0dte_1m.months} 月 / {s.downloaded_option_days} 日</td>
                               <td className="ql-num">{fmtBytes(s.options_0dte_1m.bytes)}</td>
                               <td><span className={optF.cls}>{optF.label}</span></td>
                             </tr>,
@@ -922,16 +1206,16 @@ export function QuantLabWorkspace({
 
               <div className="ql-card">
                 <div className="ql-card-title">
-                  <span>Parquet 分片清单 (SHA-256 校验)</span>
+                  <span>Parquet 分片清单 (SHA-256)</span>
                   <input
                     className="ql-input"
-                    style={{ width: 240 }}
-                    placeholder="过滤文件名（如 2026-12）…"
+                    style={{ width: 220 }}
+                    placeholder="搜索文件名（如 2026-12）…"
                     value={manifestFilter}
                     onChange={(e) => setManifestFilter(e.target.value)}
                   />
                 </div>
-                <div className="ql-table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
+                <div className="ql-table-wrap" style={{ maxHeight: 440, overflowY: "auto" }}>
                   <table className="ql-table">
                     <thead>
                       <tr>
@@ -949,12 +1233,14 @@ export function QuantLabWorkspace({
                       ) : (
                         filteredManifest.map((f) => (
                           <tr key={f.path}>
-                            <td style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 }}>{f.path}</td>
+                            <td className="ql-mono" style={{ fontSize: 12 }}>{f.path}</td>
                             <td className="ql-num">{fmtBytes(f.bytes)}</td>
-                            <td style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 11.5, color: "var(--ql-muted)" }}>
+                            <td className="ql-mono" style={{ fontSize: 11.5, color: "var(--ql-muted)" }}>
                               {f.sha256.slice(0, 14)}…
                             </td>
-                            <td style={{ fontSize: 12, color: "var(--ql-muted)" }}>{fmtUtcToLocal(f.mtime_utc)}</td>
+                            <td className="ql-mono" style={{ fontSize: 11.5, color: "var(--ql-muted)" }}>
+                              {fmtUtcToLocal(f.mtime_utc)}
+                            </td>
                           </tr>
                         ))
                       )}
@@ -970,37 +1256,27 @@ export function QuantLabWorkspace({
             <>
               <div className="ql-card ql-chart-card">
                 <div className="ql-card-title">
-                  <span>多策略权益曲线叠加对比（已选 {selectedRuns.length} 条）</span>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      className={`ql-btn ql-btn-sm ${chartMode === "equity" ? "ql-btn-primary" : ""}`}
-                      onClick={() => setChartMode("equity")}
-                    >
-                      净值 ($)
-                    </button>
-                    <button
-                      className={`ql-btn ql-btn-sm ${chartMode === "return" ? "ql-btn-primary" : ""}`}
-                      onClick={() => setChartMode("return")}
-                    >
-                      收益率 (%)
-                    </button>
-                  </div>
+                  <span className="ql-card-title-left">
+                    <span>多策略权益曲线叠加对比</span>
+                    <span className="ql-pill ql-pill-neutral">已选 {selectedRuns.length} 条</span>
+                  </span>
+                  {renderChartModeSwitch()}
                 </div>
                 <EquityOverlayChart runs={selectedRuns} mode={chartMode} />
               </div>
 
               <div className="ql-card">
                 <div className="ql-card-title">
-                  <span>本地回测排行榜（点击任意行查看分年收益与逐笔明细）</span>
-                  <span style={{ fontSize: 12, color: "var(--ql-muted)" }}>
-                    注：本地结果均标注数据源，不覆盖原有 QuantConnect 冻结报告
+                  <span>本地回测排行榜</span>
+                  <span style={{ fontSize: 12, fontWeight: 400, color: "var(--ql-muted)" }}>
+                    点击任意行展开分年收益与逐笔明细 · 本地结果独立标注，不覆盖原 QC 报告
                   </span>
                 </div>
                 <div className="ql-table-wrap">
                   <table className="ql-table">
                     <thead>
                       <tr>
-                        <th style={{ width: 32 }}>对比</th>
+                        <th style={{ width: 34 }}>对比</th>
                         <th>策略名称</th>
                         <th>区间</th>
                         <th className="ql-num">期末净值</th>
@@ -1011,14 +1287,14 @@ export function QuantLabWorkspace({
                         <th className="ql-num">笔数 / 胜率</th>
                         <th className="ql-num">耗时</th>
                         <th>QC 对照</th>
-                        <th>操作</th>
+                        <th style={{ width: 72 }}>操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {overview.runs.length === 0 ? (
                         <tr>
                           <td colSpan={12} className="ql-empty">
-                            暂无回测记录。本地跑完 `engine.py` 后点右上角「导入回测 JSON」或用 `sync_client.py upload` 上传。
+                            暂无回测记录。本地跑完后可点右上角「导入 JSON」或用 <code>sync_client.py upload</code> 上传。
                           </td>
                         </tr>
                       ) : (
@@ -1054,7 +1330,7 @@ export function QuantLabWorkspace({
                                   {r.strategy_id} · {r.data_source}
                                 </div>
                               </td>
-                              <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                              <td className="ql-mono" style={{ fontSize: 11.5, color: "var(--ql-muted)", whiteSpace: "nowrap" }}>
                                 {r.summary.start_date || "—"} ~ {r.summary.end_date || "—"}
                               </td>
                               <td className="ql-num"><strong>{fmtUsd(r.summary.final_equity, 2)}</strong></td>
@@ -1082,7 +1358,8 @@ export function QuantLabWorkspace({
                               </td>
                               <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: "nowrap" }}>
                                 <button
-                                  className="ql-btn ql-btn-sm"
+                                  type="button"
+                                  className="ql-btn ql-btn-sm ql-btn-icon"
                                   title={r.pinned ? "取消置顶" : "置顶"}
                                   onClick={() => void handleTogglePin(r)}
                                   style={{ marginRight: 4 }}
@@ -1090,7 +1367,8 @@ export function QuantLabWorkspace({
                                   <PushPin size={12} weight={r.pinned ? "fill" : "regular"} />
                                 </button>
                                 <button
-                                  className="ql-btn ql-btn-sm ql-btn-danger"
+                                  type="button"
+                                  className="ql-btn ql-btn-sm ql-btn-icon ql-btn-danger"
                                   title="删除"
                                   onClick={() => void handleDeleteRun(r)}
                                 >
@@ -1115,47 +1393,76 @@ export function QuantLabWorkspace({
                     <>
                       <div className="ql-card-title">
                         <div>
-                          <strong style={{ fontSize: 16 }}>{activeRunDetail.name}</strong>
-                          <span style={{ marginLeft: 10, fontSize: 12, color: "var(--ql-muted)" }}>
-                            数据源：{activeRunDetail.data_source} · 初始本金 {fmtUsd(activeRunDetail.summary.initial_cash, 0)} · 总手续费{" "}
+                          <strong style={{ fontSize: 15 }}>{activeRunDetail.name}</strong>
+                          <span style={{ marginLeft: 10, fontSize: 12, fontWeight: 400, color: "var(--ql-muted)" }}>
+                            {activeRunDetail.data_source} · 本金 {fmtUsd(activeRunDetail.summary.initial_cash, 0)} · 手续费{" "}
                             {fmtUsd(activeRunDetail.summary.total_fees, 2)}
                           </span>
                         </div>
-                        <button className="ql-btn ql-btn-sm" onClick={() => setActiveRunId(null)}>
-                          收起详情
+                        <button type="button" className="ql-btn ql-btn-sm ql-btn-ghost" onClick={() => setActiveRunId(null)}>
+                          <X size={13} /> 收起
                         </button>
                       </div>
 
+                      <div className="ql-detail-metrics">
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">期末净值</div>
+                          <div className="ql-metric-tile-val">{fmtUsd(activeRunDetail.summary.final_equity, 2)}</div>
+                        </div>
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">总收益</div>
+                          <div className={`ql-metric-tile-val ${activeRunDetail.summary.total_ret_pct >= 0 ? "ql-pos" : "ql-neg"}`}>
+                            {fmtPct(activeRunDetail.summary.total_ret_pct, 1)}
+                          </div>
+                        </div>
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">年化 CAGR</div>
+                          <div className="ql-metric-tile-val">{fmtPct(activeRunDetail.summary.cagr_pct, 1)}</div>
+                        </div>
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">最大回撤</div>
+                          <div className="ql-metric-tile-val ql-neg">-{activeRunDetail.summary.max_dd_pct.toFixed(1)}%</div>
+                        </div>
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">夏普 / PF</div>
+                          <div className="ql-metric-tile-val">
+                            {activeRunDetail.summary.sharpe.toFixed(2)} / {activeRunDetail.summary.profit_factor?.toFixed(2) ?? "—"}
+                          </div>
+                        </div>
+                        <div className="ql-metric-tile">
+                          <div className="ql-metric-tile-label">交易 / 胜率</div>
+                          <div className="ql-metric-tile-val">
+                            {activeRunDetail.summary.trades} /{" "}
+                            {activeRunDetail.summary.win_rate !== null ? `${(activeRunDetail.summary.win_rate * 100).toFixed(1)}%` : "—"}
+                          </div>
+                        </div>
+                      </div>
+
                       {activeRunDetail.parity_vs_qc && (
-                        <div
-                          style={{
-                            padding: "10px 14px",
-                            borderRadius: 9,
-                            background: "var(--ql-green-soft)",
-                            marginBottom: 14,
-                            fontSize: 12.5,
-                          }}
-                        >
-                          <strong>QuantConnect 核对基准：</strong>
+                        <div className="ql-parity-banner">
+                          <ShieldCheck size={15} color="var(--ql-green)" weight="fill" />
+                          <strong>QuantConnect 核对基准</strong>
                           {activeRunDetail.parity_vs_qc.qc_final_equity !== undefined && (
-                            <> QC 期末净值 {fmtUsd(activeRunDetail.parity_vs_qc.qc_final_equity, 2)} · </>
+                            <span>QC 终值 {fmtUsd(activeRunDetail.parity_vs_qc.qc_final_equity, 2)}</span>
                           )}
                           {activeRunDetail.parity_vs_qc.qc_max_dd_pct !== undefined && (
-                            <> QC 最大回撤 {activeRunDetail.parity_vs_qc.qc_max_dd_pct}% · </>
+                            <span>· QC 回撤 {activeRunDetail.parity_vs_qc.qc_max_dd_pct}%</span>
                           )}
                           {activeRunDetail.parity_vs_qc.overlap_days !== undefined && (
-                            <> 重合交易日 {activeRunDetail.parity_vs_qc.overlap_days} 天 · </>
+                            <span>· 重合 {activeRunDetail.parity_vs_qc.overlap_days} 日</span>
                           )}
                           {activeRunDetail.parity_vs_qc.mean_abs_entry_diff !== undefined && (
-                            <> 平均入场价差 ${activeRunDetail.parity_vs_qc.mean_abs_entry_diff} · </>
+                            <span>· 入场均差 ${activeRunDetail.parity_vs_qc.mean_abs_entry_diff}</span>
                           )}
-                          {activeRunDetail.parity_vs_qc.note}
+                          {activeRunDetail.parity_vs_qc.note && (
+                            <span style={{ color: "var(--ql-secondary)" }}>· {activeRunDetail.parity_vs_qc.note}</span>
+                          )}
                         </div>
                       )}
 
                       <div className="ql-grid-2">
                         <div>
-                          <h4 style={{ margin: "0 0 8px", fontSize: 13 }}>分年度表现</h4>
+                          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>分年度表现</div>
                           <div className="ql-table-wrap">
                             <table className="ql-table">
                               <thead>
@@ -1171,7 +1478,7 @@ export function QuantLabWorkspace({
                               <tbody>
                                 {activeRunDetail.yearly.map((y) => (
                                   <tr key={y.year}>
-                                    <td><strong>{y.year}</strong></td>
+                                    <td className="ql-mono"><strong>{y.year}</strong></td>
                                     <td className={`ql-num ${y.ret_pct >= 0 ? "ql-pos" : "ql-neg"}`}>{fmtPct(y.ret_pct, 1)}</td>
                                     <td className="ql-num ql-neg">-{y.max_dd_pct.toFixed(1)}%</td>
                                     <td className="ql-num">
@@ -1187,8 +1494,8 @@ export function QuantLabWorkspace({
                         </div>
 
                         <div>
-                          <h4 style={{ margin: "0 0 8px", fontSize: 13 }}>退出与跳过原因统计</h4>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>退出与跳过原因</div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
                             {Object.entries(activeRunDetail.exits || {}).map(([k, v]) => (
                               <span key={k} className="ql-pill ql-pill-accent">
                                 {k}: {v}
@@ -1209,9 +1516,9 @@ export function QuantLabWorkspace({
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "12px 0 8px" }}>
-                        <h4 style={{ margin: 0, fontSize: 13 }}>逐笔交易记录（共 {activeRunDetail.trades.length} 笔）</h4>
+                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>逐笔交易记录（共 {activeRunDetail.trades.length} 笔）</span>
                         <select
-                          className="ql-input"
+                          className="ql-select"
                           style={{ width: 120, padding: "4px 8px" }}
                           value={tradeYearFilter}
                           onChange={(e) => setTradeYearFilter(e.target.value)}
@@ -1246,18 +1553,18 @@ export function QuantLabWorkspace({
                               .slice(0, 200)
                               .map((tr, idx) => (
                                 <tr key={`${tr.date}-${idx}`}>
-                                  <td>{tr.date}</td>
+                                  <td className="ql-mono" style={{ fontSize: 12 }}>{tr.date}</td>
                                   <td>
                                     <span className={`ql-pill ${tr.dir === "CALL" ? "ql-pill-green" : "ql-pill-red"}`}>
                                       {tr.dir}
                                     </span>
                                   </td>
-                                  <td style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12 }}>{tr.symbol}</td>
+                                  <td className="ql-mono" style={{ fontSize: 12 }}>{tr.symbol}</td>
                                   <td className="ql-num">{tr.qty}</td>
-                                  <td style={{ fontSize: 12 }}>
+                                  <td className="ql-mono" style={{ fontSize: 11.5 }}>
                                     {tr.entry_time} @ {tr.entry_price?.toFixed(2)}
                                   </td>
-                                  <td style={{ fontSize: 12 }}>
+                                  <td className="ql-mono" style={{ fontSize: 11.5 }}>
                                     {tr.exit_time} @ {tr.exit_price?.toFixed(2)}
                                   </td>
                                   <td style={{ fontSize: 12, color: "var(--ql-muted)" }}>{tr.exit_reason}</td>
@@ -1280,22 +1587,23 @@ export function QuantLabWorkspace({
               <div className="ql-grid-2">
                 <div className="ql-card">
                   <div className="ql-card-title">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <Key size={16} /> 远程加密 API 密钥库 (AES-256-GCM)
+                    <span className="ql-card-title-left">
+                      <Key size={15} />
+                      <span>远程加密 API 密钥库 (AES-256-GCM)</span>
                     </span>
                     <span className="ql-pill ql-pill-green">
-                      <ShieldCheck size={12} /> 加密源：{overview.secrets.encryption_source}
+                      <ShieldCheck size={12} /> {overview.secrets.encryption_source}
                     </span>
                   </div>
-                  <p style={{ fontSize: 12, color: "var(--ql-muted)", marginTop: 0 }}>
-                    密钥在服务端用实例主密钥加密落盘，前端仅显示尾号掩码；留空表示保持已保存密钥不变。
+                  <p className="ql-note">
+                    密钥在服务端加密落盘，前端仅显示尾号掩码；留空表示保持已保存密钥不变。
                   </p>
                   <div className="ql-form-grid">
                     <div className="ql-field">
                       <label>
-                        Databento API Key{" "}
+                        <span>Databento API Key</span>
                         {overview.secrets.databento_configured && (
-                          <span style={{ color: "var(--ql-green)" }}>（已配置 {overview.secrets.databento_hint}）</span>
+                          <span style={{ color: "var(--ql-green)", fontSize: 11.5 }}>已配置 {overview.secrets.databento_hint}</span>
                         )}
                       </label>
                       <input
@@ -1307,7 +1615,7 @@ export function QuantLabWorkspace({
                       />
                     </div>
                     <div className="ql-field">
-                      <label>Databento 赠金预算 ($ USD)</label>
+                      <label><span>Databento 赠金预算 ($ USD)</span></label>
                       <input
                         type="number"
                         className="ql-input"
@@ -1317,9 +1625,9 @@ export function QuantLabWorkspace({
                     </div>
                     <div className="ql-field">
                       <label>
-                        Alpaca API Key{" "}
+                        <span>Alpaca API Key</span>
                         {overview.secrets.alpaca_configured && (
-                          <span style={{ color: "var(--ql-green)" }}>（已配置 {overview.secrets.alpaca_key_hint}）</span>
+                          <span style={{ color: "var(--ql-green)", fontSize: 11.5 }}>已配置 {overview.secrets.alpaca_key_hint}</span>
                         )}
                       </label>
                       <input
@@ -1331,7 +1639,7 @@ export function QuantLabWorkspace({
                       />
                     </div>
                     <div className="ql-field">
-                      <label>Alpaca API Secret</label>
+                      <label><span>Alpaca API Secret</span></label>
                       <input
                         type="password"
                         className="ql-input"
@@ -1341,7 +1649,7 @@ export function QuantLabWorkspace({
                       />
                     </div>
                     <div className="ql-field" style={{ gridColumn: "1 / -1" }}>
-                      <label>Alpaca Endpoint URL</label>
+                      <label><span>Alpaca Endpoint URL</span></label>
                       <input className="ql-input" value={alpUrlInput} onChange={(e) => setAlpUrlInput(e.target.value)} />
                     </div>
                   </div>
@@ -1349,34 +1657,36 @@ export function QuantLabWorkspace({
 
                 <div className="ql-card">
                   <div className="ql-card-title">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <TerminalWindow size={16} /> CLI 专用 Sync Token（可选）
+                    <span className="ql-card-title-left">
+                      <TerminalWindow size={15} />
+                      <span>CLI 专用 Sync Token（可选）</span>
                     </span>
                     <span className={`ql-pill ${overview.secrets.sync_token_configured ? "ql-pill-green" : "ql-pill-neutral"}`}>
                       {overview.secrets.sync_token_configured ? "已启用" : "未生成"}
                     </span>
                   </div>
-                  <p style={{ fontSize: 12, color: "var(--ql-muted)", marginTop: 0 }}>
-                    在 NekoDeck 桌面端一键同步时无需 Token（复用当前登录态）。仅当你需要在纯终端或新机器用 `sync_client.py` 拉数据或上传回测 JSON 时才需要生成。
+                  <p className="ql-note">
+                    NekoDeck 桌面端一键同步自动复用登录态，无需 Token。仅在终端脚本用 <code>sync_client.py</code> 同步或上传时才需要生成。
                   </p>
-                  <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                    <button className="ql-btn" onClick={() => void handleRotateSyncToken(false)}>
+                  <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                    <button type="button" className="ql-btn" onClick={() => void handleRotateSyncToken(false)}>
                       {overview.secrets.sync_token_configured ? "轮换新 Token" : "生成 Sync Token"}
                     </button>
                     {overview.secrets.sync_token_configured && (
-                      <button className="ql-btn ql-btn-danger" onClick={() => void handleRotateSyncToken(true)}>
+                      <button type="button" className="ql-btn ql-btn-danger" onClick={() => void handleRotateSyncToken(true)}>
                         撤销 Token
                       </button>
                     )}
                   </div>
                   {freshSyncToken && (
-                    <div style={{ marginTop: 8 }}>
-                      <div style={{ fontSize: 12, color: "var(--ql-amber)", fontWeight: 600 }}>
-                        请立即复制保存，刷新后将不再展示明文：
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ fontSize: 12, color: "var(--ql-amber)", fontWeight: 600, marginBottom: 5 }}>
+                        请立即复制保存，刷新后不再展示明文：
                       </div>
-                      <div className="ql-code-box" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <span>{freshSyncToken}</span>
+                      <div className="ql-code-row">
+                        <div className="ql-code-box">{freshSyncToken}</div>
                         <button
+                          type="button"
                           className="ql-btn ql-btn-sm"
                           onClick={() => {
                             void navigator.clipboard.writeText(freshSyncToken);
@@ -1388,35 +1698,37 @@ export function QuantLabWorkspace({
                       </div>
                     </div>
                   )}
-                  <div style={{ marginTop: 12, fontSize: 12, color: "var(--ql-muted)" }}>
-                    <Clock size={12} style={{ verticalAlign: "-2px" }} /> 上次配置更新：{fmtUtcToLocal(overview.secrets.updated_at_utc)}
+                  <div style={{ fontSize: 12, color: "var(--ql-muted)", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <Clock size={12} /> 上次配置更新：{fmtUtcToLocal(overview.secrets.updated_at_utc)}
                   </div>
                 </div>
               </div>
 
               <div className="ql-card">
                 <div className="ql-card-title">
-                  <span>Python 回测环境清单（同步时自动下发并安装 `.venv`）</span>
-                  <button className="ql-btn ql-btn-primary" disabled={savingConfig} onClick={handleSaveConfig}>
-                    {savingConfig ? "正在保存…" : "保存密钥与环境配置"}
+                  <span>Python 回测环境清单</span>
+                  <button type="button" className="ql-btn ql-btn-primary" disabled={savingConfig} onClick={handleSaveConfig}>
+                    {savingConfig ? "保存中…" : "保存密钥与环境配置"}
                   </button>
                 </div>
                 <div className="ql-form-grid" style={{ marginBottom: 12 }}>
                   <div className="ql-field">
-                    <label>本机默认同步目录</label>
+                    <label><span>本机默认同步目录</span></label>
                     <input className="ql-input" value={defaultDirInput} onChange={(e) => setDefaultDirInput(e.target.value)} />
                   </div>
                   <div className="ql-field">
-                    <label>PyPI 镜像源（国内加速）</label>
+                    <label><span>PyPI 镜像源</span></label>
                     <input className="ql-input" value={pipIndexInput} onChange={(e) => setPipIndexInput(e.target.value)} />
                   </div>
                 </div>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, marginBottom: 10 }}>
-                  <input type="checkbox" checked={noProxyInput} onChange={(e) => setNoProxyInput(e.target.checked)} />
-                  安装依赖时自动清除系统代理变量（<code>NO_PROXY=*</code>，避免国内镜像被本机代理卡死）
-                </label>
+                <div style={{ marginBottom: 12 }}>
+                  <label className="ql-check">
+                    <input type="checkbox" checked={noProxyInput} onChange={(e) => setNoProxyInput(e.target.checked)} />
+                    <span>安装依赖时自动清除代理变量 <code>NO_PROXY=*</code>（避免国内镜像被本机代理阻断）</span>
+                  </label>
+                </div>
                 <div className="ql-field">
-                  <label>pyproject.toml</label>
+                  <label><span>pyproject.toml</span></label>
                   <textarea className="ql-textarea" value={pyprojectInput} onChange={(e) => setPyprojectInput(e.target.value)} />
                 </div>
               </div>
