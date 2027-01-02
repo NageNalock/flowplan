@@ -16,6 +16,14 @@ import {
   updateQuantLabConfig,
   verifyQuantLabSyncToken,
 } from "@/lib/quant-lab";
+import {
+  getPaperCurvesBatch,
+  getPaperLogin,
+  getPaperMonitor,
+  getPaperOverview,
+  getPaperStrategy,
+  triggerPaperLoginAction,
+} from "@/lib/quant-lab-paper";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,6 +76,37 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       const user = await requireUser();
       const wid = await authorizeQuantLabOwner(user, workspaceId);
       return NextResponse.json(getQuantLabOverview(wid), { headers: NO_STORE_HEADERS });
+    }
+
+    if (path.length === 2 && path[0] === "paper") {
+      const user = await requireUser();
+      await authorizeQuantLabOwner(user, workspaceId);
+      if (path[1] === "overview") {
+        return NextResponse.json(await getPaperOverview(), { headers: NO_STORE_HEADERS });
+      }
+      if (path[1] === "strategy") {
+        const sid = url.searchParams.get("strategy") || "";
+        return NextResponse.json(await getPaperStrategy(sid), { headers: NO_STORE_HEADERS });
+      }
+      if (path[1] === "curves") {
+        const ids = url.searchParams.get("ids") || "";
+        return NextResponse.json(await getPaperCurvesBatch(ids), { headers: NO_STORE_HEADERS });
+      }
+      if (path[1] === "monitor") {
+        return NextResponse.json(
+          await getPaperMonitor({
+            window: url.searchParams.get("window") || undefined,
+            kind: url.searchParams.get("kind") || undefined,
+            outcome: url.searchParams.get("outcome") || undefined,
+            source: url.searchParams.get("source") || undefined,
+            page: url.searchParams.get("page") || undefined,
+          }),
+          { headers: NO_STORE_HEADERS },
+        );
+      }
+      if (path[1] === "login") {
+        return NextResponse.json(await getPaperLogin(), { headers: NO_STORE_HEADERS });
+      }
     }
 
     if (path.length === 2 && path[0] === "runs") {
@@ -141,6 +180,11 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (path.length === 1 && path[0] === "sync-token") {
       const res = rotateQuantLabSyncToken(wid, body.revoke === true);
       return NextResponse.json({ ok: true, ...res }, { headers: NO_STORE_HEADERS });
+    }
+
+    if (path.length === 2 && path[0] === "paper" && path[1] === "login-action") {
+      const res = await triggerPaperLoginAction(String(body.action || ""));
+      return NextResponse.json(res, { headers: NO_STORE_HEADERS });
     }
 
     throw new HttpError(404, "Not found");

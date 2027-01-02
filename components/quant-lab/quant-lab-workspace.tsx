@@ -5,6 +5,7 @@ import "@/app/quant-lab.css";
 import {
   ArrowClockwise,
   ArrowRight,
+  ArrowSquareOut,
   ArrowsClockwise,
   CaretDown,
   CaretUp,
@@ -16,6 +17,9 @@ import {
   FolderOpen,
   GearSix,
   Key,
+  Pause,
+  Play,
+  Pulse,
   PushPin,
   ShieldCheck,
   SlidersHorizontal,
@@ -25,16 +29,20 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { api } from "../ui";
-import type {
-  DatasetFreshnessLevel,
-  DesktopQuantLabProgress,
-  DesktopQuantLabStatus,
-  QuantLabManifestFile,
-  QuantLabOverviewResponse,
-  QuantLabPlace,
-  QuantLabRunDetail,
-  QuantLabRunSummary,
-  QuantLabTab,
+import { PaperWorkspace } from "./paper-workspace";
+import {
+  resolveQuantLabMode,
+  type DatasetFreshnessLevel,
+  type DesktopQuantLabProgress,
+  type DesktopQuantLabStatus,
+  type QuantLabManifestFile,
+  type QuantLabMode,
+  type QuantLabOverviewResponse,
+  type QuantLabPaperTab,
+  type QuantLabPlace,
+  type QuantLabRunDetail,
+  type QuantLabRunSummary,
+  type QuantLabTab,
 } from "@/lib/quant-lab-shared";
 
 interface DesktopQuantLabBridge {
@@ -409,11 +417,23 @@ export function QuantLabWorkspace({
   notify: (msg: string) => void;
   notifyError: (msg: string) => void;
 }) {
+  const [mode, setMode] = useState<QuantLabMode>(() => resolveQuantLabMode(initialPlace));
+  const [paperTab, setPaperTab] = useState<QuantLabPaperTab>(initialPlace?.paperTab || "desk");
+  const [selectedPaperStrategy, setSelectedPaperStrategy] = useState<string | null>(initialPlace?.strategy || null);
+  const [paperAutoRefresh, setPaperAutoRefresh] = useState(true);
+  const [paperRefreshNonce, setPaperRefreshNonce] = useState(0);
+  const [paperMeta, setPaperMeta] = useState<{ strategyCount: number; lastUpdatedAt: number | null; loading: boolean }>({
+    strategyCount: 0,
+    lastUpdatedAt: null,
+    loading: true,
+  });
+
   const [tab, setTab] = useState<QuantLabTab>(initialPlace?.tab || "overview");
   const [overview, setOverview] = useState<QuantLabOverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [manifestFiles, setManifestFiles] = useState<QuantLabManifestFile[] | null>(null);
   const [manifestFilter, setManifestFilter] = useState("");
+  const backtestLoadedRef = useRef(false);
 
   // Backtest comparison & detail state
   const [selectedRunIds, setSelectedRunIds] = useState<string[]>([]);
@@ -448,16 +468,91 @@ export function QuantLabWorkspace({
   const [savingConfig, setSavingConfig] = useState(false);
   const [freshSyncToken, setFreshSyncToken] = useState<string | null>(null);
 
+  const switchMode = (nextMode: QuantLabMode) => {
+    setMode(nextMode);
+    if (nextMode === "paper") {
+      if (paperTab === "desk" && !selectedPaperStrategy) {
+        onNavigateHash({});
+      } else {
+        onNavigateHash({
+          mode: "paper",
+          ...(paperTab !== "desk" ? { paperTab } : {}),
+          ...(selectedPaperStrategy ? { strategy: selectedPaperStrategy } : {}),
+        });
+      }
+    } else {
+      onNavigateHash({
+        mode: "backtest",
+        ...(tab !== "overview" ? { tab } : {}),
+        ...(activeRunId ? { run: activeRunId } : {}),
+      });
+    }
+  };
+
+  const handleSelectPaperTab = useCallback(
+    (nextPaperTab: QuantLabPaperTab) => {
+      setMode("paper");
+      setPaperTab(nextPaperTab);
+      if (nextPaperTab !== "desk") {
+        setSelectedPaperStrategy(null);
+      }
+      if (nextPaperTab === "desk") {
+        onNavigateHash({});
+      } else {
+        onNavigateHash({ mode: "paper", paperTab: nextPaperTab });
+      }
+    },
+    [onNavigateHash],
+  );
+
+  const handleSelectPaperStrategy = useCallback(
+    (strategyId: string | null) => {
+      setMode("paper");
+      setPaperTab("desk");
+      setSelectedPaperStrategy(strategyId);
+      if (strategyId) {
+        onNavigateHash({ mode: "paper", strategy: strategyId });
+      } else {
+        onNavigateHash({});
+      }
+    },
+    [onNavigateHash],
+  );
+
+  const handlePaperOverviewMeta = useCallback(
+    (meta: { strategyCount: number; lastUpdatedAt: number | null; loading: boolean }) => {
+      setPaperMeta((prev) => ({
+        strategyCount: meta.strategyCount || prev.strategyCount,
+        lastUpdatedAt: meta.lastUpdatedAt ?? prev.lastUpdatedAt,
+        loading: meta.loading,
+      }));
+    },
+    [],
+  );
+
   const switchTab = (next: QuantLabTab, runId?: string) => {
+    setMode("backtest");
     setTab(next);
     if (runId !== undefined) setActiveRunId(runId || null);
-    onNavigateHash({ tab: next, ...(runId ? { run: runId } : {}) });
+    onNavigateHash({
+      mode: "backtest",
+      ...(next !== "overview" ? { tab: next } : {}),
+      ...(runId ? { run: runId } : {}),
+    });
   };
 
   useEffect(() => {
-    if (initialPlace?.tab && initialPlace.tab !== tab) setTab(initialPlace.tab);
-    if (initialPlace?.run && initialPlace.run !== activeRunId) setActiveRunId(initialPlace.run);
-  }, [initialPlace?.tab, initialPlace?.run]);
+    if (!initialPlace) return;
+    const nextMode = resolveQuantLabMode(initialPlace);
+    setMode(nextMode);
+    if (nextMode === "paper") {
+      setPaperTab(initialPlace.paperTab || "desk");
+      setSelectedPaperStrategy(initialPlace.strategy || null);
+    } else {
+      setTab(initialPlace.tab || "overview");
+      if (initialPlace.run !== undefined) setActiveRunId(initialPlace.run || null);
+    }
+  }, [initialPlace?.mode, initialPlace?.tab, initialPlace?.run, initialPlace?.paperTab, initialPlace?.strategy]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -465,6 +560,7 @@ export function QuantLabWorkspace({
       const data = await api<QuantLabOverviewResponse>(
         `/api/quant-lab/overview?workspaceId=${encodeURIComponent(workspaceId)}`,
       );
+      backtestLoadedRef.current = true;
       setOverview(data);
       setAlpUrlInput(data.secrets.alpaca_base_url || "https://paper-api.alpaca.markets/v2");
       setCreditBudgetInput(String(data.datasets.credit_budget_usd || 125));
@@ -485,8 +581,10 @@ export function QuantLabWorkspace({
   }, [workspaceId, notifyError]);
 
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    if (mode === "backtest" && !backtestLoadedRef.current) {
+      void loadOverview();
+    }
+  }, [mode, loadOverview]);
 
   const refreshDesktopStatus = useCallback(
     async (dirOverride?: string) => {
@@ -727,78 +825,150 @@ export function QuantLabWorkspace({
 
   return (
     <div className="ql-root">
-      {/* Header */}
+      {/* Header with Top-Level Dual-Mode Switcher (Paper Forward vs Offline Backtest) */}
       <div className="ql-header">
         <div className="ql-title-wrap">
           <div className="ql-title-icon">
             <Flask size={20} weight="duotone" />
           </div>
-          <div>
-            <div className="ql-title-row">
-              <h1 className="ql-title">Quant Lab</h1>
-              <span className="ql-subtitle">SPY 0DTE 本地行情同步与回测可视化</span>
+          <div className="ql-title-row">
+            <h1 className="ql-title">Quant Lab</h1>
+            <div className="ql-mode-switch" role="tablist" aria-label="Quant Lab 模式切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "paper"}
+                className={`ql-mode-btn ${mode === "paper" ? "active" : ""}`}
+                onClick={() => switchMode("paper")}
+              >
+                <Pulse size={14} weight={mode === "paper" ? "bold" : "regular"} />
+                <span>实时模拟盘</span>
+                {paperMeta.strategyCount > 0 && <span className="ql-mode-count">{paperMeta.strategyCount}</span>}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "backtest"}
+                className={`ql-mode-btn ${mode === "backtest" ? "active" : ""}`}
+                onClick={() => switchMode("backtest")}
+              >
+                <Database size={14} weight={mode === "backtest" ? "bold" : "regular"} />
+                <span>离线回测</span>
+                {overview && <span className="ql-mode-count">{overview.runs.length}</span>}
+              </button>
             </div>
           </div>
         </div>
+
         <div className="ql-header-actions">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleUploadRunJson(f);
-              e.target.value = "";
-            }}
-          />
-          <button type="button" className="ql-btn" onClick={() => fileInputRef.current?.click()}>
-            <UploadSimple size={14} />
-            导入 JSON
-          </button>
-          <button
-            type="button"
-            className="ql-btn"
-            disabled={loading}
-            onClick={() => {
-              setManifestFiles(null);
-              void loadOverview();
-              void refreshDesktopStatus();
-            }}
-          >
-            <ArrowClockwise size={14} className={loading ? "ql-spin" : ""} />
-            刷新
-          </button>
+          {mode === "paper" ? (
+            <>
+              <button
+                type="button"
+                className={`ql-btn ${paperAutoRefresh ? "" : "ql-btn-ghost"}`}
+                onClick={() => setPaperAutoRefresh((v) => !v)}
+                title={paperAutoRefresh ? "点击暂停每 10 秒自动刷新" : "点击恢复每 10 秒自动刷新"}
+              >
+                {paperAutoRefresh ? <Pause size={13} /> : <Play size={13} />}
+                <span>{paperAutoRefresh ? "10s 自动刷新" : "已暂停刷新"}</span>
+              </button>
+              <button
+                type="button"
+                className="ql-btn"
+                disabled={paperMeta.loading}
+                onClick={() => setPaperRefreshNonce((n) => n + 1)}
+              >
+                <ArrowClockwise size={14} className={paperMeta.loading ? "ql-spin" : ""} />
+                刷新
+              </button>
+              <a
+                className="ql-btn ql-btn-ghost"
+                href="https://43.155.134.182:1126/v2/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="在新标签页打开原 1126 独立模拟盘面板"
+              >
+                原面板
+                <ArrowSquareOut size={13} />
+              </a>
+            </>
+          ) : (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadRunJson(f);
+                  e.target.value = "";
+                }}
+              />
+              <button type="button" className="ql-btn" onClick={() => fileInputRef.current?.click()}>
+                <UploadSimple size={14} />
+                导入 JSON
+              </button>
+              <button
+                type="button"
+                className="ql-btn"
+                disabled={loading}
+                onClick={() => {
+                  setManifestFiles(null);
+                  void loadOverview();
+                  void refreshDesktopStatus();
+                }}
+              >
+                <ArrowClockwise size={14} className={loading ? "ql-spin" : ""} />
+                刷新
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="ql-tabs" role="tablist">
-        <button type="button" className={`ql-tab ${tab === "overview" ? "active" : ""}`} onClick={() => switchTab("overview")}>
-          <ArrowsClockwise size={15} />
-          总览
-        </button>
-        <button type="button" className={`ql-tab ${tab === "backtests" ? "active" : ""}`} onClick={() => switchTab("backtests")}>
-          <ChartLine size={15} />
-          回测对比
-          <span className="ql-tab-count">{overview?.runs.length ?? 0}</span>
-        </button>
-        <button type="button" className={`ql-tab ${tab === "datasets" ? "active" : ""}`} onClick={() => switchTab("datasets")}>
-          <Database size={15} />
-          数据分片
-          <span className="ql-tab-count">{overview?.datasets.file_count ?? 0}</span>
-        </button>
-        <button type="button" className={`ql-tab ${tab === "config" ? "active" : ""}`} onClick={() => switchTab("config")}>
-          <GearSix size={15} />
-          密钥与环境
-        </button>
-      </div>
-
-      {loading && !overview ? (
-        <div className="ql-card ql-empty">正在加载 Quant Lab…</div>
-      ) : !overview ? (
-        <div className="ql-card ql-empty">无法加载 Quant Lab 数据，请检查权限或重试。</div>
+      {mode === "paper" ? (
+        <PaperWorkspace
+          workspaceId={workspaceId}
+          paperTab={paperTab}
+          selectedStrategy={selectedPaperStrategy}
+          autoRefresh={paperAutoRefresh}
+          refreshNonce={paperRefreshNonce}
+          onSelectPaperTab={handleSelectPaperTab}
+          onSelectStrategy={handleSelectPaperStrategy}
+          onOverviewMeta={handlePaperOverviewMeta}
+          notify={notify}
+          notifyError={notifyError}
+        />
       ) : (
+        <>
+          {/* Tabs (Offline Backtest) */}
+          <div className="ql-tabs" role="tablist">
+            <button type="button" className={`ql-tab ${tab === "overview" ? "active" : ""}`} onClick={() => switchTab("overview")}>
+              <ArrowsClockwise size={15} />
+              总览
+            </button>
+            <button type="button" className={`ql-tab ${tab === "backtests" ? "active" : ""}`} onClick={() => switchTab("backtests")}>
+              <ChartLine size={15} />
+              回测对比
+              <span className="ql-tab-count">{overview?.runs.length ?? 0}</span>
+            </button>
+            <button type="button" className={`ql-tab ${tab === "datasets" ? "active" : ""}`} onClick={() => switchTab("datasets")}>
+              <Database size={15} />
+              数据分片
+              <span className="ql-tab-count">{overview?.datasets.file_count ?? 0}</span>
+            </button>
+            <button type="button" className={`ql-tab ${tab === "config" ? "active" : ""}`} onClick={() => switchTab("config")}>
+              <GearSix size={15} />
+              密钥与环境
+            </button>
+          </div>
+
+          {loading && !overview ? (
+            <div className="ql-card ql-empty">正在加载离线回测环境…</div>
+          ) : !overview ? (
+            <div className="ql-card ql-empty">无法加载离线回测数据，请检查权限或重试。</div>
+          ) : (
         <>
           {/* ==================== TAB 1: OVERVIEW ==================== */}
           {tab === "overview" && (
@@ -1307,7 +1477,7 @@ export function QuantLabWorkspace({
                               style={{ cursor: "pointer" }}
                               onClick={() => {
                                 setActiveRunId(r.id);
-                                onNavigateHash({ tab: "backtests", run: r.id });
+                                onNavigateHash({ mode: "backtest", tab: "backtests", run: r.id });
                               }}
                             >
                               <td onClick={(e) => e.stopPropagation()}>
@@ -1399,7 +1569,14 @@ export function QuantLabWorkspace({
                             {fmtUsd(activeRunDetail.summary.total_fees, 2)}
                           </span>
                         </div>
-                        <button type="button" className="ql-btn ql-btn-sm ql-btn-ghost" onClick={() => setActiveRunId(null)}>
+                        <button
+                          type="button"
+                          className="ql-btn ql-btn-sm ql-btn-ghost"
+                          onClick={() => {
+                            setActiveRunId(null);
+                            onNavigateHash({ mode: "backtest", tab: "backtests" });
+                          }}
+                        >
                           <X size={13} /> 收起
                         </button>
                       </div>
@@ -1733,6 +1910,8 @@ export function QuantLabWorkspace({
                 </div>
               </div>
             </>
+          )}
+        </>
           )}
         </>
       )}

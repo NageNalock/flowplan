@@ -1,9 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseQuantLabHash, quantLabHashUrl } from "../lib/quant-lab-shared";
+import { parseQuantLabHash, quantLabHashUrl, resolveQuantLabMode } from "../lib/quant-lab-shared";
+import {
+  getPaperCurvesBatch,
+  getPaperLogin,
+  getPaperMonitor,
+  getPaperOverview,
+  getPaperStrategy,
+  triggerPaperLoginAction,
+} from "../lib/quant-lab-paper";
 import {
   deleteQuantLabRun,
   getQuantLabManifest,
@@ -20,15 +30,29 @@ import {
 
 const WID = "11111111-2222-4333-8444-555555555555";
 
-test("quant-lab hash parser and serializer", () => {
+test("quant-lab hash parser, serializer, and dual-mode resolver", () => {
   assert.deepEqual(parseQuantLabHash("quant-lab"), {});
   assert.deepEqual(parseQuantLabHash("#quant-lab?tab=datasets"), { tab: "datasets" });
   assert.deepEqual(parseQuantLabHash("quant-lab?tab=backtests&run=v7210-4yr"), { tab: "backtests", run: "v7210-4yr" });
+  assert.deepEqual(parseQuantLabHash("quant-lab?mode=paper&strategy=v7832"), { mode: "paper", strategy: "V7832" });
+  assert.deepEqual(parseQuantLabHash("quant-lab?mode=paper&paper=compare"), { mode: "paper", paperTab: "compare" });
+  assert.deepEqual(parseQuantLabHash("quant-lab?mode=paper&paper=login"), { mode: "paper", paperTab: "monitor" });
   assert.equal(parseQuantLabHash("quant-labx"), null);
   assert.equal(parseQuantLabHash("schwab"), null);
   assert.equal(quantLabHashUrl({}), "quant-lab");
   assert.equal(quantLabHashUrl({ tab: "config" }), "quant-lab?tab=config");
   assert.equal(quantLabHashUrl({ tab: "backtests", run: "r1" }), "quant-lab?tab=backtests&run=r1");
+  assert.equal(quantLabHashUrl({ mode: "paper", strategy: "V7832" }), "quant-lab?mode=paper&strategy=V7832");
+  assert.equal(quantLabHashUrl({ mode: "paper", paperTab: "monitor" }), "quant-lab?mode=paper&paper=monitor");
+  assert.equal(quantLabHashUrl({ mode: "backtest" }), "quant-lab?mode=backtest");
+
+  // Default mode is paper; legacy backtest hashes route cleanly to backtest
+  assert.equal(resolveQuantLabMode(null), "paper");
+  assert.equal(resolveQuantLabMode({}), "paper");
+  assert.equal(resolveQuantLabMode({ strategy: "V7832" }), "paper");
+  assert.equal(resolveQuantLabMode({ tab: "datasets" }), "backtest");
+  assert.equal(resolveQuantLabMode({ run: "v7210-4yr" }), "backtest");
+  assert.equal(resolveQuantLabMode({ mode: "backtest" }), "backtest");
 });
 
 test("quant-lab encrypted secrets, sync token, dataset safety, and runs CRUD", async () => {
@@ -145,5 +169,129 @@ test("quant-lab encrypted secrets, sync token, dataset safety, and runs CRUD", a
     if (prevDs === undefined) delete process.env.QUANT_LAB_DATA_DIR;
     else process.env.QUANT_LAB_DATA_DIR = prevDs;
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("quant-lab paper loopback proxy strips csrf, caps batch curves, enforces login allowlist, and falls back Origin", async () => {
+  const seenOrigins: string[] = [];
+  const seenMonitorUrls: string[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/api/v1/overview") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          paper_only: true,
+          generated_at: "2027-01-02T11:00:00Z",
+          global: { strategy_count: 14, running_count: 14, positions_strategies_count: 0, error_count: 0, today_fills_total: 0, total_fills_all: 0 },
+          strategies: [{ id: "V7832" }],
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/v1/strategy") {
+      const sid = url.searchParams.get("strategy") || "";
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          paper_only: true,
+          strategy_id: sid,
+          financial: { account_initial_cash: 5000, equity: 5120, cumulative_pnl: 120, cumulative_return_pct: 2.4, daily_pnl: 120 },
+          performance: { max_drawdown_pct: 0, win_days: 1, loss_days: 0, flat_days: 0, total_fees: 3.51, total_fills: 4, sessions_count: 1 },
+          equity_curve: [{ date_ny: "2027-01-04", initial_cash: 5000, equity: 5120, daily_pnl: 120, cumulative_pnl: 120, return_pct: 2.4, drawdown_pct: 0, fills_count: 4 }],
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/v1/monitor") {
+      seenMonitorUrls.push(url.pathname + url.search);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ at: 1798880000, window: url.searchParams.get("window"), summary: { total: 42 }, trend: [], breakdown: [], requests: [], page: 1, pages: 1, retention_days: 7, runtime: { state: "running" }, session: {}, labels: {} }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/v1/login") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          paper_only: true,
+          mode: "server",
+          csrf: "top-secret-csrf-token-xyz",
+          snapshot: { saved: true, enabled: true },
+          vnc_url: "/vnc/vnc.html",
+          global: { strategy_count: 14 },
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/login/check") {
+      const origin = String(req.headers.origin || "");
+      seenOrigins.push(origin);
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        if (origin === "https://public.example:1126") {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "forbidden origin" }));
+          return;
+        }
+        assert.equal(body, "csrf=top-secret-csrf-token-xyz");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, snapshot: { message: "checked" } }));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const prevUrl = process.env.SCHWAB_PAPER_URL;
+  const prevPub = process.env.SCHWAB_PAPER_PUBLIC_URL;
+  process.env.SCHWAB_PAPER_URL = `http://127.0.0.1:${port}`;
+  process.env.SCHWAB_PAPER_PUBLIC_URL = "https://public.example:1126";
+
+  try {
+    const ov = await getPaperOverview();
+    assert.equal(ov.strategies.length, 1);
+
+    const detail = await getPaperStrategy("v7832");
+    assert.equal(detail.strategy_id, "V7832");
+    await assert.rejects(() => getPaperStrategy("../bad"), /无效的模拟盘策略编号/);
+
+    const batch = await getPaperCurvesBatch("v7832,V7218,V7832,V7210,V7116,V7115,V921,V2482");
+    assert.equal(batch.curves.length, 6);
+    assert.deepEqual(
+      batch.curves.map((c) => c.id),
+      ["V7832", "V7218", "V7210", "V7116", "V7115", "V921"],
+    );
+
+    const mon = await getPaperMonitor({ window: "24h", outcome: "failed", page: "2" });
+    assert.equal(mon.summary.total, 42);
+    assert.equal(seenMonitorUrls[0], "/api/v1/monitor?window=24h&outcome=failed&page=2");
+
+    const login = await getPaperLogin();
+    assert.equal(login.can_trigger, true);
+    assert.equal(login.public_login_url, "https://public.example:1126/login");
+    assert.equal(login.public_vnc_url, "https://public.example:1126/vnc/vnc.html");
+    assert.equal(JSON.stringify(login).includes("top-secret-csrf-token-xyz"), false);
+
+    // Lightweight login rejects non-allowlisted actions
+    await assert.rejects(() => triggerPaperLoginAction("save"), /轻量登录模式仅支持触发/);
+    await assert.rejects(() => triggerPaperLoginAction("delete"), /轻量登录模式仅支持触发/);
+
+    // Allowlisted action fetches csrf server-side & retries with loopback origin if public origin gets 403
+    const act = await triggerPaperLoginAction("check");
+    assert.equal(act.ok, true);
+    assert.equal(act.action, "check");
+    assert.deepEqual(seenOrigins, ["https://public.example:1126", `http://127.0.0.1:${port}`]);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SCHWAB_PAPER_URL;
+    else process.env.SCHWAB_PAPER_URL = prevUrl;
+    if (prevPub === undefined) delete process.env.SCHWAB_PAPER_PUBLIC_URL;
+    else process.env.SCHWAB_PAPER_PUBLIC_URL = prevPub;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
