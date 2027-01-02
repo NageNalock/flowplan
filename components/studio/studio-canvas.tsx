@@ -102,6 +102,7 @@ export function StudioCanvasView({
   workspaceId,
   privacyToken,
   pool,
+  loading = false,
   collections,
   activeCollectionId,
   models,
@@ -121,6 +122,7 @@ export function StudioCanvasView({
   workspaceId: string;
   privacyToken: string;
   pool: MemoryBlobPool;
+  loading?: boolean;
   collections: StudioCollection[];
   activeCollectionId: string;
   models: StudioModel[];
@@ -479,7 +481,7 @@ export function StudioCanvasView({
           <div className="ps-rail-head">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ps-secondary)" }}>
-                历史记录 ({filteredJobs.length})
+                {loading ? "历史记录" : `历史记录 (${filteredJobs.length})`}
               </span>
               <button
                 type="button"
@@ -511,7 +513,15 @@ export function StudioCanvasView({
           </div>
 
           <div className="ps-rail-grid">
-            {filteredJobs.map((j) => (
+            {loading && filteredJobs.length === 0 ? (
+              <>
+                <div className="ps-skeleton-card" />
+                <div className="ps-skeleton-card" />
+                <div className="ps-skeleton-card" />
+                <div className="ps-skeleton-card" />
+              </>
+            ) : (
+              filteredJobs.map((j) => (
               <div
                 key={j.id}
                 className={`ps-thumb-card ps-reveal-hover${selectedJob?.id === j.id ? " selected" : ""}`}
@@ -545,7 +555,7 @@ export function StudioCanvasView({
                   </span>
                 )}
               </div>
-            ))}
+            )))}
           </div>
         </aside>
       )}
@@ -724,6 +734,14 @@ export function StudioCanvasView({
                 )}
               </div>
             )
+          ) : loading ? (
+            <div className="ps-empty-stage">
+              <span className="ps-spinner lg" />
+              <div style={{ fontSize: 14, fontWeight: 500, color: "var(--ps-text)" }}>正在加载灵感画室…</div>
+              <div style={{ fontSize: 12.5 }}>
+                正在同步私有云端模型列表与历史记录（零客户端落盘），请稍候。
+              </div>
+            </div>
           ) : (
             <div className="ps-empty-stage">
               <Eye size={32} style={{ opacity: 0.4 }} />
@@ -865,93 +883,107 @@ export function StudioCanvasView({
               </div>
             )}
 
-            {/* Compact Control Strip */}
+            {/* Compact Control Strip — single aligned line */}
             <div className="ps-dock-row">
-              <select
-                className="ps-select"
-                value={activeModel?.id || ""}
-                onChange={(e) => setModelId(e.target.value)}
-                title="选择底模"
-              >
-                {checkpoints.length === 0 && <option value="">（尚未安装底模）</option>}
-                {checkpoints.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    [{ARCH_LABELS[m.architecture] || m.architecture}] {m.displayName}
-                  </option>
-                ))}
-              </select>
-
-              {compatibleLoras.length > 0 && (
+              <div className="ps-dock-controls">
                 <select
-                  className="ps-select"
-                  value=""
-                  onChange={(e) => {
-                    const fname = e.target.value;
-                    if (!fname) return;
-                    const l = compatibleLoras.find((x) => x.filename === fname);
-                    const defW = Number(l?.defaults?.weight ?? 0.8);
-                    setSelectedLoras((prev) =>
-                      prev.some((x) => x.name === fname) ? prev : [...prev, { name: fname, strength: defW }],
-                    );
-                    setShowAdv(true);
-                  }}
+                  className="ps-select ps-select-model"
+                  disabled={loading}
+                  value={loading ? "" : activeModel?.id || ""}
+                  onChange={(e) => setModelId(e.target.value)}
+                  title={activeModel ? `[${ARCH_LABELS[activeModel.architecture] || activeModel.architecture}] ${activeModel.displayName}` : "选择底模"}
                 >
-                  <option value="">
-                    + 挂 LoRA ({selectedLoras.length}/{compatibleLoras.length})
-                  </option>
-                  {compatibleLoras.map((l) => (
-                    <option key={l.id} value={l.filename}>
-                      {l.displayName}
+                  {loading ? (
+                    <option value="">加载底模中…</option>
+                  ) : checkpoints.length === 0 ? (
+                    <option value="">（尚未安装底模）</option>
+                  ) : (
+                    checkpoints.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        [{ARCH_LABELS[m.architecture] || m.architecture}] {m.displayName}
+                      </option>
+                    ))
+                  )}
+                </select>
+
+                {!loading && compatibleLoras.length > 0 && (
+                  <select
+                    className="ps-select ps-select-lora"
+                    value=""
+                    onChange={(e) => {
+                      const fname = e.target.value;
+                      if (!fname) return;
+                      const l = compatibleLoras.find((x) => x.filename === fname);
+                      const defW = Number(l?.defaults?.weight ?? 0.8);
+                      setSelectedLoras((prev) =>
+                        prev.some((x) => x.name === fname) ? prev : [...prev, { name: fname, strength: defW }],
+                      );
+                      setShowAdv(true);
+                    }}
+                    title="挂载同架构 LoRA"
+                  >
+                    <option value="">
+                      + LoRA ({selectedLoras.length}/{compatibleLoras.length})
+                    </option>
+                    {compatibleLoras.map((l) => (
+                      <option key={l.id} value={l.filename}>
+                        {l.displayName}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  className="ps-select ps-select-compact"
+                  value={ratio}
+                  onChange={(e) => setRatio(e.target.value)}
+                  title="画幅比例"
+                >
+                  {ASPECT_RATIOS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
                     </option>
                   ))}
                 </select>
-              )}
 
-              <select className="ps-select" value={ratio} onChange={(e) => setRatio(e.target.value)} title="画幅比例">
-                {ASPECT_RATIOS.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
+                <select
+                  className="ps-select ps-select-compact ps-tabular"
+                  value={count}
+                  onChange={(e) => setCount(Number(e.target.value))}
+                  title="单次抽卡张数"
+                >
+                  <option value={1}>×1 张</option>
+                  <option value={2}>×2 连抽</option>
+                  <option value={4}>×4 连抽</option>
+                </select>
 
-              <select
-                className="ps-select ps-tabular"
-                value={count}
-                onChange={(e) => setCount(Number(e.target.value))}
-                title="单次抽卡张数"
-              >
-                <option value={1}>×1 张</option>
-                <option value={2}>×2 连抽</option>
-                <option value={4}>×4 连抽</option>
-              </select>
+                <button
+                  type="button"
+                  className={`ps-btn${showAdv ? " active" : ""}`}
+                  disabled={loading}
+                  onClick={() => setShowAdv((v) => !v)}
+                >
+                  <SlidersHorizontal size={13} />
+                  <span>高级参数</span>
+                  {showAdv ? <CaretDown size={12} /> : <CaretUp size={12} />}
+                </button>
 
-              <button
-                type="button"
-                className={`ps-btn sm${showAdv ? " active" : ""}`}
-                onClick={() => setShowAdv((v) => !v)}
-              >
-                <SlidersHorizontal size={13} />
-                <span>高级参数</span>
-                {showAdv ? <CaretDown size={12} /> : <CaretUp size={12} />}
-              </button>
-
-              <button
-                type="button"
-                className="ps-btn sm"
-                disabled={translating || !prompt.trim()}
-                onClick={() => void handleTranslate()}
-                title="由云端私有量化小模型转换，不唤醒 L4 GPU"
-              >
-                <Sparkle size={13} />
-                <span>{translating ? "转换中…" : translateBtnLabel}</span>
-              </button>
+                <button
+                  type="button"
+                  className="ps-btn"
+                  disabled={loading || translating || !prompt.trim()}
+                  onClick={() => void handleTranslate()}
+                  title="由云端私有量化小模型转换，不唤醒 L4 GPU"
+                >
+                  <Sparkle size={13} />
+                  <span>{translating ? "转换中…" : translateBtnLabel}</span>
+                </button>
+              </div>
 
               <button
                 type="button"
-                className="ps-btn sm"
-                style={{ marginLeft: "auto" }}
-                disabled={!prompt.trim()}
+                className="ps-btn"
+                disabled={loading || !prompt.trim()}
                 onClick={handleSendToBatch}
                 title="暂存到批量工作台，攒够一波再统一唤醒 L4"
               >
@@ -1043,7 +1075,7 @@ export function StudioCanvasView({
               <button
                 type="button"
                 className="ps-btn primary"
-                disabled={submitting || !prompt.trim()}
+                disabled={loading || submitting || !prompt.trim()}
                 onClick={() => void handleSubmit(null)}
               >
                 <PaperPlaneTilt size={15} weight="fill" />

@@ -75,7 +75,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       kickStudioWorker();
       let models = await listStudioModels(user, workspaceId, token);
       if (models.length === 0) {
-        const synced = await syncModelsFromGcs(user, workspaceId, token).catch(() => null);
+        const synced = await syncModelsFromGcs(user, workspaceId, token).catch((err) => {
+          console.error("[privacy-studio] auto-sync GCS failed:", err);
+          return null;
+        });
         if (synced?.models) models = synced.models;
       }
       const [collections, jobs, drafts, quota, config] = await Promise.all([

@@ -117,6 +117,7 @@ const RECOMMENDED_PRESETS: readonly PresetModel[] = [
 export function StudioModelsView({
   workspaceId,
   privacyToken,
+  loading = false,
   models,
   config,
   gcsGb,
@@ -127,6 +128,7 @@ export function StudioModelsView({
 }: {
   workspaceId: string;
   privacyToken: string;
+  loading?: boolean;
   models: StudioModel[];
   config: StudioClientConfig;
   gcsGb: number;
@@ -562,7 +564,12 @@ export function StudioModelsView({
 
         {subTab === "checkpoints" && (
           <>
-            {checkpoints.length === 0 ? (
+            {loading && checkpoints.length === 0 ? (
+              <div className="ps-empty-stage" style={{ margin: "40px auto" }}>
+                <span className="ps-spinner lg" />
+                <div>正在同步私有 GCS 模型列表…</div>
+              </div>
+            ) : checkpoints.length === 0 ? (
               <div className="ps-empty-stage" style={{ margin: "40px auto" }}>
                 <div>尚未安装底模。切换到「云端拉取 / 上传」一键从云端拉取 Qwen 2.1 / SDXL / FLUX 权重，或点右上角「同步 GCS」。</div>
                 <button type="button" className="ps-btn primary" onClick={() => setSubTab("pull")}>
@@ -594,7 +601,12 @@ export function StudioModelsView({
 
         {subTab === "loras" && (
           <>
-            {loras.length === 0 ? (
+            {loading && loras.length === 0 ? (
+              <div className="ps-empty-stage" style={{ margin: "40px auto" }}>
+                <span className="ps-spinner lg" />
+                <div>正在同步 LoRA 列表…</div>
+              </div>
+            ) : loras.length === 0 ? (
               <div className="ps-empty-stage" style={{ margin: "40px auto" }}>
                 <div>暂无 LoRA。可在「云端拉取 / 上传」贴入 Civitai / Hugging Face 链接直接拉进私有 GCS，或拖拽本机私有 `.safetensors` 上传。</div>
                 <button type="button" className="ps-btn primary" onClick={() => setSubTab("pull")}>

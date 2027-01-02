@@ -88,6 +88,7 @@ export function InspirationStudioOverlay({
   const [drafts, setDrafts] = useState<StudioDraftItem[]>([]);
   const [quota, setQuota] = useState<StudioQuotaSummary | null>(null);
   const [config, setConfig] = useState<StudioClientConfig>(DEFAULT_CONFIG);
+  const [bootstrapping, setBootstrapping] = useState(true);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [common, setCommon] = useState<BatchCommonDefaults>({
     collectionId: "",
@@ -176,6 +177,8 @@ export function InspirationStudioOverlay({
       setSelectedJobId((cur) => cur || data.jobs[0]?.id || null);
     } catch (err) {
       handleApiError(err);
+    } finally {
+      setBootstrapping(false);
     }
   }, [workspaceId, privacyToken, handleApiError]);
 
@@ -498,16 +501,26 @@ export function InspirationStudioOverlay({
           <button
             type="button"
             className="ps-status-pill"
+            disabled={bootstrapping}
             onClick={(e) => {
               e.stopPropagation();
               setQuotaOpen((v) => !v);
             }}
             title="点击查看实时算力、本月估算费用与赠金预算"
           >
-            <span className={`ps-dot ${quota?.worker.status || "sleeping"}`} />
-            <span>{statusText}</span>
-            <span style={{ color: "var(--ps-muted)" }}>|</span>
-            <span>本月 ≈${(quota?.month.totalEstUsd ?? 0).toFixed(2)}</span>
+            {bootstrapping ? (
+              <>
+                <span className="ps-spinner" />
+                <span>同步画室数据…</span>
+              </>
+            ) : (
+              <>
+                <span className={`ps-dot ${quota?.worker.status || "sleeping"}`} />
+                <span>{statusText}</span>
+                <span style={{ color: "var(--ps-muted)" }}>|</span>
+                <span>本月 ≈${(quota?.month.totalEstUsd ?? 0).toFixed(2)}</span>
+              </>
+            )}
           </button>
 
           <button
@@ -547,6 +560,7 @@ export function InspirationStudioOverlay({
           workspaceId={workspaceId}
           privacyToken={privacyToken}
           pool={pool}
+          loading={bootstrapping}
           collections={collections}
           activeCollectionId={activeCollectionId}
           models={models}
@@ -578,6 +592,7 @@ export function InspirationStudioOverlay({
           workspaceId={workspaceId}
           privacyToken={privacyToken}
           pool={pool}
+          loading={bootstrapping}
           collections={collections}
           models={models}
           jobs={jobs}
@@ -608,6 +623,7 @@ export function InspirationStudioOverlay({
           workspaceId={workspaceId}
           privacyToken={privacyToken}
           pool={pool}
+          loading={bootstrapping}
           collections={collections}
           activeCollectionId={activeCollectionId}
           jobs={jobs}
@@ -646,6 +662,7 @@ export function InspirationStudioOverlay({
         <StudioModelsView
           workspaceId={workspaceId}
           privacyToken={privacyToken}
+          loading={bootstrapping}
           models={models}
           config={config}
           gcsGb={quota?.month.gcsGb ?? 0}

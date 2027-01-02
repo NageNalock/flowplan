@@ -45,6 +45,7 @@ export function StudioBatchView({
   workspaceId,
   privacyToken,
   pool,
+  loading = false,
   collections,
   models,
   jobs,
@@ -59,6 +60,7 @@ export function StudioBatchView({
   workspaceId: string;
   privacyToken: string;
   pool: MemoryBlobPool;
+  loading?: boolean;
   collections: StudioCollection[];
   models: StudioModel[];
   jobs: StudioJob[];
@@ -402,22 +404,28 @@ export function StudioBatchView({
           </select>
 
           <select
-            className="ps-select"
-            value={activeCommonModel?.id || ""}
+            className="ps-select ps-select-model"
+            disabled={loading}
+            value={loading ? "" : activeCommonModel?.id || ""}
             onChange={(e) => onChangeCommon({ ...common, modelId: e.target.value })}
             title="默认底模"
           >
-            {checkpoints.length === 0 && <option value="">（未安装底模）</option>}
-            {checkpoints.map((m) => (
-              <option key={m.id} value={m.id}>
-                [{ARCH_LABELS[m.architecture] || m.architecture}] {m.displayName}
-              </option>
-            ))}
+            {loading ? (
+              <option value="">加载底模中…</option>
+            ) : checkpoints.length === 0 ? (
+              <option value="">（未安装底模）</option>
+            ) : (
+              checkpoints.map((m) => (
+                <option key={m.id} value={m.id}>
+                  [{ARCH_LABELS[m.architecture] || m.architecture}] {m.displayName}
+                </option>
+              ))
+            )}
           </select>
 
-          {compatibleLoras.length > 0 && (
+          {!loading && compatibleLoras.length > 0 && (
             <select
-              className="ps-select"
+              className="ps-select ps-select-lora"
               value=""
               onChange={(e) => {
                 const fname = e.target.value;

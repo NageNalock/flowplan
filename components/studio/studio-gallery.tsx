@@ -9,6 +9,7 @@ export function StudioGalleryView({
   workspaceId,
   privacyToken,
   pool,
+  loading = false,
   collections,
   activeCollectionId,
   jobs,
@@ -24,6 +25,7 @@ export function StudioGalleryView({
   workspaceId: string;
   privacyToken: string;
   pool: MemoryBlobPool;
+  loading?: boolean;
   collections: StudioCollection[];
   activeCollectionId: string;
   jobs: StudioJob[];
@@ -168,7 +170,12 @@ export function StudioGalleryView({
       </div>
 
       <div className="ps-view-scroll">
-        {doneJobs.length === 0 ? (
+        {loading && doneJobs.length === 0 ? (
+          <div className="ps-empty-stage" style={{ margin: "48px auto" }}>
+            <span className="ps-spinner lg" />
+            <div>正在加载画廊作品…</div>
+          </div>
+        ) : doneJobs.length === 0 ? (
           <div className="ps-empty-stage" style={{ margin: "48px auto" }}>
             <div>该筛选下暂无成品图。</div>
           </div>
